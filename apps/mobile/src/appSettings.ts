@@ -212,7 +212,13 @@ function normalizeChatEngine(value: unknown): ChatEngine | null {
   }
 
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'codex' || normalized === 'opencode' || normalized === 'cursor') {
+  if (
+    normalized === 'codex' ||
+    normalized === 'opencode' ||
+    normalized === 'cursor' ||
+    normalized === 'pi' ||
+    normalized === 'claude'
+  ) {
     return normalized;
   }
 
@@ -242,6 +248,14 @@ function createEmptyEngineDefaultSettingsMap(): EngineDefaultSettingsMap {
       modelId: null,
       effort: null,
     },
+    pi: {
+      modelId: null,
+      effort: null,
+    },
+    claude: {
+      modelId: null,
+      effort: null,
+    },
   };
 }
 
@@ -253,7 +267,7 @@ function normalizeEngineDefaultSettingsMap(
   const base = createEmptyEngineDefaultSettingsMap();
   const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
-  for (const engine of ['codex', 'opencode', 'cursor'] as const) {
+  for (const engine of ['codex', 'opencode', 'cursor', 'pi', 'claude'] as const) {
     const entry =
       record && typeof record[engine] === 'object'
         ? (record[engine] as Record<string, unknown>)

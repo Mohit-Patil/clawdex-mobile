@@ -487,7 +487,12 @@ function readThreadItemText(item: RawThreadItem): string {
 
 function readChatEngine(value: unknown): ChatEngine {
   const normalized = normalizeLifecycleStatus(readString(value));
-  if (normalized === 'opencode' || normalized === 'cursor') {
+  if (
+    normalized === 'opencode' ||
+    normalized === 'cursor' ||
+    normalized === 'pi' ||
+    normalized === 'claude'
+  ) {
     return normalized;
   }
   return 'codex';

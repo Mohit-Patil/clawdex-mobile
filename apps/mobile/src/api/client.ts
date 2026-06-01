@@ -2552,7 +2552,13 @@ function normalizeChatEngine(value: string | null | undefined): ChatEngine | nul
   }
 
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'codex' || normalized === 'opencode' || normalized === 'cursor') {
+  if (
+    normalized === 'codex' ||
+    normalized === 'opencode' ||
+    normalized === 'cursor' ||
+    normalized === 'pi' ||
+    normalized === 'claude'
+  ) {
     return normalized;
   }
 

@@ -1487,7 +1487,11 @@ export function mergeChatEngines(
   const merged: ChatEngine[] = [];
   for (const engine of [...engines, ...extraEngines]) {
     if (
-      (engine === 'codex' || engine === 'opencode' || engine === 'cursor') &&
+      (engine === 'codex' ||
+        engine === 'opencode' ||
+        engine === 'cursor' ||
+        engine === 'pi' ||
+        engine === 'claude') &&
       !merged.includes(engine)
     ) {
       merged.push(engine);
