@@ -142,17 +142,18 @@ changes.** The reply-preview accumulator keys off `item/agentMessage/delta` +
 Implemented:
 
 - `thread/list`, `thread/read`, `thread/start`, `thread/name/set`, `thread/fork`
-- `turn/start`, `turn/interrupt`, streaming deltas (text + reasoning + tool items)
+- `turn/start`, `turn/interrupt`, `turn/steer` (steer/follow_up), streaming deltas
+  (text + reasoning + tool items)
 - approvals via the extension shim (`bridge/approval.*`) and `bridge/userInput.*`
 - `thread/status/changed`, `turn/started`, `turn/completed`
+- `model/list` — real, via pi's `get_available_models` RPC (live-verified: 6 models)
+- `thread/compact/start` — via pi's `compact` command on the active session
 - dual/multi-engine aggregation of `thread/list` and `thread/loaded/list`
 
 Deferred (parity tail, matching OpenCode's open items):
 
-- `review/start`
-- `turn/steer` full parity (basic steer/follow_up wired; UI parity later)
+- `review/start` — pi has no code-review concept; returns an explicit unsupported error
 - full tool/item projection parity with Codex (rich per-tool rendering)
-- `model/list` returns a compatibility response until model projection lands
 
 ## Config / env
 

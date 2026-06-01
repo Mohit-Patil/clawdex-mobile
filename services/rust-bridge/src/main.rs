@@ -6756,7 +6756,8 @@ impl PiBackend {
             "turn/start" => self.start_turn(params).await,
             "turn/interrupt" => self.interrupt_turn(params).await,
             "turn/steer" => self.steer_turn(params).await,
-            "model/list" => Ok(json!({ "data": [] })),
+            "thread/compact/start" => self.compact_thread(params).await,
+            "model/list" => self.list_models().await,
             _ => Err(format!("unsupported pi backend method: {method}")),
         }
     }
@@ -7107,6 +7108,116 @@ impl PiBackend {
         Ok(json!({}))
     }
 
+    // ---- model catalog -------------------------------------------------
+
+    /// Fetch pi's available models via the (non-session-scoped)
+    /// `get_available_models` command and project them into the
+    /// `model/list` shape the mobile app consumes (an array under `data`,
+    /// each entry carrying at least `id`/`displayName`). On any failure or
+    /// empty result we degrade to an empty list rather than erroring the
+    /// whole call.
+    async fn list_models(&self) -> Result<Value, String> {
+        let response = match self
+            .send_command_awaiting_response(
+                json!({ "type": "get_available_models" }),
+                PI_COMMAND_TIMEOUT,
+            )
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => return Ok(json!({ "data": [] })),
+        };
+        if pi_check_response_success(&response, "get_available_models").is_err() {
+            return Ok(json!({ "data": [] }));
+        }
+
+        // Be defensive about the response shape: prefer `data.models`, but
+        // also accept `data` being the model array directly.
+        let data = response.get("data");
+        let models = data
+            .and_then(|data| data.get("models"))
+            .and_then(Value::as_array)
+            .or_else(|| data.and_then(Value::as_array));
+        let Some(models) = models else {
+            return Ok(json!({ "data": [] }));
+        };
+
+        let mut options = Vec::new();
+        for model in models {
+            let Some(model_object) = model.as_object() else {
+                continue;
+            };
+            let Some(model_id) =
+                read_string(model_object.get("id")).filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            let provider = read_string(model_object.get("provider"))
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    read_string(model_object.get("providerId")).filter(|value| !value.is_empty())
+                });
+            let qualified_id = match provider.as_ref() {
+                Some(provider) if !model_id.contains('/') => format!("{provider}/{model_id}"),
+                _ => model_id.clone(),
+            };
+            let display_name = read_string(model_object.get("name"))
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| model_id.clone());
+
+            let mut option = json!({
+                "id": qualified_id,
+                "model": model_id,
+                "displayName": display_name,
+            });
+            if let Some(provider) = provider {
+                option["providerId"] = Value::String(provider);
+            }
+            if let Some(provider_name) =
+                read_string(model_object.get("providerName")).filter(|value| !value.is_empty())
+            {
+                option["providerName"] = Value::String(provider_name);
+            }
+            if let Some(description) =
+                read_string(model_object.get("description")).filter(|value| !value.is_empty())
+            {
+                option["description"] = Value::String(description);
+            }
+            options.push(option);
+        }
+
+        Ok(json!({ "data": options }))
+    }
+
+    /// Compact the active session's context via pi's `compact` command. The
+    /// command operates on whichever session is currently active, so we must
+    /// switch to the requested thread under the turn lock before issuing it.
+    async fn compact_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/compact/start requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/compact/start requires threadId".to_string())?;
+
+        let _guard = self.activate_session(&session_id).await?;
+
+        let mut command = json!({ "type": "compact" });
+        if let Some(instructions) = read_string(params_object.get("instructions"))
+            .or_else(|| read_string(params_object.get("customInstructions")))
+            .filter(|value| !value.trim().is_empty())
+        {
+            command["customInstructions"] = Value::String(instructions);
+        }
+
+        let response = self
+            .send_command_awaiting_response(command, PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "compact")?;
+        Ok(json!({}))
+    }
+
     // ---- approvals / user input ----------------------------------------
 
     async fn list_pending_approvals(&self) -> Vec<PendingApproval> {
@@ -7279,6 +7390,20 @@ struct ClaudeSession {
     writer: Mutex<ChildStdin>,
 }
 
+/// How a `claude` child should be launched. `New` mints a fresh session under a
+/// bridge-chosen id (`--session-id`); `Resume` reopens an existing session
+/// (`--resume`). When `fork` is `Some(new_id)`, `--fork-session` plus an
+/// explicit `--session-id <new_id>` makes claude continue the conversation under
+/// the bridge-chosen id (the CLI permits `--session-id` with `--resume` only
+/// when `--fork-session` is also present). A plain resume keeps the source id.
+enum ClaudeSpawnMode {
+    New(String),
+    Resume {
+        source: String,
+        fork: Option<String>,
+    },
+}
+
 impl ClaudeSession {
     async fn write_json(&self, payload: Value) -> Result<(), String> {
         let line = serde_json::to_string(&payload)
@@ -7321,7 +7446,17 @@ struct ClaudeCodeBackend {
     recently_resolved: Mutex<HashMap<String, (bool, Instant)>>,
     /// Monotonic counter for bridge-generated control request ids (interrupts).
     next_control_id: AtomicU64,
+    /// sessionId -> bridge-side display-name override. claude has no live-rename
+    /// RPC, so thread/name/set records the override here; thread/list and
+    /// thread/read consult it. Persisted best-effort to `name_overrides_path`.
+    name_overrides: RwLock<HashMap<String, String>>,
+    /// JSON file the `name_overrides` map is persisted to (under projects_root).
+    name_overrides_path: PathBuf,
 }
+
+/// Filename for the persisted claude name-override map, stored under the claude
+/// projects root for this cwd.
+const CLAUDE_NAME_OVERRIDES_FILE: &str = ".clawdex-claude-names.json";
 
 impl ClaudeCodeBackend {
     async fn start(config: &Arc<BridgeConfig>, hub: Arc<ClientHub>) -> Result<Arc<Self>, String> {
@@ -7342,6 +7477,16 @@ impl ClaudeCodeBackend {
 
         let projects_root = resolve_claude_projects_root(config);
 
+        // Load any persisted name overrides (best-effort; absent/corrupt file
+        // simply yields an empty map).
+        let name_overrides_path = projects_root.join(CLAUDE_NAME_OVERRIDES_FILE);
+        let name_overrides = match tokio::fs::read_to_string(&name_overrides_path).await {
+            Ok(contents) => {
+                serde_json::from_str::<HashMap<String, String>>(&contents).unwrap_or_default()
+            }
+            Err(_) => HashMap::new(),
+        };
+
         Ok(Arc::new(Self {
             hub,
             cli_bin: config.claude_cli_bin.clone(),
@@ -7354,7 +7499,29 @@ impl ClaudeCodeBackend {
             pending_approvals: Mutex::new(HashMap::new()),
             recently_resolved: Mutex::new(HashMap::new()),
             next_control_id: AtomicU64::new(1),
+            name_overrides: RwLock::new(name_overrides),
+            name_overrides_path,
         }))
+    }
+
+    /// Best-effort persist the name-override map to disk so renames survive a
+    /// bridge restart. Failures are logged but never propagated; the in-memory
+    /// map remains the source of truth for the running process.
+    async fn persist_name_overrides(&self) {
+        let snapshot = { self.name_overrides.read().await.clone() };
+        match serde_json::to_string_pretty(&snapshot) {
+            Ok(contents) => {
+                // Ensure the projects dir exists before writing (a brand-new cwd
+                // may not have a session file yet).
+                if let Some(parent) = self.name_overrides_path.parent() {
+                    let _ = tokio::fs::create_dir_all(parent).await;
+                }
+                if let Err(error) = tokio::fs::write(&self.name_overrides_path, contents).await {
+                    eprintln!("failed to persist claude name overrides: {error}");
+                }
+            }
+            Err(error) => eprintln!("failed to serialize claude name overrides: {error}"),
+        }
     }
 
     async fn request_shutdown(&self) {
@@ -7387,6 +7554,30 @@ impl ClaudeCodeBackend {
             if let Some(existing) = sessions.get(session_id) {
                 return Ok(existing.clone());
             }
+        }
+        let mode = if resume {
+            ClaudeSpawnMode::Resume {
+                source: session_id.to_string(),
+                fork: None,
+            }
+        } else {
+            ClaudeSpawnMode::New(session_id.to_string())
+        };
+        self.spawn_session_mode(mode).await
+    }
+
+    /// Unified spawn used by `start_thread` (new), `ensure_session` (resume),
+    /// and `fork_thread` (resume + fork). Builds the shared arg list, spawns the
+    /// child, registers a `ClaudeSession`, and wires the stdout/stderr/wait
+    /// reader loops. Returns the registered session; for a fork the session's
+    /// `session_id` is the NEW id claude assigned (read from its system/init
+    /// line) rather than the source id.
+    async fn spawn_session_mode(
+        self: &Arc<Self>,
+        mode: ClaudeSpawnMode,
+    ) -> Result<Arc<ClaudeSession>, String> {
+        {
+            let sessions = self.sessions.read().await;
             if sessions.len() >= self.max_processes {
                 return Err(format!(
                     "claude max concurrent processes ({}) reached; close a thread before starting another",
@@ -7417,15 +7608,24 @@ impl ClaudeCodeBackend {
             // flag, Write/non-allowlisted Bash auto-run; WITH it they prompt.)
             .arg("--permission-prompt-tool")
             .arg("stdio");
-        if resume {
-            // `--session-id` together with `--resume` is rejected by the claude
-            // CLI ("--session-id can only be used with --continue or --resume if
-            // --fork-session is also specified"). On resume, pass only --resume
-            // <id> to reopen the SAME session id; on a fresh session, pass only
-            // --session-id <id>.
-            command.arg("--resume").arg(session_id);
-        } else {
-            command.arg("--session-id").arg(session_id);
+        match &mode {
+            ClaudeSpawnMode::New(id) => {
+                command.arg("--session-id").arg(id);
+            }
+            ClaudeSpawnMode::Resume { source, fork } => {
+                // `--session-id` together with `--resume` is rejected by the
+                // claude CLI ("--session-id can only be used with --continue or
+                // --resume if --fork-session is also specified"). On a plain
+                // resume, pass only --resume <id> to reopen the SAME session id.
+                // On a fork, add --fork-session AND pass our pre-chosen new id via
+                // --session-id: claude continues the conversation under THAT id,
+                // so we never have to block reading its init line to learn it.
+                command.arg("--resume").arg(source);
+                if let Some(new_id) = fork {
+                    command.arg("--fork-session");
+                    command.arg("--session-id").arg(new_id);
+                }
+            }
         }
         if let Some(model) = self.default_model.as_deref() {
             command.arg("--model").arg(model);
@@ -7460,8 +7660,24 @@ impl ClaudeCodeBackend {
             .take()
             .ok_or_else(|| "claude stderr unavailable".to_string())?;
 
+        // The session id we register under is always known up front -- New uses
+        // its --session-id, a plain Resume keeps the source id, and a fork uses
+        // the pre-chosen id we passed via --session-id. We therefore never block
+        // reading claude's init line (in stream-json input mode claude emits
+        // nothing until it receives a user message on stdin, so blocking here
+        // would deadlock the fork against the not-yet-sent first turn).
+        let lines = BufReader::new(stdout).lines();
+        let session_id = match &mode {
+            ClaudeSpawnMode::New(id) => id.clone(),
+            ClaudeSpawnMode::Resume { source, fork: None } => source.clone(),
+            ClaudeSpawnMode::Resume {
+                source: _,
+                fork: Some(new_id),
+            } => new_id.clone(),
+        };
+
         let session = Arc::new(ClaudeSession {
-            session_id: session_id.to_string(),
+            session_id: session_id.clone(),
             child_pid,
             child: Mutex::new(child),
             writer: Mutex::new(stdin),
@@ -7470,10 +7686,10 @@ impl ClaudeCodeBackend {
         self.sessions
             .write()
             .await
-            .insert(session_id.to_string(), session.clone());
+            .insert(session_id.clone(), session.clone());
 
-        self.spawn_stdout_loop(session_id.to_string(), stdout);
-        self.spawn_stderr_loop(session_id.to_string(), stderr);
+        self.spawn_stdout_loop_from(session_id.clone(), lines);
+        self.spawn_stderr_loop(session_id.clone(), stderr);
         self.spawn_wait_loop(session.clone());
 
         Ok(session)
@@ -7492,10 +7708,13 @@ impl ClaudeCodeBackend {
         self.spawn_session(session_id, true).await
     }
 
-    fn spawn_stdout_loop(self: &Arc<Self>, session_id: String, stdout: ChildStdout) {
+    fn spawn_stdout_loop_from(
+        self: &Arc<Self>,
+        session_id: String,
+        mut lines: tokio::io::Lines<BufReader<ChildStdout>>,
+    ) {
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
             loop {
                 match lines.next_line().await {
                     Ok(Some(line)) => {
@@ -7976,10 +8195,13 @@ impl ClaudeCodeBackend {
             "thread/read" => self.read_thread(params).await,
             "thread/start" => self.start_thread(params).await,
             "thread/resume" => Ok(json!({ "model": Value::Null, "effort": Value::Null })),
+            "thread/name/set" => self.set_thread_name(params).await,
+            "thread/fork" => self.fork_thread(params).await,
             "review/start" => Err("review/start is not supported for claude threads".to_string()),
             "turn/start" => self.start_turn(params).await,
+            "turn/steer" => self.steer_turn(params).await,
             "turn/interrupt" => self.interrupt_turn(params).await,
-            "model/list" => Ok(json!({ "data": [] })),
+            "model/list" => self.list_models().await,
             _ => Err(format!("unsupported claude backend method: {method}")),
         }
     }
@@ -7988,12 +8210,19 @@ impl ClaudeCodeBackend {
 
     async fn list_threads(&self, _params: Option<Value>) -> Result<Value, String> {
         let records = claude_scan_session_files(&self.projects_root, &self.workdir).await;
+        let overrides = self.name_overrides.read().await;
         let mut data = Vec::new();
         for record in &records {
+            // A bridge-side rename (thread/name/set) wins over the disk-derived
+            // title for both `name` and `title`.
+            let title = overrides
+                .get(&record.session_id)
+                .cloned()
+                .or_else(|| record.title.clone());
             data.push(json!({
                 "id": record.session_id,
-                "name": record.title,
-                "title": record.title,
+                "name": title,
+                "title": title,
                 "preview": Value::Null,
                 "createdAt": record.updated_at_sec,
                 "updatedAt": record.updated_at_sec,
@@ -8047,10 +8276,19 @@ impl ClaudeCodeBackend {
             }
         };
 
+        // A bridge-side rename (thread/name/set) wins over the disk title.
+        let title = self
+            .name_overrides
+            .read()
+            .await
+            .get(&session_id)
+            .cloned()
+            .or_else(|| parsed.title.clone());
+
         let mut thread = json!({
             "id": session_id,
-            "name": parsed.title,
-            "title": parsed.title,
+            "name": title,
+            "title": title,
             "preview": Value::Null,
             "createdAt": parsed.updated_at_sec,
             "updatedAt": parsed.updated_at_sec,
@@ -8089,6 +8327,110 @@ impl ClaudeCodeBackend {
         Ok(json!({ "thread": thread }))
     }
 
+    /// thread/name/set: claude has no live-rename RPC (`-n/--name` is spawn-only
+    /// and cosmetic), so record a bridge-side override that thread/list and
+    /// thread/read consult. Persisted best-effort to disk.
+    async fn set_thread_name(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/name/set requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/name/set requires threadId".to_string())?;
+        let thread_name = read_string(params_object.get("threadName"))
+            .or_else(|| read_string(params_object.get("name")))
+            .ok_or_else(|| "thread/name/set requires threadName".to_string())?;
+
+        self.name_overrides
+            .write()
+            .await
+            .insert(session_id, thread_name);
+        self.persist_name_overrides().await;
+        Ok(json!({}))
+    }
+
+    /// thread/fork: continue an existing conversation under a NEW claude session
+    /// id via `--resume <source> --fork-session --session-id <new>`. We mint the
+    /// new id here and hand it to claude, so the live child is registered under a
+    /// known id immediately -- no blocking on claude's init line, which (in
+    /// stream-json input mode) would never arrive until the first user turn.
+    async fn fork_thread(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/fork requires params".to_string())?;
+        let source_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/fork requires threadId".to_string())?;
+
+        let new_id = generate_uuid_v4();
+        let session = self
+            .spawn_session_mode(ClaudeSpawnMode::Resume {
+                source: source_id.clone(),
+                fork: Some(new_id),
+            })
+            .await?;
+        let new_session_id = session.session_id.clone();
+
+        // Carry any rename on the source over to the fork so the new thread keeps
+        // a recognizable name (best-effort).
+        let name = {
+            let mut overrides = self.name_overrides.write().await;
+            if let Some(source_name) = overrides.get(&source_id).cloned() {
+                overrides.insert(new_session_id.clone(), source_name.clone());
+                Some(source_name)
+            } else {
+                None
+            }
+        };
+        if name.is_some() {
+            self.persist_name_overrides().await;
+        }
+
+        let thread = json!({
+            "id": new_session_id,
+            "name": name,
+            "title": name,
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    /// model/list: claude has no headless model-list source, so return the
+    /// well-known aliases the `claude --model <alias>` flag accepts. Shape
+    /// matches pi's list_models (`{ data: [ { id, model, displayName,
+    /// providerName } ] }`); the mobile picker reads id/displayName from these.
+    async fn list_models(self: &Arc<Self>) -> Result<Value, String> {
+        Ok(json!({
+            "data": [
+                {
+                    "id": "opus",
+                    "model": "opus",
+                    "displayName": "Claude Opus 4.8",
+                    "providerName": "Anthropic",
+                },
+                {
+                    "id": "sonnet",
+                    "model": "sonnet",
+                    "displayName": "Claude Sonnet 4.6",
+                    "providerName": "Anthropic",
+                },
+                {
+                    "id": "haiku",
+                    "model": "haiku",
+                    "displayName": "Claude Haiku 4.5",
+                    "providerName": "Anthropic",
+                },
+            ]
+        }))
+    }
+
     async fn start_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
         let params_object = params
             .as_ref()
@@ -8120,6 +8462,35 @@ impl ClaudeCodeBackend {
             .cloned()
             .unwrap_or_else(|| format!("turn-{}", Utc::now().timestamp_millis()));
         Ok(json!({ "turn": { "id": turn_id } }))
+    }
+
+    /// turn/steer: feed an additional user message into a LIVE, mid-turn claude
+    /// child. claude queues the extra user line and steers the in-flight turn.
+    /// Unlike turn/start this never spawns a process and never synthesizes a new
+    /// turn id -- the session MUST already be running.
+    async fn steer_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/steer requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/steer requires threadId".to_string())?;
+        let message = claude_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/steer requires non-empty input".to_string());
+        }
+
+        let Some(session) = self.sessions.read().await.get(&session_id).cloned() else {
+            return Err("no active claude session to steer".to_string());
+        };
+        session
+            .write_json(json!({
+                "type": "user",
+                "message": { "role": "user", "content": message },
+            }))
+            .await?;
+        Ok(json!({}))
     }
 
     async fn interrupt_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {

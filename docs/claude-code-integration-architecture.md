@@ -137,16 +137,26 @@ push-layer changes** — identical to pi.
 
 Implemented:
 - `thread/list`, `thread/read`, `thread/start`
-- `turn/start`, `turn/interrupt`, streaming deltas (text + reasoning + tool items)
+- `thread/name/set` — bridge-side persisted name-override map
+  (`<projects>/.clawdex-claude-names.json`), applied in `thread/list`/`thread/read`,
+  since claude has no live-rename RPC (`--name` is spawn-only)
+- `thread/fork` — `claude --resume <src> --fork-session --session-id <new-uuid>`; the
+  fork inherits history and registers under the bridge-minted id (live-verified: recall
+  across the fork)
+- `turn/start`, `turn/interrupt`, `turn/steer` (queued user message on the live child),
+  streaming deltas (text + reasoning + tool items)
 - approvals via the control protocol (`bridge/approval.*`)
+- `model/list` — static Anthropic aliases (opus/sonnet/haiku); claude has no headless
+  model-list source
 - `thread/status/changed`, `turn/started`, `turn/completed`
 - multi-engine aggregation of `thread/list` and `thread/loaded/list`
 
 Deferred (parity tail):
-- `review/start`, `turn/steer` full parity, full per-tool item projection
-- `model/list` returns a compatibility response until model projection lands
-- session resume edge cases (resume can fork the session id — prefer keeping the process
-  alive; if resuming, read the new session_id from `system/init`/`result` and remap)
+- `review/start` — claude has no code-review concept; returns an explicit unsupported error
+- `thread/compact/start` — not exposed headlessly by claude (auto-compaction only)
+- full per-tool item projection
+- session resume edge cases (resume can fork the session id — we mint the new id up front
+  via `--session-id` alongside `--fork-session`, avoiding a blocking init-line read)
 
 ## Config / env
 
