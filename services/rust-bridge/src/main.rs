@@ -7943,19 +7943,48 @@ impl ClaudeCodeBackend {
             }
 
             // Drop the session from the live map only if it is still the same
-            // handle (a resume may have replaced it).
-            {
+            // handle (a resume/effort-respawn may have replaced it). When a
+            // different handle now owns this id, THIS child was deliberately
+            // torn down and the replacement owns the turn -- do not emit a
+            // turn end for it below.
+            let is_live_handle = {
                 let mut sessions = this.sessions.write().await;
-                if sessions
+                let same = sessions
                     .get(&session.session_id)
                     .map(|s| Arc::ptr_eq(s, &session))
-                    .unwrap_or(false)
-                {
+                    .unwrap_or(false);
+                if same {
                     sessions.remove(&session.session_id);
                 }
-            }
-            this.active_turns.write().await.remove(&session.session_id);
+                same
+            };
+            // If the child exited while a turn was still open (crash, kill, or a
+            // clean exit that never emitted a `result`), the mobile client never
+            // got turn/completed and the thread would be stuck "running" forever.
+            // Close it out so the thread always returns to idle. Skip this when a
+            // replacement handle owns the id -- that path's own `result`/wait loop
+            // is authoritative for the turn.
+            let stranded_turn = this.active_turns.write().await.remove(&session.session_id);
             this.clear_streamed_items_for(&session.session_id).await;
+            if is_live_handle {
+                if let Some(turn_id) = stranded_turn {
+                    let thread_id = Self::thread_id_for(&session.session_id);
+                    this.broadcast_json_notification(
+                        "turn/completed",
+                        json!({
+                            "threadId": thread_id,
+                            "turnId": turn_id,
+                            "status": "failed",
+                        }),
+                    )
+                    .await;
+                    this.broadcast_json_notification(
+                        "thread/status/changed",
+                        json!({ "threadId": thread_id, "status": "idle" }),
+                    )
+                    .await;
+                }
+            }
             // Drop any pending approvals owned by this session.
             this.pending_approvals
                 .lock()
@@ -8076,14 +8105,22 @@ impl ClaudeCodeBackend {
                     }
                     let item_id = format!("{session_id}:msg:{index}");
                     // Open the bubble if streaming deltas never fired (e.g.
-                    // non-streaming mode); idempotent if they did.
-                    self.ensure_item_started(session_id, &item_id, "agentMessage")
+                    // non-streaming mode); idempotent if they did. The return is
+                    // true ONLY when this call first opened the item, i.e. the
+                    // incremental `stream_event`/`content_block_delta` path never
+                    // ran for it. In that case we must deliver the full text once
+                    // as a delta; otherwise the deltas already carried the text and
+                    // re-emitting it here would double the bubble ("ECHOECHO").
+                    let newly_started = self
+                        .ensure_item_started(session_id, &item_id, "agentMessage")
                         .await;
-                    self.broadcast_json_notification(
-                        "item/agentMessage/delta",
-                        json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
-                    )
-                    .await;
+                    if newly_started {
+                        self.broadcast_json_notification(
+                            "item/agentMessage/delta",
+                            json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                        )
+                        .await;
+                    }
                     // Close the bubble with the authoritative final text.
                     self.broadcast_json_notification(
                         "item/completed",
@@ -8104,13 +8141,19 @@ impl ClaudeCodeBackend {
                         continue;
                     }
                     let item_id = format!("{session_id}:reasoning:{index}");
-                    self.ensure_item_started(session_id, &item_id, "reasoning")
+                    // Same double-emit guard as the text arm: only deliver the
+                    // full reasoning text as a delta when the incremental
+                    // `thinking_delta` stream events never opened this item.
+                    let newly_started = self
+                        .ensure_item_started(session_id, &item_id, "reasoning")
                         .await;
-                    self.broadcast_json_notification(
-                        "item/reasoning/textDelta",
-                        json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
-                    )
-                    .await;
+                    if newly_started {
+                        self.broadcast_json_notification(
+                            "item/reasoning/textDelta",
+                            json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                        )
+                        .await;
+                    }
                     self.broadcast_json_notification(
                         "item/completed",
                         json!({
