@@ -1253,6 +1253,11 @@ enum BridgeRuntimeEngine {
     Opencode,
     Cursor,
     Pi,
+    // Serialize as "claude" to match `as_str()`, the engine-qualified id prefix
+    // (`claude:<id>`), and the mobile `ChatEngine` contract. Without this the
+    // `rename_all = "lowercase"` rule would emit "claudecode", which the app
+    // does not recognize (the engine picker would then hide Claude Code).
+    #[serde(rename = "claude")]
     ClaudeCode,
 }
 
