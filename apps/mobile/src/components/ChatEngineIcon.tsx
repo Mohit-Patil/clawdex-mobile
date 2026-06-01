@@ -36,11 +36,13 @@ export function ChatEngineIcon({ engine, size = 18, style }: ChatEngineIconProps
         style,
       ]}
     >
-      <Image
-        source={ENGINE_MARKS[resolvedEngine]}
-        resizeMode="contain"
-        style={{ width: size, height: size }}
-      />
+      {ENGINE_MARKS[resolvedEngine as keyof typeof ENGINE_MARKS] != null ? (
+        <Image
+          source={ENGINE_MARKS[resolvedEngine as keyof typeof ENGINE_MARKS]}
+          resizeMode="contain"
+          style={{ width: size, height: size }}
+        />
+      ) : null}
     </View>
   );
 }

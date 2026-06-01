@@ -1255,10 +1255,7 @@ export function SettingsScreen({
 
   const handleConnectEngine = useCallback(
     (engine: Exclude<ChatEngine, 'codex'>) => {
-      const command =
-        engine === 'cursor'
-          ? 'clawdex init --engines codex,cursor'
-          : 'clawdex init --engines codex,opencode';
+      const command = `clawdex init --engines codex,${engine}`;
       setEngineActionMessage(`Run ${command} on the bridge host, then restart the connection.`);
     },
     []
@@ -1274,13 +1271,21 @@ export function SettingsScreen({
             ? 'Use OpenCode defaults for new chats.'
             : engine === 'cursor'
               ? 'Use Cursor SDK defaults for new chats.'
-              : 'Use Codex defaults for new chats.',
+              : engine === 'pi'
+                ? 'Use Pi defaults for new chats.'
+                : engine === 'claude'
+                  ? 'Use Claude Code defaults for new chats.'
+                  : 'Use Codex defaults for new chats.',
         icon:
           engine === 'opencode'
             ? ('layers-outline' as const)
             : engine === 'cursor'
               ? ('code-slash-outline' as const)
-              : ('sparkles-outline' as const),
+              : engine === 'pi'
+                ? ('terminal-outline' as const)
+                : engine === 'claude'
+                  ? ('sparkles-outline' as const)
+                  : ('sparkles-outline' as const),
         selected: engine === normalizedDefaultChatEngine,
         onPress: () => selectDefaultEngine(engine),
       })),
@@ -3217,7 +3222,11 @@ function mergeChatEngines(
   const merged: ChatEngine[] = [];
   for (const engine of [...engines, ...extraEngines]) {
     if (
-      (engine === 'codex' || engine === 'opencode' || engine === 'cursor') &&
+      (engine === 'codex' ||
+        engine === 'opencode' ||
+        engine === 'cursor' ||
+        engine === 'pi' ||
+        engine === 'claude') &&
       !merged.includes(engine)
     ) {
       merged.push(engine);

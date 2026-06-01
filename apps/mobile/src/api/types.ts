@@ -1,5 +1,5 @@
 export type ChatStatus = 'idle' | 'running' | 'error' | 'complete';
-export type ChatEngine = 'codex' | 'opencode' | 'cursor';
+export type ChatEngine = 'codex' | 'opencode' | 'cursor' | 'pi' | 'claude';
 
 export interface EngineDefaultSettings {
   modelId: string | null;

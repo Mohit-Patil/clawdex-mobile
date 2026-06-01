@@ -113,6 +113,12 @@ struct BridgeConfig {
     cli_bin: String,
     opencode_cli_bin: String,
     cursor_app_server_bin: String,
+    pi_cli_bin: String,
+    pi_session_dir: Option<String>,
+    claude_cli_bin: String,
+    claude_projects_dir: Option<String>,
+    claude_max_processes: usize,
+    claude_default_model: Option<String>,
     active_engine: BridgeRuntimeEngine,
     enabled_engines: Vec<BridgeRuntimeEngine>,
     opencode_host: String,
@@ -156,6 +162,15 @@ impl BridgeConfig {
             env::var("OPENCODE_CLI_BIN").unwrap_or_else(|_| "opencode".to_string());
         let cursor_app_server_bin =
             env::var("CURSOR_APP_SERVER_BIN").unwrap_or_else(|_| "cursor-app-server".to_string());
+        let pi_cli_bin = env::var("PI_CLI_BIN").unwrap_or_else(|_| "pi".to_string());
+        let pi_session_dir = read_non_empty_env("PI_SESSION_DIR");
+        let claude_cli_bin = env::var("CLAUDE_CLI_BIN").unwrap_or_else(|_| "claude".to_string());
+        let claude_projects_dir = read_non_empty_env("CLAUDE_PROJECTS_DIR");
+        let claude_max_processes = read_non_empty_env("CLAUDE_MAX_PROCESSES")
+            .and_then(|raw| raw.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(8);
+        let claude_default_model = read_non_empty_env("CLAUDE_DEFAULT_MODEL");
         let requested_active_engine = match env::var("BRIDGE_ACTIVE_ENGINE") {
             Ok(raw) => parse_bridge_runtime_engine(raw.trim())
                 .ok_or_else(|| format!("unsupported BRIDGE_ACTIVE_ENGINE value: {raw}"))?,
@@ -220,6 +235,12 @@ impl BridgeConfig {
             cli_bin,
             opencode_cli_bin,
             cursor_app_server_bin,
+            pi_cli_bin,
+            pi_session_dir,
+            claude_cli_bin,
+            claude_projects_dir,
+            claude_max_processes,
+            claude_default_model,
             active_engine,
             enabled_engines,
             opencode_host,
@@ -1231,6 +1252,8 @@ enum BridgeRuntimeEngine {
     Codex,
     Opencode,
     Cursor,
+    Pi,
+    ClaudeCode,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1689,6 +1712,8 @@ struct RuntimeBackend {
     codex: Arc<StdRwLock<Option<Arc<AppServerBridge>>>>,
     opencode: Option<Arc<OpencodeBackend>>,
     cursor: Arc<StdRwLock<Option<Arc<AppServerBridge>>>>,
+    pi: Option<Arc<PiBackend>>,
+    claude_code: Option<Arc<ClaudeCodeBackend>>,
 }
 
 impl RuntimeBackend {
@@ -1701,9 +1726,15 @@ impl RuntimeBackend {
         let cursor_enabled = config
             .enabled_engines
             .contains(&BridgeRuntimeEngine::Cursor);
+        let pi_enabled = config.enabled_engines.contains(&BridgeRuntimeEngine::Pi);
+        let claude_enabled = config
+            .enabled_engines
+            .contains(&BridgeRuntimeEngine::ClaudeCode);
         let codex = Arc::new(StdRwLock::new(None));
         let mut opencode = None;
         let cursor = Arc::new(StdRwLock::new(None));
+        let mut pi = None;
+        let mut claude_code = None;
 
         match preferred_engine {
             BridgeRuntimeEngine::Codex => {
@@ -1792,6 +1823,93 @@ impl RuntimeBackend {
                     }
                 }
             }
+            BridgeRuntimeEngine::Pi => {
+                if codex_enabled {
+                    match AppServerBridge::start_codex(&config.cli_bin, hub.clone()).await {
+                        Ok(app_server) => {
+                            spawn_rollout_live_sync(hub.clone());
+                            Self::store_codex_backend(&codex, app_server);
+                        }
+                        Err(error) => eprintln!(
+                            "codex backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if opencode_enabled {
+                    match OpencodeBackend::start(config, hub.clone()).await {
+                        Ok(backend) => opencode = Some(backend),
+                        Err(error) => eprintln!(
+                            "opencode backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if cursor_enabled {
+                    match start_cursor_app_server_from_config(config, hub.clone()).await {
+                        Ok(app_server) => Self::store_cursor_backend(&cursor, app_server),
+                        Err(error) => eprintln!(
+                            "cursor backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+            }
+            BridgeRuntimeEngine::ClaudeCode => {
+                if codex_enabled {
+                    match AppServerBridge::start_codex(&config.cli_bin, hub.clone()).await {
+                        Ok(app_server) => {
+                            spawn_rollout_live_sync(hub.clone());
+                            Self::store_codex_backend(&codex, app_server);
+                        }
+                        Err(error) => eprintln!(
+                            "codex backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if opencode_enabled {
+                    match OpencodeBackend::start(config, hub.clone()).await {
+                        Ok(backend) => opencode = Some(backend),
+                        Err(error) => eprintln!(
+                            "opencode backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if cursor_enabled {
+                    match start_cursor_app_server_from_config(config, hub.clone()).await {
+                        Ok(app_server) => Self::store_cursor_backend(&cursor, app_server),
+                        Err(error) => eprintln!(
+                            "cursor backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+            }
+        }
+
+        // Pi is a pooled stdio process and is always started best-effort: a
+        // missing `pi` binary or a spawn failure logs a warning and skips the
+        // engine rather than hard-failing bridge startup (mirrors opencode/cursor).
+        if pi_enabled {
+            match PiBackend::start(config, hub.clone()).await {
+                Ok(backend) => pi = Some(backend),
+                Err(error) => eprintln!(
+                    "pi backend unavailable; continuing with selected harnesses only: {error}"
+                ),
+            }
+        }
+
+        // Claude Code runs one child process per active thread and is always
+        // started best-effort: a missing `claude` binary or a spawn failure logs
+        // a warning and skips the engine rather than hard-failing bridge startup
+        // (mirrors pi/opencode/cursor).
+        if claude_enabled {
+            match ClaudeCodeBackend::start(config, hub.clone()).await {
+                Ok(backend) => claude_code = Some(backend),
+                Err(error) => eprintln!(
+                    "claude backend unavailable; continuing with selected harnesses only: {error}"
+                ),
+            }
         }
 
         Ok(Arc::new(Self {
@@ -1799,6 +1917,8 @@ impl RuntimeBackend {
             codex,
             opencode,
             cursor,
+            pi,
+            claude_code,
         }))
     }
 
@@ -1861,6 +1981,12 @@ impl RuntimeBackend {
         if let Some(cursor) = self.cursor_backend() {
             cursor.request_shutdown().await;
         }
+        if let Some(pi) = &self.pi {
+            pi.request_shutdown().await;
+        }
+        if let Some(claude_code) = &self.claude_code {
+            claude_code.request_shutdown().await;
+        }
     }
 
     fn engine(&self) -> BridgeRuntimeEngine {
@@ -1877,6 +2003,12 @@ impl RuntimeBackend {
         }
         if self.cursor_backend().is_some() {
             engines.push(BridgeRuntimeEngine::Cursor);
+        }
+        if self.pi.is_some() {
+            engines.push(BridgeRuntimeEngine::Pi);
+        }
+        if self.claude_code.is_some() {
+            engines.push(BridgeRuntimeEngine::ClaudeCode);
         }
         engines
     }
@@ -1901,6 +2033,22 @@ impl RuntimeBackend {
                 generic_ui_surface: true,
             },
             BridgeRuntimeEngine::Cursor => BridgeCapabilitySupport {
+                review_start: false,
+                turn_steer: false,
+                command_output_delta: false,
+                self_update: false,
+                browser_preview: false,
+                generic_ui_surface: true,
+            },
+            BridgeRuntimeEngine::Pi => BridgeCapabilitySupport {
+                review_start: false,
+                turn_steer: true,
+                command_output_delta: false,
+                self_update: false,
+                browser_preview: false,
+                generic_ui_surface: true,
+            },
+            BridgeRuntimeEngine::ClaudeCode => BridgeCapabilitySupport {
                 review_start: false,
                 turn_steer: false,
                 command_output_delta: false,
@@ -1937,6 +2085,16 @@ impl RuntimeBackend {
                 .cursor_backend()
                 .map(RuntimeBackendRef::Cursor)
                 .ok_or_else(|| "cursor backend is unavailable".to_string()),
+            BridgeRuntimeEngine::Pi => self
+                .pi
+                .as_ref()
+                .map(RuntimeBackendRef::Pi)
+                .ok_or_else(|| "pi backend is unavailable".to_string()),
+            BridgeRuntimeEngine::ClaudeCode => self
+                .claude_code
+                .as_ref()
+                .map(RuntimeBackendRef::ClaudeCode)
+                .ok_or_else(|| "claude backend is unavailable".to_string()),
         }
     }
 
@@ -1984,6 +2142,16 @@ impl RuntimeBackend {
                     .forward_request(client_id, client_request_id, method, normalized_params)
                     .await
             }
+            RuntimeBackendRef::Pi(backend) => {
+                backend
+                    .forward_request(client_id, client_request_id, method, normalized_params)
+                    .await
+            }
+            RuntimeBackendRef::ClaudeCode(backend) => {
+                backend
+                    .forward_request(client_id, client_request_id, method, normalized_params)
+                    .await
+            }
         }
     }
 
@@ -2008,6 +2176,12 @@ impl RuntimeBackend {
                 RuntimeBackendRef::Cursor(bridge) => {
                     bridge.request_internal(method, normalized_params).await
                 }
+                RuntimeBackendRef::Pi(backend) => {
+                    backend.request_internal(method, normalized_params).await
+                }
+                RuntimeBackendRef::ClaudeCode(backend) => {
+                    backend.request_internal(method, normalized_params).await
+                }
             };
         }
 
@@ -2022,6 +2196,12 @@ impl RuntimeBackend {
             }
             RuntimeBackendRef::Cursor(bridge) => {
                 bridge.request_internal(method, normalized_params).await
+            }
+            RuntimeBackendRef::Pi(backend) => {
+                backend.request_internal(method, normalized_params).await
+            }
+            RuntimeBackendRef::ClaudeCode(backend) => {
+                backend.request_internal(method, normalized_params).await
             }
         }
     }
@@ -2109,6 +2289,55 @@ impl RuntimeBackend {
             }
         }
 
+        if let Some(pi) = &self.pi {
+            if let Some(cursor_map) = bridge_cursor.as_ref() {
+                if let Some(cursor) = cursor_map.get(&BridgeRuntimeEngine::Pi) {
+                    results.push((
+                        BridgeRuntimeEngine::Pi,
+                        pi.request_internal(
+                            "thread/list",
+                            Some(thread_list_params_with_cursor(
+                                params.as_ref(),
+                                Some(cursor),
+                            )),
+                        )
+                        .await?,
+                    ));
+                }
+            } else {
+                results.push((
+                    BridgeRuntimeEngine::Pi,
+                    pi.request_internal("thread/list", params.clone()).await?,
+                ));
+            }
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            if let Some(cursor_map) = bridge_cursor.as_ref() {
+                if let Some(cursor) = cursor_map.get(&BridgeRuntimeEngine::ClaudeCode) {
+                    results.push((
+                        BridgeRuntimeEngine::ClaudeCode,
+                        claude_code
+                            .request_internal(
+                                "thread/list",
+                                Some(thread_list_params_with_cursor(
+                                    params.as_ref(),
+                                    Some(cursor),
+                                )),
+                            )
+                            .await?,
+                    ));
+                }
+            } else {
+                results.push((
+                    BridgeRuntimeEngine::ClaudeCode,
+                    claude_code
+                        .request_internal("thread/list", params.clone())
+                        .await?,
+                ));
+            }
+        }
+
         Ok(merge_thread_list_results(results))
     }
 
@@ -2138,6 +2367,22 @@ impl RuntimeBackend {
             ));
         }
 
+        if let Some(pi) = &self.pi {
+            results.push((
+                BridgeRuntimeEngine::Pi,
+                pi.request_internal("thread/loaded/list", None).await?,
+            ));
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            results.push((
+                BridgeRuntimeEngine::ClaudeCode,
+                claude_code
+                    .request_internal("thread/loaded/list", None)
+                    .await?,
+            ));
+        }
+
         Ok(merge_loaded_thread_ids_results(results))
     }
 
@@ -2151,6 +2396,12 @@ impl RuntimeBackend {
         }
         if let Some(cursor) = self.cursor_backend() {
             approvals.extend(cursor.list_pending_approvals().await);
+        }
+        if let Some(pi) = &self.pi {
+            approvals.extend(pi.list_pending_approvals().await);
+        }
+        if let Some(claude_code) = &self.claude_code {
+            approvals.extend(claude_code.list_pending_approvals().await);
         }
         approvals.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
         approvals
@@ -2166,6 +2417,12 @@ impl RuntimeBackend {
         }
         if let Some(cursor) = self.cursor_backend() {
             requests.extend(cursor.list_pending_user_inputs().await);
+        }
+        if let Some(pi) = &self.pi {
+            requests.extend(pi.list_pending_user_inputs().await);
+        }
+        if let Some(claude_code) = &self.claude_code {
+            requests.extend(claude_code.list_pending_user_inputs().await);
         }
         requests.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
         requests
@@ -2194,6 +2451,18 @@ impl RuntimeBackend {
             }
         }
 
+        if let Some(pi) = &self.pi {
+            if let Some(approval) = pi.resolve_approval(approval_id, decision).await? {
+                return Ok(Some(approval));
+            }
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            if let Some(approval) = claude_code.resolve_approval(approval_id, decision).await? {
+                return Ok(Some(approval));
+            }
+        }
+
         Ok(None)
     }
 
@@ -2216,6 +2485,18 @@ impl RuntimeBackend {
 
         if let Some(cursor) = self.cursor_backend() {
             if let Some(request) = cursor.resolve_user_input(request_id, answers).await? {
+                return Ok(Some(request));
+            }
+        }
+
+        if let Some(pi) = &self.pi {
+            if let Some(request) = pi.resolve_user_input(request_id, answers).await? {
+                return Ok(Some(request));
+            }
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            if let Some(request) = claude_code.resolve_user_input(request_id, answers).await? {
                 return Ok(Some(request));
             }
         }
@@ -2253,6 +2534,10 @@ impl RuntimeBackend {
             opencode.hub.send_json(client_id, payload).await;
         } else if let Some(cursor) = self.cursor_backend() {
             cursor.hub.send_json(client_id, payload).await;
+        } else if let Some(pi) = &self.pi {
+            pi.hub.send_json(client_id, payload).await;
+        } else if let Some(claude_code) = &self.claude_code {
+            claude_code.hub.send_json(client_id, payload).await;
         }
     }
 }
@@ -2261,6 +2546,50 @@ fn configure_managed_child_command(command: &mut Command) {
     command.kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
+}
+
+/// Like `configure_managed_child_command` but WITHOUT moving the child into its
+/// own process group. The Claude Code CLI (2.1.158) gates its stdio
+/// permission-prompt channel on being a child within the parent's process
+/// session: when spawned as its own process-group/session leader (the effect of
+/// `process_group(0)`), `--permission-prompt-tool stdio` is silently bypassed --
+/// claude auto-runs every tool and never emits a `can_use_tool` control_request,
+/// so `bridge/approval.requested` never fires. (Verified live: identical args,
+/// session-leader => no approval + auto-run; same-session child => approval +
+/// runs only on allow.) We keep `kill_on_drop(true)` so the child still dies
+/// with the bridge, and tear it down by PID (see `terminate_claude_child`).
+fn configure_claude_child_command(command: &mut Command) {
+    command.kill_on_drop(true);
+}
+
+/// Terminate a Claude child by PID (it is NOT a process-group leader, so the
+/// group-wide `terminate_managed_child` must not be used -- its pid is not a
+/// distinct pgid and `killpg(pid)` could hit the bridge's own group).
+async fn terminate_claude_child(pid: u32, label: &str) {
+    #[cfg(unix)]
+    {
+        let target = pid as i32;
+        if target <= 0 {
+            return;
+        }
+        let term = unsafe { libc::kill(target, libc::SIGTERM) };
+        if term != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                eprintln!("failed to terminate {label} process {target}: {error}");
+            }
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if unsafe { libc::kill(target, 0) } == 0 {
+            let _ = unsafe { libc::kill(target, libc::SIGKILL) };
+        }
+        return;
+    }
+    #[cfg(not(unix))]
+    {
+        terminate_managed_child(pid, label).await;
+    }
 }
 
 async fn terminate_managed_child(pid: u32, label: &str) {
@@ -2350,6 +2679,8 @@ enum RuntimeBackendRef<'a> {
     Codex(Arc<AppServerBridge>),
     Opencode(&'a Arc<OpencodeBackend>),
     Cursor(Arc<AppServerBridge>),
+    Pi(&'a Arc<PiBackend>),
+    ClaudeCode(&'a Arc<ClaudeCodeBackend>),
 }
 
 struct ClientHub {
@@ -5727,6 +6058,2815 @@ impl OpencodeBackend {
     async fn broadcast_json_notification(&self, method: &str, params: Value) {
         self.hub.broadcast_notification(method, params).await;
     }
+}
+
+// ---------------------------------------------------------------------------
+// PiBackend: pooled single-session stdio process speaking pi's `{"type":...}`
+// JSONL RPC protocol (@mariozechner/pi-coding-agent). Structurally modeled on
+// OpencodeBackend (bespoke non-AppServerBridge backend): one child process,
+// stdout/stderr/wait loops, pending_approvals/pending_user_inputs maps, and the
+// same public method surface used by RuntimeBackendRef dispatch.
+// ---------------------------------------------------------------------------
+
+const PI_SWITCH_SESSION_TIMEOUT: Duration = Duration::from_secs(30);
+const PI_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Clone)]
+struct PiPendingApprovalEntry {
+    approval: PendingApproval,
+}
+
+#[derive(Clone)]
+struct PiPendingUserInputEntry {
+    request: PendingUserInputRequest,
+}
+
+/// One discovered/known pi session and the JSONL file backing it.
+#[derive(Clone)]
+struct PiSessionRecord {
+    file: PathBuf,
+}
+
+struct PiBackend {
+    child: Mutex<Child>,
+    child_pid: u32,
+    hub: Arc<ClientHub>,
+    writer: Mutex<ChildStdin>,
+    workdir: PathBuf,
+    session_root: PathBuf,
+    /// Currently-active sessionId on the shared pi process.
+    active_session: Mutex<Option<String>>,
+    /// Serializes all thread-scoped operations across the pooled process.
+    turn_lock: Mutex<()>,
+    /// sessionId -> backing JSONL file path.
+    sessions: RwLock<HashMap<String, PiSessionRecord>>,
+    /// Per-session active turn id (synthetic; one turn at a time per session).
+    active_turns: RwLock<HashMap<String, String>>,
+    /// Correlation id counter for commands that expect a `response`.
+    next_command_id: AtomicU64,
+    /// id -> oneshot resolved when `{"type":"response","id":...}` arrives.
+    command_waiters: Mutex<HashMap<String, oneshot::Sender<Value>>>,
+    pending_approvals: Mutex<HashMap<String, PiPendingApprovalEntry>>,
+    pending_user_inputs: Mutex<HashMap<String, PiPendingUserInputEntry>>,
+}
+
+impl PiBackend {
+    async fn start(config: &Arc<BridgeConfig>, hub: Arc<ClientHub>) -> Result<Arc<Self>, String> {
+        let extension_path = pi_extension_path(config)?;
+
+        let mut command = Command::new(&config.pi_cli_bin);
+        command
+            .arg("--mode")
+            .arg("rpc")
+            .arg("--extension")
+            .arg(&extension_path)
+            .current_dir(&config.workdir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        configure_managed_child_command(&mut command);
+
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("failed to start pi --mode rpc: {error}"))?;
+        let child_pid = child.id().ok_or_else(|| "pi pid unavailable".to_string())?;
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "pi stdin unavailable".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "pi stdout unavailable".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "pi stderr unavailable".to_string())?;
+
+        let session_root = resolve_pi_session_root(config);
+
+        let backend = Arc::new(Self {
+            child: Mutex::new(child),
+            child_pid,
+            hub,
+            writer: Mutex::new(stdin),
+            workdir: config.workdir.clone(),
+            session_root,
+            active_session: Mutex::new(None),
+            turn_lock: Mutex::new(()),
+            sessions: RwLock::new(HashMap::new()),
+            active_turns: RwLock::new(HashMap::new()),
+            next_command_id: AtomicU64::new(1),
+            command_waiters: Mutex::new(HashMap::new()),
+            pending_approvals: Mutex::new(HashMap::new()),
+            pending_user_inputs: Mutex::new(HashMap::new()),
+        });
+
+        backend.spawn_stdout_loop(stdout);
+        backend.spawn_stderr_loop(stderr);
+        backend.spawn_wait_loop();
+
+        Ok(backend)
+    }
+
+    async fn request_shutdown(&self) {
+        terminate_managed_child(self.child_pid, "pi").await;
+    }
+
+    fn spawn_stdout_loop(self: &Arc<Self>, stdout: ChildStdout) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => {
+                        let trimmed = line.trim_end_matches('\r');
+                        if trimmed.trim().is_empty() {
+                            continue;
+                        }
+                        match serde_json::from_str::<Value>(trimmed) {
+                            Ok(event) => this.handle_event(event).await,
+                            Err(error) => {
+                                eprintln!("[pi] unparseable stdout line ({error}): {trimmed}");
+                            }
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        eprintln!("pi stdout read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_stderr_loop(self: &Arc<Self>, stderr: tokio::process::ChildStderr) {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => eprintln!("[pi] {line}"),
+                    Ok(None) => break,
+                    Err(error) => {
+                        eprintln!("pi stderr read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_wait_loop(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let status_result = {
+                let mut child = this.child.lock().await;
+                child.wait().await
+            };
+
+            match status_result {
+                Ok(status) => eprintln!("pi exited with status: {status}"),
+                Err(error) => eprintln!("failed waiting for pi exit: {error}"),
+            }
+
+            this.pending_approvals.lock().await.clear();
+            this.pending_user_inputs.lock().await.clear();
+            this.command_waiters.lock().await.clear();
+            this.active_turns.write().await.clear();
+            *this.active_session.lock().await = None;
+        });
+    }
+
+    #[allow(dead_code)]
+    async fn child_has_exited(&self) -> bool {
+        let mut child = self.child.lock().await;
+        match child.try_wait() {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(error) => {
+                eprintln!("failed to poll pi child status: {error}");
+                true
+            }
+        }
+    }
+
+    async fn write_json(&self, payload: Value) -> Result<(), String> {
+        let line = serde_json::to_string(&payload)
+            .map_err(|error| format!("failed to serialize pi command: {error}"))?;
+        let mut writer = self.writer.lock().await;
+        writer
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| format!("failed writing pi command: {error}"))?;
+        writer
+            .write_all(b"\n")
+            .await
+            .map_err(|error| format!("failed writing pi command newline: {error}"))?;
+        writer
+            .flush()
+            .await
+            .map_err(|error| format!("failed flushing pi command: {error}"))
+    }
+
+    /// Send a command tagged with a correlation `id` and await its `response`.
+    async fn send_command_awaiting_response(
+        &self,
+        mut payload: Value,
+        timeout_duration: Duration,
+    ) -> Result<Value, String> {
+        let command_id = format!(
+            "cmd-{}",
+            self.next_command_id.fetch_add(1, Ordering::Relaxed)
+        );
+        if let Some(object) = payload.as_object_mut() {
+            object.insert("id".to_string(), Value::String(command_id.clone()));
+        }
+
+        let (tx, rx) = oneshot::channel();
+        self.command_waiters
+            .lock()
+            .await
+            .insert(command_id.clone(), tx);
+
+        if let Err(error) = self.write_json(payload).await {
+            self.command_waiters.lock().await.remove(&command_id);
+            return Err(error);
+        }
+
+        match timeout(timeout_duration, rx).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(_)) => {
+                self.command_waiters.lock().await.remove(&command_id);
+                Err("pi command channel closed before response".to_string())
+            }
+            Err(_) => {
+                self.command_waiters.lock().await.remove(&command_id);
+                Err("pi command timed out waiting for response".to_string())
+            }
+        }
+    }
+
+    /// Acquire the shared turn lock and ensure `session_id` is the active
+    /// session on the pooled process, issuing a `switch_session` if needed.
+    async fn activate_session<'a>(
+        &'a self,
+        session_id: &str,
+    ) -> Result<tokio::sync::MutexGuard<'a, ()>, String> {
+        let guard = self.turn_lock.lock().await;
+
+        let already_active = {
+            let active = self.active_session.lock().await;
+            active.as_deref() == Some(session_id)
+        };
+        if already_active {
+            return Ok(guard);
+        }
+
+        // Resolve the target path from our own registry first (trusted), falling
+        // back to a filesystem rescan. pi's `switch_session` does NOT fail on a
+        // bogus path — it silently adopts whatever path it is handed and returns
+        // success — so the response cannot be used to detect a bad target. The
+        // only safe guard is to reject session ids we cannot resolve to any
+        // known path at all. A freshly-created session has a known intended path
+        // but no file on disk yet (pi writes it on the first persisted message);
+        // that path is legitimate and pi will create/adopt it, so we must NOT
+        // require the file to already exist.
+        let file = self
+            .session_file_for(session_id)
+            .await
+            .ok_or_else(|| format!("unknown pi session: {session_id}"))?;
+
+        let response = self
+            .send_command_awaiting_response(
+                json!({
+                    "type": "switch_session",
+                    "sessionPath": file.to_string_lossy(),
+                }),
+                PI_SWITCH_SESSION_TIMEOUT,
+            )
+            .await?;
+        pi_check_response_success(&response, "switch_session")?;
+        // `cancelled == true` only happens when a `session_before_switch`
+        // extension vetoes the switch; it is no longer the primary failure
+        // signal (see above) but is still honored when present.
+        if response
+            .get("data")
+            .and_then(|data| data.get("cancelled"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            return Err("pi switch_session was cancelled".to_string());
+        }
+
+        *self.active_session.lock().await = Some(session_id.to_string());
+        Ok(guard)
+    }
+
+    async fn session_file_for(&self, session_id: &str) -> Option<PathBuf> {
+        if let Some(record) = self.sessions.read().await.get(session_id) {
+            return Some(record.file.clone());
+        }
+        // Fall back to a filesystem rescan in case the session was created
+        // outside this process lifetime.
+        self.rescan_sessions().await;
+        self.sessions
+            .read()
+            .await
+            .get(session_id)
+            .map(|record| record.file.clone())
+    }
+
+    // ---- event handling -------------------------------------------------
+
+    async fn handle_event(&self, event: Value) {
+        let Some(event_type) = event.get("type").and_then(Value::as_str) else {
+            return;
+        };
+
+        match event_type {
+            "response" => self.handle_command_response(event).await,
+            "agent_start" => self.handle_agent_start().await,
+            "agent_end" => self.handle_agent_end().await,
+            "message_update" => self.handle_message_update(&event).await,
+            "tool_execution_start" => self.handle_tool_execution_start(&event).await,
+            "tool_execution_end" => self.handle_tool_execution_end(&event).await,
+            "session_info_changed" => self.handle_session_info_changed(&event).await,
+            "extension_ui_request" => self.handle_extension_ui_request(&event).await,
+            // Bookkeeping-only or safely-ignored events.
+            "turn_start"
+            | "turn_end"
+            | "message_start"
+            | "message_end"
+            | "queue_update"
+            | "tool_execution_update" => {}
+            _ => {}
+        }
+    }
+
+    async fn handle_command_response(&self, event: Value) {
+        if let Some(id) = event.get("id").and_then(Value::as_str) {
+            if let Some(waiter) = self.command_waiters.lock().await.remove(id) {
+                let _ = waiter.send(event);
+            }
+        }
+    }
+
+    async fn active_thread_id(&self) -> Option<String> {
+        self.active_session
+            .lock()
+            .await
+            .as_ref()
+            .map(|session_id| encode_engine_qualified_id(BridgeRuntimeEngine::Pi, session_id))
+    }
+
+    async fn handle_agent_start(&self) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let session_id = decode_engine_qualified_id(&thread_id);
+        let turn_id = format!("turn-{}", Utc::now().timestamp_millis());
+        self.active_turns
+            .write()
+            .await
+            .insert(session_id, turn_id.clone());
+
+        self.broadcast_json_notification(
+            "turn/started",
+            json!({ "threadId": thread_id, "turnId": turn_id }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "running" }),
+        )
+        .await;
+    }
+
+    async fn handle_agent_end(&self) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let session_id = decode_engine_qualified_id(&thread_id);
+        let turn_id = self.active_turns.write().await.remove(&session_id);
+
+        self.broadcast_json_notification(
+            "turn/completed",
+            json!({ "threadId": thread_id, "turnId": turn_id, "status": "completed" }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "idle" }),
+        )
+        .await;
+    }
+
+    async fn handle_message_update(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let Some(assistant_event) = event.get("assistantMessageEvent") else {
+            return;
+        };
+        let kind = assistant_event.get("type").and_then(Value::as_str);
+        // Read the delta defensively: prefer `delta`, fall back to `text`.
+        let delta = read_string(assistant_event.get("delta"))
+            .or_else(|| read_string(assistant_event.get("text")))
+            .unwrap_or_default();
+        if delta.is_empty() {
+            return;
+        }
+        let item_id = read_string(assistant_event.get("contentIndex"))
+            .or_else(|| {
+                assistant_event
+                    .get("contentIndex")
+                    .and_then(Value::as_u64)
+                    .map(|index| index.to_string())
+            })
+            .unwrap_or_else(|| "0".to_string());
+        let item_id = format!("{}:{item_id}", decode_engine_qualified_id(&thread_id));
+
+        match kind {
+            Some("text_delta") => {
+                self.broadcast_json_notification(
+                    "item/agentMessage/delta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": delta }),
+                )
+                .await;
+            }
+            Some("thinking_delta") => {
+                self.broadcast_json_notification(
+                    "item/reasoning/textDelta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": delta }),
+                )
+                .await;
+            }
+            _ => {}
+        }
+    }
+
+    async fn handle_tool_execution_start(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let Some(tool_call_id) = read_string(event.get("toolCallId")) else {
+            return;
+        };
+        let tool_name = read_string(event.get("toolName")).unwrap_or_default();
+        self.broadcast_json_notification(
+            "item/started",
+            json!({
+                "threadId": thread_id,
+                "item": {
+                    "id": tool_call_id,
+                    "type": "toolCall",
+                    "toolName": tool_name,
+                    "args": event.get("args").cloned().unwrap_or(Value::Null),
+                    "status": "running",
+                }
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_tool_execution_end(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let Some(tool_call_id) = read_string(event.get("toolCallId")) else {
+            return;
+        };
+        let tool_name = read_string(event.get("toolName")).unwrap_or_default();
+        let is_error = read_bool(event.get("isError")).unwrap_or(false);
+        self.broadcast_json_notification(
+            "item/completed",
+            json!({
+                "threadId": thread_id,
+                "item": {
+                    "id": tool_call_id,
+                    "type": "toolCall",
+                    "toolName": tool_name,
+                    "result": event.get("result").cloned().unwrap_or(Value::Null),
+                    "status": if is_error { "failed" } else { "completed" },
+                }
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_session_info_changed(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        self.broadcast_json_notification(
+            "thread/name/updated",
+            json!({
+                "threadId": thread_id,
+                "threadName": read_string(event.get("name")),
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_extension_ui_request(&self, event: &Value) {
+        let Some(request_id) = read_string(event.get("id")) else {
+            return;
+        };
+        let method = read_string(event.get("method")).unwrap_or_default();
+        let thread_id = self
+            .active_thread_id()
+            .await
+            .unwrap_or_else(|| encode_engine_qualified_id(BridgeRuntimeEngine::Pi, ""));
+        let session_id = decode_engine_qualified_id(&thread_id);
+
+        match method.as_str() {
+            "confirm" => {
+                let title = read_string(event.get("title")).unwrap_or_default();
+                let message = read_string(event.get("message")).unwrap_or_default();
+                let reason = if title.is_empty() {
+                    Some(message.clone())
+                } else if message.is_empty() {
+                    Some(title.clone())
+                } else {
+                    Some(format!("{title}\n{message}"))
+                };
+
+                let approval = PendingApproval {
+                    id: request_id.clone(),
+                    kind: "command".to_string(),
+                    thread_id: thread_id.clone(),
+                    turn_id: self
+                        .active_turns
+                        .read()
+                        .await
+                        .get(&session_id)
+                        .cloned()
+                        .unwrap_or_else(|| session_id.clone()),
+                    item_id: request_id.clone(),
+                    requested_at: now_iso(),
+                    reason,
+                    command: if message.is_empty() {
+                        None
+                    } else {
+                        Some(message)
+                    },
+                    cwd: Some(self.workdir.to_string_lossy().to_string()),
+                    grant_root: None,
+                    proposed_execpolicy_amendment: None,
+                };
+
+                self.pending_approvals.lock().await.insert(
+                    request_id.clone(),
+                    PiPendingApprovalEntry {
+                        approval: approval.clone(),
+                    },
+                );
+
+                self.broadcast_json_notification(
+                    "bridge/approval.requested",
+                    serde_json::to_value(approval).unwrap_or(Value::Null),
+                )
+                .await;
+            }
+            "input" => {
+                let title = read_string(event.get("title")).unwrap_or_default();
+                let message = read_string(event.get("message"))
+                    .or_else(|| read_string(event.get("prompt")))
+                    .unwrap_or_default();
+                let question = PendingUserInputQuestion {
+                    id: format!("{request_id}:0"),
+                    header: if title.is_empty() {
+                        "Input requested".to_string()
+                    } else {
+                        title
+                    },
+                    question: message,
+                    is_other: true,
+                    is_secret: false,
+                    options: None,
+                };
+                let request = PendingUserInputRequest {
+                    id: request_id.clone(),
+                    thread_id: thread_id.clone(),
+                    turn_id: self
+                        .active_turns
+                        .read()
+                        .await
+                        .get(&session_id)
+                        .cloned()
+                        .unwrap_or_else(|| session_id.clone()),
+                    item_id: request_id.clone(),
+                    requested_at: now_iso(),
+                    questions: vec![question],
+                };
+
+                self.pending_user_inputs.lock().await.insert(
+                    request_id.clone(),
+                    PiPendingUserInputEntry {
+                        request: request.clone(),
+                    },
+                );
+
+                self.broadcast_json_notification(
+                    "bridge/userInput.requested",
+                    serde_json::to_value(request).unwrap_or(Value::Null),
+                )
+                .await;
+            }
+            // notify/setStatus/setWidget/setTitle/select/editor/set_editor_text:
+            // safely acknowledged/ignored. For requests that block on a reply
+            // (select), reply with a benign cancellation so pi does not hang.
+            "select" => {
+                let _ = self
+                    .write_json(json!({
+                        "type": "extension_ui_response",
+                        "id": request_id,
+                        "value": Value::Null,
+                    }))
+                    .await;
+            }
+            _ => {}
+        }
+    }
+
+    // ---- forwarded request surface -------------------------------------
+
+    async fn forward_request(
+        &self,
+        client_id: u64,
+        client_request_id: Value,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<(), String> {
+        match self.dispatch_request(method, params).await {
+            Ok(result) => {
+                let normalized =
+                    normalize_forwarded_result(method, result, BridgeRuntimeEngine::Pi);
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({ "id": client_request_id, "result": normalized }),
+                    )
+                    .await;
+                Ok(())
+            }
+            Err(error) => {
+                let code = if error.starts_with("unsupported pi backend method:") {
+                    -32601
+                } else {
+                    -32000
+                };
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({
+                            "id": client_request_id,
+                            "error": { "code": code, "message": error }
+                        }),
+                    )
+                    .await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn request_internal(&self, method: &str, params: Option<Value>) -> Result<Value, String> {
+        self.dispatch_request(method, params).await
+    }
+
+    async fn dispatch_request(&self, method: &str, params: Option<Value>) -> Result<Value, String> {
+        match method {
+            "account/logout" => Ok(json!({})),
+            "account/rateLimits/read" => Ok(json!({})),
+            "account/read" => Ok(json!({
+                "account": Value::Null,
+                "requiresOpenaiAuth": false,
+            })),
+            "config/read" => Ok(json!({ "config": {} })),
+            "thread/list" => self.list_threads(params).await,
+            "thread/loaded/list" => self.list_loaded_threads().await,
+            "thread/read" => self.read_thread(params).await,
+            "thread/start" => self.start_thread(params).await,
+            "thread/name/set" => self.set_thread_name(params).await,
+            "thread/fork" => self.fork_thread(params).await,
+            "thread/resume" => Ok(json!({ "model": Value::Null, "effort": Value::Null })),
+            "review/start" => Err("review/start is not supported for pi threads".to_string()),
+            "turn/start" => self.start_turn(params).await,
+            "turn/interrupt" => self.interrupt_turn(params).await,
+            "turn/steer" => self.steer_turn(params).await,
+            "model/list" => Ok(json!({ "data": [] })),
+            _ => Err(format!("unsupported pi backend method: {method}")),
+        }
+    }
+
+    // ---- filesystem-backed thread/list + thread/read -------------------
+
+    async fn rescan_sessions(&self) {
+        let records = pi_scan_session_files(&self.session_root, &self.workdir).await;
+        let mut sessions = self.sessions.write().await;
+        for record in records {
+            sessions.insert(record.session_id, PiSessionRecord { file: record.file });
+        }
+    }
+
+    async fn list_threads(&self, _params: Option<Value>) -> Result<Value, String> {
+        let records = pi_scan_session_files(&self.session_root, &self.workdir).await;
+
+        // Refresh the in-memory registry from disk.
+        {
+            let mut sessions = self.sessions.write().await;
+            for record in &records {
+                sessions.insert(
+                    record.session_id.clone(),
+                    PiSessionRecord {
+                        file: record.file.clone(),
+                    },
+                );
+            }
+        }
+
+        let mut data = Vec::new();
+        for record in &records {
+            data.push(json!({
+                "id": record.session_id,
+                "name": record.name,
+                "title": record.name,
+                "preview": Value::Null,
+                "createdAt": record.created_at_sec,
+                "updatedAt": record.updated_at_sec,
+                "status": { "type": "idle" },
+                "cwd": record.cwd,
+                "source": match record.parent_session.as_ref() {
+                    Some(parent) => json!({
+                        "kind": "subAgentThreadSpawn",
+                        "parentThreadId": parent,
+                    }),
+                    None => json!("appServer"),
+                },
+            }));
+        }
+
+        data.sort_by(|a, b| {
+            let left = a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            let right = b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            right.cmp(&left)
+        });
+
+        Ok(json!({ "data": data }))
+    }
+
+    async fn list_loaded_threads(&self) -> Result<Value, String> {
+        let ids = self
+            .active_session
+            .lock()
+            .await
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(json!({ "data": ids }))
+    }
+
+    async fn read_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/read requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .ok_or_else(|| "thread/read requires threadId".to_string())?;
+        let session_id = decode_engine_qualified_id(&session_id);
+        let include_turns = params_object
+            .get("includeTurns")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let file = self
+            .session_file_for(&session_id)
+            .await
+            .ok_or_else(|| format!("unknown pi session: {session_id}"))?;
+        // A known session may have no JSONL file yet (pi writes it only after the
+        // first persisted message). Tolerate that: return an empty, zero-message
+        // thread shell instead of erroring.
+        let parsed = if file.exists() {
+            pi_read_session_file(&file)
+                .await
+                .map_err(|error| format!("failed reading pi session {session_id}: {error}"))?
+        } else {
+            let now = now_unix_sec();
+            PiSessionFileParse {
+                name: None,
+                cwd: Some(self.workdir.to_string_lossy().to_string()),
+                parent_session: None,
+                created_at_sec: now,
+                updated_at_sec: now,
+                messages: Vec::new(),
+            }
+        };
+
+        let mut thread = json!({
+            "id": session_id,
+            "name": parsed.name,
+            "title": parsed.name,
+            "preview": Value::Null,
+            "createdAt": parsed.created_at_sec,
+            "updatedAt": parsed.updated_at_sec,
+            "status": { "type": "idle" },
+            "cwd": parsed.cwd,
+            "source": match parsed.parent_session.as_ref() {
+                Some(parent) => json!({
+                    "kind": "subAgentThreadSpawn",
+                    "parentThreadId": parent,
+                }),
+                None => json!("appServer"),
+            },
+        });
+
+        if include_turns {
+            thread["turns"] = Value::Array(parsed.messages);
+        }
+
+        Ok(json!({ "thread": thread }))
+    }
+
+    async fn start_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params.as_ref().and_then(Value::as_object);
+        let requested_name = read_string(params_object.and_then(|params| params.get("threadName")))
+            .or_else(|| read_string(params_object.and_then(|params| params.get("name"))));
+
+        let _guard = self.turn_lock.lock().await;
+
+        // Create a fresh session, then read state to capture id + file.
+        let response = self
+            .send_command_awaiting_response(json!({ "type": "new_session" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "new_session")?;
+
+        let state = self
+            .send_command_awaiting_response(json!({ "type": "get_state" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&state, "get_state")?;
+        let data = state.get("data").cloned().unwrap_or(Value::Null);
+        let session_id = read_string(data.get("sessionId"))
+            .ok_or_else(|| "pi get_state returned no sessionId".to_string())?;
+        // `sessionFile` is optional in get_state: it is absent in ephemeral mode,
+        // and even when present the JSONL file does not exist on disk yet (pi only
+        // writes it once the first message is persisted). The path it reports is
+        // where the file WILL be written, so we register it now — without
+        // touching the filesystem — so a subsequent thread-scoped op can
+        // switch_session to this id even before any turn has run.
+        let session_file = read_string(data.get("sessionFile")).map(PathBuf::from);
+
+        if let Some(file) = session_file.clone() {
+            self.sessions
+                .write()
+                .await
+                .insert(session_id.clone(), PiSessionRecord { file });
+        } else {
+            // Ephemeral session with no backing file path: rescan in case pi
+            // surfaces one via the filesystem, but proceed regardless — the
+            // session is the active one on the pooled process, so the immediate
+            // follow-up turn still targets it correctly.
+            self.rescan_sessions().await;
+        }
+        *self.active_session.lock().await = Some(session_id.clone());
+
+        if let Some(name) = requested_name.as_ref() {
+            let _ = self
+                .send_command_awaiting_response(
+                    json!({ "type": "set_session_name", "name": name }),
+                    PI_COMMAND_TIMEOUT,
+                )
+                .await;
+        }
+
+        let thread = json!({
+            "id": session_id,
+            "name": requested_name,
+            "title": requested_name,
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    async fn set_thread_name(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/name/set requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/name/set requires threadId".to_string())?;
+        let thread_name = read_string(params_object.get("threadName"))
+            .or_else(|| read_string(params_object.get("name")))
+            .ok_or_else(|| "thread/name/set requires threadName".to_string())?;
+
+        let _guard = self.activate_session(&session_id).await?;
+        let response = self
+            .send_command_awaiting_response(
+                json!({ "type": "set_session_name", "name": thread_name }),
+                PI_COMMAND_TIMEOUT,
+            )
+            .await?;
+        pi_check_response_success(&response, "set_session_name")?;
+        Ok(json!({}))
+    }
+
+    async fn fork_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/fork requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/fork requires threadId".to_string())?;
+        let entry_id = read_string(params_object.get("entryId"))
+            .or_else(|| read_string(params_object.get("turnId")));
+
+        let _guard = self.activate_session(&session_id).await?;
+        let mut command = json!({ "type": "fork" });
+        if let Some(entry_id) = entry_id {
+            command["entryId"] = Value::String(entry_id);
+        }
+        let response = self
+            .send_command_awaiting_response(command, PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "fork")?;
+
+        // Capture the forked session's id + file via get_state.
+        let state = self
+            .send_command_awaiting_response(json!({ "type": "get_state" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&state, "get_state")?;
+        let data = state.get("data").cloned().unwrap_or(Value::Null);
+        let new_session_id = read_string(data.get("sessionId")).unwrap_or(session_id);
+        if let Some(file) = read_string(data.get("sessionFile")).map(PathBuf::from) {
+            self.sessions
+                .write()
+                .await
+                .insert(new_session_id.clone(), PiSessionRecord { file });
+        }
+        *self.active_session.lock().await = Some(new_session_id.clone());
+
+        let thread = json!({
+            "id": new_session_id,
+            "name": read_string(data.get("sessionName")),
+            "title": read_string(data.get("sessionName")),
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    async fn start_turn(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/start requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/start requires threadId".to_string())?;
+        let message = pi_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/start requires non-empty input".to_string());
+        }
+
+        let _guard = self.activate_session(&session_id).await?;
+        // If a turn is already streaming for this session, use steering behavior.
+        let is_streaming = self.active_turns.read().await.contains_key(&session_id);
+        let mut command = json!({ "type": "prompt", "message": message });
+        if is_streaming {
+            command["streamingBehavior"] = Value::String("steer".to_string());
+        }
+        let response = self
+            .send_command_awaiting_response(command, PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "prompt")?;
+
+        // The agent_start event drives turn/started; synthesize a turn id here
+        // so the caller has something to correlate immediately.
+        let turn_id = self
+            .active_turns
+            .read()
+            .await
+            .get(&session_id)
+            .cloned()
+            .unwrap_or_else(|| format!("turn-{}", Utc::now().timestamp_millis()));
+        Ok(json!({ "turn": { "id": turn_id } }))
+    }
+
+    async fn steer_turn(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/steer requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/steer requires threadId".to_string())?;
+        let message = pi_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/steer requires non-empty input".to_string());
+        }
+
+        let _guard = self.activate_session(&session_id).await?;
+        let is_streaming = self.active_turns.read().await.contains_key(&session_id);
+        let command_type = if is_streaming { "steer" } else { "follow_up" };
+        let response = self
+            .send_command_awaiting_response(
+                json!({ "type": command_type, "message": message }),
+                PI_COMMAND_TIMEOUT,
+            )
+            .await?;
+        pi_check_response_success(&response, command_type)?;
+        Ok(json!({}))
+    }
+
+    async fn interrupt_turn(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/interrupt requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/interrupt requires threadId".to_string())?;
+
+        let _guard = self.activate_session(&session_id).await?;
+        let response = self
+            .send_command_awaiting_response(json!({ "type": "abort" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "abort")?;
+        Ok(json!({}))
+    }
+
+    // ---- approvals / user input ----------------------------------------
+
+    async fn list_pending_approvals(&self) -> Vec<PendingApproval> {
+        let mut approvals = self
+            .pending_approvals
+            .lock()
+            .await
+            .values()
+            .map(|entry| entry.approval.clone())
+            .collect::<Vec<_>>();
+        approvals.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
+        approvals
+    }
+
+    async fn list_pending_user_inputs(&self) -> Vec<PendingUserInputRequest> {
+        let mut requests = self
+            .pending_user_inputs
+            .lock()
+            .await
+            .values()
+            .map(|entry| entry.request.clone())
+            .collect::<Vec<_>>();
+        requests.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
+        requests
+    }
+
+    async fn resolve_approval(
+        &self,
+        approval_id: &str,
+        decision: &Value,
+    ) -> Result<Option<PendingApproval>, String> {
+        let pending = self.pending_approvals.lock().await.remove(approval_id);
+        let Some(pending) = pending else {
+            return Ok(None);
+        };
+
+        let confirmed = match parse_approval_decision(decision) {
+            Some(ApprovalDecisionCanonical::Accept)
+            | Some(ApprovalDecisionCanonical::AcceptForSession)
+            | Some(ApprovalDecisionCanonical::AcceptWithExecpolicyAmendment(_)) => true,
+            Some(ApprovalDecisionCanonical::Decline) | Some(ApprovalDecisionCanonical::Cancel) => {
+                false
+            }
+            None => {
+                self.pending_approvals
+                    .lock()
+                    .await
+                    .insert(approval_id.to_string(), pending.clone());
+                return Err("invalid approval decision payload".to_string());
+            }
+        };
+
+        if let Err(error) = self
+            .write_json(json!({
+                "type": "extension_ui_response",
+                "id": approval_id,
+                "confirmed": confirmed,
+            }))
+            .await
+        {
+            self.pending_approvals
+                .lock()
+                .await
+                .insert(approval_id.to_string(), pending.clone());
+            return Err(error);
+        }
+
+        self.broadcast_json_notification(
+            "bridge/approval.resolved",
+            json!({
+                "id": pending.approval.id,
+                "threadId": pending.approval.thread_id,
+                "decision": decision,
+                "resolvedAt": now_iso(),
+            }),
+        )
+        .await;
+
+        Ok(Some(pending.approval))
+    }
+
+    async fn resolve_user_input(
+        &self,
+        request_id: &str,
+        answers: &HashMap<String, UserInputAnswerPayload>,
+    ) -> Result<Option<PendingUserInputRequest>, String> {
+        let pending = self.pending_user_inputs.lock().await.remove(request_id);
+        let Some(pending) = pending else {
+            return Ok(None);
+        };
+
+        // pi input requests carry a single value; take the first answer string.
+        let value = pending
+            .request
+            .questions
+            .first()
+            .and_then(|question| answers.get(&question.id))
+            .and_then(|answer| answer.answers.first().cloned())
+            .unwrap_or_default();
+
+        if let Err(error) = self
+            .write_json(json!({
+                "type": "extension_ui_response",
+                "id": request_id,
+                "value": value,
+            }))
+            .await
+        {
+            self.pending_user_inputs
+                .lock()
+                .await
+                .insert(request_id.to_string(), pending.clone());
+            return Err(error);
+        }
+
+        self.broadcast_json_notification(
+            "bridge/userInput.resolved",
+            json!({
+                "id": pending.request.id,
+                "threadId": pending.request.thread_id,
+                "turnId": pending.request.turn_id,
+                "resolvedAt": now_iso(),
+            }),
+        )
+        .await;
+
+        Ok(Some(pending.request))
+    }
+
+    async fn broadcast_json_notification(&self, method: &str, params: Value) {
+        self.hub.broadcast_notification(method, params).await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ClaudeCodeBackend: one long-lived `claude` child process per active thread,
+// speaking Claude Code's NDJSON stream-json protocol with the SDK
+// control-request permission channel. Unlike PiBackend (a single pooled
+// process serialized by switch_session), Claude Code is PER-THREAD: the backend
+// holds a map of sessionId -> live child handle, spawned lazily on thread/start
+// or first turn. Idle sessions can be torn down and reopened via --resume.
+// thread/list + thread/read are served purely from the filesystem
+// (~/.claude/projects/<encoded-cwd>/*.jsonl) without spawning a process.
+// Same public method surface as the other backends for RuntimeBackendRef
+// dispatch.
+// ---------------------------------------------------------------------------
+
+/// One pending `can_use_tool` approval: the surfaced approval, the owning
+/// sessionId so resolve can find the right child's stdin, and the original tool
+/// input that must be echoed back as `updatedInput` on allow.
+#[derive(Clone)]
+struct ClaudePendingApprovalEntry {
+    approval: PendingApproval,
+    session_id: String,
+    original_input: Value,
+    /// claude re-emits the SAME logical `can_use_tool` permission request
+    /// several times with incrementing top-level `request_id`s (req_0_, req_1_,
+    /// ...) for one tool while it waits, and does not populate a stable
+    /// `tool_use_id` on the request. We collapse these into one surfaced
+    /// approval (keyed by session+tool+input) and keep the most recent
+    /// `request_id` here so resolve replies to a request claude still honors.
+    latest_request_id: String,
+}
+
+/// A single live `claude` child process backing one thread.
+struct ClaudeSession {
+    session_id: String,
+    child_pid: u32,
+    child: Mutex<Child>,
+    writer: Mutex<ChildStdin>,
+}
+
+impl ClaudeSession {
+    async fn write_json(&self, payload: Value) -> Result<(), String> {
+        let line = serde_json::to_string(&payload)
+            .map_err(|error| format!("failed to serialize claude command: {error}"))?;
+        let mut writer = self.writer.lock().await;
+        writer
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| format!("failed writing claude command: {error}"))?;
+        writer
+            .write_all(b"\n")
+            .await
+            .map_err(|error| format!("failed writing claude command newline: {error}"))?;
+        writer
+            .flush()
+            .await
+            .map_err(|error| format!("failed flushing claude command: {error}"))
+    }
+}
+
+struct ClaudeCodeBackend {
+    hub: Arc<ClientHub>,
+    cli_bin: String,
+    workdir: PathBuf,
+    projects_root: PathBuf,
+    default_model: Option<String>,
+    max_processes: usize,
+    /// sessionId -> live child handle.
+    sessions: RwLock<HashMap<String, Arc<ClaudeSession>>>,
+    /// sessionId -> synthetic active turn id (claude returns none).
+    active_turns: RwLock<HashMap<String, String>>,
+    /// approval key (session|tool|input) -> pending approval entry. Collapses
+    /// claude's repeated `can_use_tool` re-emissions into one approval.
+    pending_approvals: Mutex<HashMap<String, ClaudePendingApprovalEntry>>,
+    /// Approval keys resolved very recently, with (decision_allow, resolved_at).
+    /// claude can emit a couple more `can_use_tool` duplicates for a tool just
+    /// AFTER we answer; we auto-ack those (matching the prior decision) instead
+    /// of surfacing a stale card. Entries are pruned opportunistically after a
+    /// few seconds.
+    recently_resolved: Mutex<HashMap<String, (bool, Instant)>>,
+    /// Monotonic counter for bridge-generated control request ids (interrupts).
+    next_control_id: AtomicU64,
+}
+
+impl ClaudeCodeBackend {
+    async fn start(config: &Arc<BridgeConfig>, hub: Arc<ClientHub>) -> Result<Arc<Self>, String> {
+        // Validate the binary is resolvable so a missing `claude` is reported as
+        // a startup warning (best-effort) rather than failing the first turn.
+        // `claude --version` is cheap and does not spawn a session.
+        let mut probe = Command::new(&config.claude_cli_bin);
+        probe
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_managed_child_command(&mut probe);
+        probe
+            .status()
+            .await
+            .map_err(|error| format!("failed to launch {}: {error}", config.claude_cli_bin))?;
+
+        let projects_root = resolve_claude_projects_root(config);
+
+        Ok(Arc::new(Self {
+            hub,
+            cli_bin: config.claude_cli_bin.clone(),
+            workdir: config.workdir.clone(),
+            projects_root,
+            default_model: config.claude_default_model.clone(),
+            max_processes: config.claude_max_processes,
+            sessions: RwLock::new(HashMap::new()),
+            active_turns: RwLock::new(HashMap::new()),
+            pending_approvals: Mutex::new(HashMap::new()),
+            recently_resolved: Mutex::new(HashMap::new()),
+            next_control_id: AtomicU64::new(1),
+        }))
+    }
+
+    async fn request_shutdown(&self) {
+        let sessions: Vec<Arc<ClaudeSession>> = self
+            .sessions
+            .write()
+            .await
+            .drain()
+            .map(|(_, s)| s)
+            .collect();
+        for session in sessions {
+            terminate_claude_child(session.child_pid, "claude").await;
+        }
+        self.pending_approvals.lock().await.clear();
+        self.active_turns.write().await.clear();
+    }
+
+    // ---- process lifecycle ---------------------------------------------
+
+    /// Spawn a `claude` child for `session_id`. If `resume` is true the process
+    /// is started with `--resume` to reopen an existing session; otherwise a new
+    /// session is created with `--session-id`.
+    async fn spawn_session(
+        self: &Arc<Self>,
+        session_id: &str,
+        resume: bool,
+    ) -> Result<Arc<ClaudeSession>, String> {
+        {
+            let sessions = self.sessions.read().await;
+            if let Some(existing) = sessions.get(session_id) {
+                return Ok(existing.clone());
+            }
+            if sessions.len() >= self.max_processes {
+                return Err(format!(
+                    "claude max concurrent processes ({}) reached; close a thread before starting another",
+                    self.max_processes
+                ));
+            }
+        }
+
+        let mut command = Command::new(&self.cli_bin);
+        command
+            .arg("--print")
+            .arg("--input-format")
+            .arg("stream-json")
+            .arg("--output-format")
+            .arg("stream-json")
+            .arg("--verbose")
+            .arg("--include-partial-messages")
+            .arg("--permission-mode")
+            .arg("default")
+            // Route tool-permission prompts over the SDK control protocol's
+            // stdin/stdout channel. WITHOUT this flag, claude in
+            // `--permission-mode default` only prompts for tools NOT already
+            // allow-listed in settings, and even then suppresses the prompt in
+            // non-interactive `--print` mode -- so `can_use_tool` control_requests
+            // (and therefore bridge/approval.requested) never fire. With `stdio`,
+            // every not-pre-approved tool emits a `can_use_tool` control_request
+            // the bridge can surface and resolve. (Verified live: WITHOUT this
+            // flag, Write/non-allowlisted Bash auto-run; WITH it they prompt.)
+            .arg("--permission-prompt-tool")
+            .arg("stdio");
+        if resume {
+            // `--session-id` together with `--resume` is rejected by the claude
+            // CLI ("--session-id can only be used with --continue or --resume if
+            // --fork-session is also specified"). On resume, pass only --resume
+            // <id> to reopen the SAME session id; on a fresh session, pass only
+            // --session-id <id>.
+            command.arg("--resume").arg(session_id);
+        } else {
+            command.arg("--session-id").arg(session_id);
+        }
+        if let Some(model) = self.default_model.as_deref() {
+            command.arg("--model").arg(model);
+        }
+        command.arg("--add-dir").arg(&self.workdir);
+        command
+            .current_dir(&self.workdir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // NOTE: claude must stay in the bridge's process session (no
+        // process_group(0)) or it silently bypasses --permission-prompt-tool
+        // stdio. See configure_claude_child_command for the full rationale.
+        configure_claude_child_command(&mut command);
+
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("failed to start claude: {error}"))?;
+        let child_pid = child
+            .id()
+            .ok_or_else(|| "claude pid unavailable".to_string())?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "claude stdin unavailable".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "claude stdout unavailable".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "claude stderr unavailable".to_string())?;
+
+        let session = Arc::new(ClaudeSession {
+            session_id: session_id.to_string(),
+            child_pid,
+            child: Mutex::new(child),
+            writer: Mutex::new(stdin),
+        });
+
+        self.sessions
+            .write()
+            .await
+            .insert(session_id.to_string(), session.clone());
+
+        self.spawn_stdout_loop(session_id.to_string(), stdout);
+        self.spawn_stderr_loop(session_id.to_string(), stderr);
+        self.spawn_wait_loop(session.clone());
+
+        Ok(session)
+    }
+
+    /// Return the live child for `session_id`, lazily spawning (resuming) it if
+    /// it is not currently running.
+    async fn ensure_session(
+        self: &Arc<Self>,
+        session_id: &str,
+    ) -> Result<Arc<ClaudeSession>, String> {
+        if let Some(existing) = self.sessions.read().await.get(session_id) {
+            return Ok(existing.clone());
+        }
+        // Not live; reopen via --resume.
+        self.spawn_session(session_id, true).await
+    }
+
+    fn spawn_stdout_loop(self: &Arc<Self>, session_id: String, stdout: ChildStdout) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => {
+                        let trimmed = line.trim_end_matches('\r');
+                        if trimmed.trim().is_empty() {
+                            continue;
+                        }
+                        match serde_json::from_str::<Value>(trimmed) {
+                            Ok(event) => this.handle_event(&session_id, event).await,
+                            Err(error) => {
+                                eprintln!("[claude] unparseable stdout line ({error}): {trimmed}");
+                            }
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        eprintln!("claude stdout read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_stderr_loop(
+        self: &Arc<Self>,
+        session_id: String,
+        stderr: tokio::process::ChildStderr,
+    ) {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => eprintln!("[claude {session_id}] {line}"),
+                    Ok(None) => break,
+                    Err(error) => {
+                        eprintln!("claude stderr read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_wait_loop(self: &Arc<Self>, session: Arc<ClaudeSession>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let status_result = {
+                let mut child = session.child.lock().await;
+                child.wait().await
+            };
+            match status_result {
+                Ok(status) => eprintln!("claude session {} exited: {status}", session.session_id),
+                Err(error) => {
+                    eprintln!(
+                        "failed waiting for claude session {}: {error}",
+                        session.session_id
+                    )
+                }
+            }
+
+            // Drop the session from the live map only if it is still the same
+            // handle (a resume may have replaced it).
+            {
+                let mut sessions = this.sessions.write().await;
+                if sessions
+                    .get(&session.session_id)
+                    .map(|s| Arc::ptr_eq(s, &session))
+                    .unwrap_or(false)
+                {
+                    sessions.remove(&session.session_id);
+                }
+            }
+            this.active_turns.write().await.remove(&session.session_id);
+            // Drop any pending approvals owned by this session.
+            this.pending_approvals
+                .lock()
+                .await
+                .retain(|_, entry| entry.session_id != session.session_id);
+        });
+    }
+
+    // ---- event handling -------------------------------------------------
+
+    async fn handle_event(self: &Arc<Self>, session_id: &str, event: Value) {
+        let Some(event_type) = event.get("type").and_then(Value::as_str) else {
+            return;
+        };
+        match event_type {
+            "system" => {} // init: tools/model captured implicitly; thread idle.
+            "assistant" => self.handle_assistant(session_id, &event).await,
+            "user" => self.handle_user(session_id, &event).await,
+            "stream_event" => self.handle_stream_event(session_id, &event).await,
+            "control_request" => self.handle_control_request(session_id, &event).await,
+            "result" => self.handle_result(session_id, &event).await,
+            _ => {}
+        }
+    }
+
+    fn thread_id_for(session_id: &str) -> String {
+        encode_engine_qualified_id(BridgeRuntimeEngine::ClaudeCode, session_id)
+    }
+
+    /// Ensure a synthetic turn is open for this session, emitting turn/started +
+    /// thread/status/changed(working) on the first activity after a user turn.
+    async fn ensure_turn_started(&self, session_id: &str) -> String {
+        if let Some(turn_id) = self.active_turns.read().await.get(session_id).cloned() {
+            return turn_id;
+        }
+        let turn_id = format!("turn-{}", Utc::now().timestamp_millis());
+        self.active_turns
+            .write()
+            .await
+            .insert(session_id.to_string(), turn_id.clone());
+        let thread_id = Self::thread_id_for(session_id);
+        self.broadcast_json_notification(
+            "turn/started",
+            json!({ "threadId": thread_id, "turnId": turn_id }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "running" }),
+        )
+        .await;
+        turn_id
+    }
+
+    async fn handle_assistant(&self, session_id: &str, event: &Value) {
+        self.ensure_turn_started(session_id).await;
+        let thread_id = Self::thread_id_for(session_id);
+        let Some(content) = event
+            .get("message")
+            .and_then(|message| message.get("content"))
+            .and_then(Value::as_array)
+        else {
+            return;
+        };
+
+        for (index, block) in content.iter().enumerate() {
+            let block_type = block.get("type").and_then(Value::as_str);
+            match block_type {
+                Some("text") => {
+                    let text = read_string(block.get("text")).unwrap_or_default();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let item_id = format!("{session_id}:msg:{index}");
+                    self.broadcast_json_notification(
+                        "item/agentMessage/delta",
+                        json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                    )
+                    .await;
+                }
+                Some("thinking") => {
+                    let text = read_string(block.get("thinking")).unwrap_or_default();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let item_id = format!("{session_id}:reasoning:{index}");
+                    self.broadcast_json_notification(
+                        "item/reasoning/textDelta",
+                        json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                    )
+                    .await;
+                }
+                Some("tool_use") => {
+                    let tool_id = read_string(block.get("id"))
+                        .unwrap_or_else(|| format!("{session_id}:tool:{index}"));
+                    let tool_name = read_string(block.get("name")).unwrap_or_default();
+                    self.broadcast_json_notification(
+                        "item/started",
+                        json!({
+                            "threadId": thread_id,
+                            "item": {
+                                "id": tool_id,
+                                "type": "toolCall",
+                                "toolName": tool_name,
+                                "args": block.get("input").cloned().unwrap_or(Value::Null),
+                                "status": "running",
+                            }
+                        }),
+                    )
+                    .await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn handle_user(&self, session_id: &str, event: &Value) {
+        let thread_id = Self::thread_id_for(session_id);
+        let Some(content) = event
+            .get("message")
+            .and_then(|message| message.get("content"))
+            .and_then(Value::as_array)
+        else {
+            return;
+        };
+        for block in content {
+            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+                continue;
+            }
+            let Some(tool_id) = read_string(block.get("tool_use_id")) else {
+                continue;
+            };
+            let is_error = read_bool(block.get("is_error")).unwrap_or(false);
+            self.broadcast_json_notification(
+                "item/completed",
+                json!({
+                    "threadId": thread_id,
+                    "item": {
+                        "id": tool_id,
+                        "type": "toolCall",
+                        "result": block.get("content").cloned().unwrap_or(Value::Null),
+                        "status": if is_error { "failed" } else { "completed" },
+                    }
+                }),
+            )
+            .await;
+        }
+    }
+
+    async fn handle_stream_event(&self, session_id: &str, event: &Value) {
+        let Some(inner) = event.get("event") else {
+            return;
+        };
+        if inner.get("type").and_then(Value::as_str) != Some("content_block_delta") {
+            return;
+        }
+        let Some(delta) = inner.get("delta") else {
+            return;
+        };
+        let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let thread_id = Self::thread_id_for(session_id);
+        match delta.get("type").and_then(Value::as_str) {
+            Some("text_delta") => {
+                let text = read_string(delta.get("text")).unwrap_or_default();
+                if text.is_empty() {
+                    return;
+                }
+                self.ensure_turn_started(session_id).await;
+                let item_id = format!("{session_id}:msg:{index}");
+                self.broadcast_json_notification(
+                    "item/agentMessage/delta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                )
+                .await;
+            }
+            Some("thinking_delta") => {
+                let text = read_string(delta.get("thinking")).unwrap_or_default();
+                if text.is_empty() {
+                    return;
+                }
+                self.ensure_turn_started(session_id).await;
+                let item_id = format!("{session_id}:reasoning:{index}");
+                self.broadcast_json_notification(
+                    "item/reasoning/textDelta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                )
+                .await;
+            }
+            // input_json_delta (tool-call argument streaming) is optional sugar;
+            // the full assistant tool_use block carries the final input.
+            _ => {}
+        }
+    }
+
+    async fn handle_control_request(&self, session_id: &str, event: &Value) {
+        let Some(request_id) = read_string(event.get("request_id")) else {
+            return;
+        };
+        let request = event.get("request");
+        let subtype = request
+            .and_then(|request| request.get("subtype"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        match subtype {
+            "can_use_tool" => {
+                let request = request.cloned().unwrap_or(Value::Null);
+                let tool_name = read_string(request.get("tool_name")).unwrap_or_default();
+                let input = request.get("input").cloned().unwrap_or(Value::Null);
+                // claude re-sends this permission request several times (req_0_,
+                // req_1_, ...) for one tool while waiting, with no stable
+                // `tool_use_id`. Collapse duplicates by session+tool+input so the
+                // mobile client sees ONE approval; just refresh the request_id to
+                // reply to on repeats. claude honors a response to any of these
+                // request_ids (verified live), so the latest is always safe.
+                let approval_key = format!(
+                    "{session_id}|{tool_name}|{}",
+                    serde_json::to_string(&input).unwrap_or_default()
+                );
+
+                {
+                    let mut pending = self.pending_approvals.lock().await;
+                    if let Some(existing) = pending.get_mut(&approval_key) {
+                        existing.latest_request_id = request_id.clone();
+                        existing.original_input = input;
+                        return;
+                    }
+                }
+
+                // A late duplicate arriving just after the user resolved this
+                // tool: auto-answer with the same decision so the child never
+                // blocks, and do not surface another approval card.
+                let recent_decision = {
+                    let mut recent = self.recently_resolved.lock().await;
+                    recent.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+                    recent.get(&approval_key).map(|(allow, _)| *allow)
+                };
+                if let Some(allow) = recent_decision {
+                    if let Some(session) = self.sessions.read().await.get(session_id).cloned() {
+                        let inner = if allow {
+                            json!({ "behavior": "allow", "updatedInput": input })
+                        } else {
+                            json!({ "behavior": "deny", "message": "Denied from Clawdex Mobile" })
+                        };
+                        let _ = session
+                            .write_json(json!({
+                                "type": "control_response",
+                                "response": {
+                                    "subtype": "success",
+                                    "request_id": request_id,
+                                    "response": inner,
+                                }
+                            }))
+                            .await;
+                    }
+                    return;
+                }
+
+                let thread_id = Self::thread_id_for(session_id);
+                let turn_id = self
+                    .active_turns
+                    .read()
+                    .await
+                    .get(session_id)
+                    .cloned()
+                    .unwrap_or_else(|| session_id.to_string());
+                let command = claude_describe_tool_input(&tool_name, &input);
+                let reason = if tool_name.is_empty() {
+                    command.clone()
+                } else {
+                    Some(match command.as_ref() {
+                        Some(detail) => format!("{tool_name}: {detail}"),
+                        None => tool_name.clone(),
+                    })
+                };
+
+                let approval = PendingApproval {
+                    id: approval_key.clone(),
+                    kind: "command".to_string(),
+                    thread_id: thread_id.clone(),
+                    turn_id,
+                    item_id: approval_key.clone(),
+                    requested_at: now_iso(),
+                    reason,
+                    command,
+                    cwd: Some(self.workdir.to_string_lossy().to_string()),
+                    grant_root: None,
+                    proposed_execpolicy_amendment: None,
+                };
+
+                self.pending_approvals.lock().await.insert(
+                    approval_key.clone(),
+                    ClaudePendingApprovalEntry {
+                        approval: approval.clone(),
+                        session_id: session_id.to_string(),
+                        original_input: input,
+                        latest_request_id: request_id.clone(),
+                    },
+                );
+
+                self.broadcast_json_notification(
+                    "bridge/approval.requested",
+                    serde_json::to_value(approval).unwrap_or(Value::Null),
+                )
+                .await;
+            }
+            // "initialize" and any other control subtypes: acknowledge with a
+            // benign success so the child never blocks; never crash on unknowns.
+            _ => {
+                if let Some(session) = self.sessions.read().await.get(session_id).cloned() {
+                    let _ = session
+                        .write_json(json!({
+                            "type": "control_response",
+                            "response": {
+                                "subtype": "success",
+                                "request_id": request_id,
+                                "response": {},
+                            }
+                        }))
+                        .await;
+                }
+            }
+        }
+    }
+
+    async fn handle_result(&self, session_id: &str, _event: &Value) {
+        let thread_id = Self::thread_id_for(session_id);
+        let turn_id = self.active_turns.write().await.remove(session_id);
+        self.broadcast_json_notification(
+            "turn/completed",
+            json!({ "threadId": thread_id, "turnId": turn_id, "status": "completed" }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "idle" }),
+        )
+        .await;
+    }
+
+    // ---- forwarded request surface -------------------------------------
+
+    async fn forward_request(
+        self: &Arc<Self>,
+        client_id: u64,
+        client_request_id: Value,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<(), String> {
+        match self.dispatch_request(method, params).await {
+            Ok(result) => {
+                let normalized =
+                    normalize_forwarded_result(method, result, BridgeRuntimeEngine::ClaudeCode);
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({ "id": client_request_id, "result": normalized }),
+                    )
+                    .await;
+                Ok(())
+            }
+            Err(error) => {
+                let code = if error.starts_with("unsupported claude backend method:") {
+                    -32601
+                } else {
+                    -32000
+                };
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({
+                            "id": client_request_id,
+                            "error": { "code": code, "message": error }
+                        }),
+                    )
+                    .await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn request_internal(
+        self: &Arc<Self>,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<Value, String> {
+        self.dispatch_request(method, params).await
+    }
+
+    async fn dispatch_request(
+        self: &Arc<Self>,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<Value, String> {
+        match method {
+            "account/logout" => Ok(json!({})),
+            "account/rateLimits/read" => Ok(json!({})),
+            "account/read" => Ok(json!({
+                "account": Value::Null,
+                "requiresOpenaiAuth": false,
+            })),
+            "config/read" => Ok(json!({ "config": {} })),
+            "thread/list" => self.list_threads(params).await,
+            "thread/loaded/list" => self.list_loaded_threads().await,
+            "thread/read" => self.read_thread(params).await,
+            "thread/start" => self.start_thread(params).await,
+            "thread/resume" => Ok(json!({ "model": Value::Null, "effort": Value::Null })),
+            "review/start" => Err("review/start is not supported for claude threads".to_string()),
+            "turn/start" => self.start_turn(params).await,
+            "turn/interrupt" => self.interrupt_turn(params).await,
+            "model/list" => Ok(json!({ "data": [] })),
+            _ => Err(format!("unsupported claude backend method: {method}")),
+        }
+    }
+
+    // ---- filesystem-backed thread/list + thread/read -------------------
+
+    async fn list_threads(&self, _params: Option<Value>) -> Result<Value, String> {
+        let records = claude_scan_session_files(&self.projects_root, &self.workdir).await;
+        let mut data = Vec::new();
+        for record in &records {
+            data.push(json!({
+                "id": record.session_id,
+                "name": record.title,
+                "title": record.title,
+                "preview": Value::Null,
+                "createdAt": record.updated_at_sec,
+                "updatedAt": record.updated_at_sec,
+                "messageCount": record.message_count,
+                "status": { "type": "idle" },
+                "cwd": self.workdir.to_string_lossy().to_string(),
+                "source": json!("appServer"),
+            }));
+        }
+        data.sort_by(|a, b| {
+            let left = a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            let right = b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            right.cmp(&left)
+        });
+        Ok(json!({ "data": data }))
+    }
+
+    async fn list_loaded_threads(&self) -> Result<Value, String> {
+        let ids = self
+            .sessions
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(json!({ "data": ids }))
+    }
+
+    async fn read_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/read requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/read requires threadId".to_string())?;
+        let include_turns = params_object
+            .get("includeTurns")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let file = self.session_file_path(&session_id);
+        // A freshly-started session has no JSONL file yet: return an empty shell.
+        let parsed = if file.exists() {
+            claude_read_session_file(&file).await
+        } else {
+            ClaudeSessionFileParse {
+                title: None,
+                updated_at_sec: now_unix_sec(),
+                messages: Vec::new(),
+            }
+        };
+
+        let mut thread = json!({
+            "id": session_id,
+            "name": parsed.title,
+            "title": parsed.title,
+            "preview": Value::Null,
+            "createdAt": parsed.updated_at_sec,
+            "updatedAt": parsed.updated_at_sec,
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        if include_turns {
+            thread["turns"] = Value::Array(parsed.messages);
+        }
+        Ok(json!({ "thread": thread }))
+    }
+
+    fn session_file_path(&self, session_id: &str) -> PathBuf {
+        self.projects_root.join(format!("{session_id}.jsonl"))
+    }
+
+    async fn start_thread(self: &Arc<Self>, _params: Option<Value>) -> Result<Value, String> {
+        let session_id = generate_uuid_v4();
+        // Spawn the child eagerly so the session is live and ready for the first
+        // turn. claude echoes the session id on system/init; we keep the id we
+        // requested via --session-id (claude honors it for fresh sessions).
+        self.spawn_session(&session_id, false).await?;
+
+        let thread = json!({
+            "id": session_id,
+            "name": Value::Null,
+            "title": Value::Null,
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    async fn start_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/start requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/start requires threadId".to_string())?;
+        let message = claude_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/start requires non-empty input".to_string());
+        }
+
+        let session = self.ensure_session(&session_id).await?;
+        session
+            .write_json(json!({
+                "type": "user",
+                "message": { "role": "user", "content": message },
+            }))
+            .await?;
+
+        // The first assistant/tool activity drives turn/started; synthesize a
+        // turn id here so the caller has something to correlate immediately.
+        let turn_id = self
+            .active_turns
+            .read()
+            .await
+            .get(&session_id)
+            .cloned()
+            .unwrap_or_else(|| format!("turn-{}", Utc::now().timestamp_millis()));
+        Ok(json!({ "turn": { "id": turn_id } }))
+    }
+
+    async fn interrupt_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/interrupt requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/interrupt requires threadId".to_string())?;
+
+        let Some(session) = self.sessions.read().await.get(&session_id).cloned() else {
+            return Ok(json!({}));
+        };
+        let control_id = format!(
+            "bridge-interrupt-{}",
+            self.next_control_id.fetch_add(1, Ordering::Relaxed)
+        );
+        if session
+            .write_json(json!({
+                "type": "control_request",
+                "request_id": control_id,
+                "request": { "subtype": "interrupt" },
+            }))
+            .await
+            .is_err()
+        {
+            // Fallback: terminate the child directly (not its group; the
+            // claude child is not a process-group leader).
+            terminate_claude_child(session.child_pid, "claude").await;
+        }
+        Ok(json!({}))
+    }
+
+    // ---- approvals / user input ----------------------------------------
+
+    async fn list_pending_approvals(&self) -> Vec<PendingApproval> {
+        let mut approvals = self
+            .pending_approvals
+            .lock()
+            .await
+            .values()
+            .map(|entry| entry.approval.clone())
+            .collect::<Vec<_>>();
+        approvals.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
+        approvals
+    }
+
+    async fn list_pending_user_inputs(&self) -> Vec<PendingUserInputRequest> {
+        // claude has no question protocol; never any pending user inputs.
+        Vec::new()
+    }
+
+    async fn resolve_approval(
+        &self,
+        approval_id: &str,
+        decision: &Value,
+    ) -> Result<Option<PendingApproval>, String> {
+        let pending = self.pending_approvals.lock().await.remove(approval_id);
+        let Some(pending) = pending else {
+            return Ok(None);
+        };
+
+        let allow = match parse_approval_decision(decision) {
+            Some(ApprovalDecisionCanonical::Accept)
+            | Some(ApprovalDecisionCanonical::AcceptForSession)
+            | Some(ApprovalDecisionCanonical::AcceptWithExecpolicyAmendment(_)) => true,
+            Some(ApprovalDecisionCanonical::Decline) | Some(ApprovalDecisionCanonical::Cancel) => {
+                false
+            }
+            None => {
+                self.pending_approvals
+                    .lock()
+                    .await
+                    .insert(approval_id.to_string(), pending.clone());
+                return Err("invalid approval decision payload".to_string());
+            }
+        };
+
+        // Reply to the latest request_id claude sent for this tool (it re-emits
+        // the same permission request with new request_ids while streaming).
+        let response_request_id = pending.latest_request_id.clone();
+        let response = if allow {
+            json!({
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": response_request_id,
+                    "response": {
+                        "behavior": "allow",
+                        "updatedInput": pending.original_input,
+                    },
+                }
+            })
+        } else {
+            json!({
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": response_request_id,
+                    "response": {
+                        "behavior": "deny",
+                        "message": "Denied from Clawdex Mobile",
+                    },
+                }
+            })
+        };
+
+        let session = self.sessions.read().await.get(&pending.session_id).cloned();
+        let Some(session) = session else {
+            // The owning child is gone; nothing to write to, but surface the
+            // resolution so mobile state stays consistent.
+            self.broadcast_json_notification(
+                "bridge/approval.resolved",
+                json!({
+                    "id": pending.approval.id,
+                    "threadId": pending.approval.thread_id,
+                    "decision": decision,
+                    "resolvedAt": now_iso(),
+                }),
+            )
+            .await;
+            return Ok(Some(pending.approval));
+        };
+
+        if let Err(error) = session.write_json(response).await {
+            self.pending_approvals
+                .lock()
+                .await
+                .insert(approval_id.to_string(), pending.clone());
+            return Err(error);
+        }
+
+        // Remember the decision briefly so late duplicate `can_use_tool`
+        // re-emissions for this same tool are auto-answered, not re-surfaced.
+        {
+            let mut recent = self.recently_resolved.lock().await;
+            recent.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+            recent.insert(approval_id.to_string(), (allow, Instant::now()));
+        }
+
+        self.broadcast_json_notification(
+            "bridge/approval.resolved",
+            json!({
+                "id": pending.approval.id,
+                "threadId": pending.approval.thread_id,
+                "decision": decision,
+                "resolvedAt": now_iso(),
+            }),
+        )
+        .await;
+
+        Ok(Some(pending.approval))
+    }
+
+    async fn resolve_user_input(
+        &self,
+        _request_id: &str,
+        _answers: &HashMap<String, UserInputAnswerPayload>,
+    ) -> Result<Option<PendingUserInputRequest>, String> {
+        // claude has no user-input/question protocol.
+        Ok(None)
+    }
+
+    async fn broadcast_json_notification(&self, method: &str, params: Value) {
+        self.hub.broadcast_notification(method, params).await;
+    }
+}
+
+/// Resolve the projects subdir for this bridge's workdir under
+/// `<projects_root>/<encoded-cwd>`, where encoded-cwd is the canonicalized
+/// absolute cwd with BOTH `/` and `.` replaced by `-` (no wrapper). Distinct
+/// from pi's `--…--` rule. Canonicalize first (macOS `/tmp` -> `/private/tmp`).
+fn resolve_claude_projects_root(config: &Arc<BridgeConfig>) -> PathBuf {
+    let base = if let Some(dir) = config.claude_projects_dir.as_deref() {
+        PathBuf::from(dir)
+    } else {
+        let home = read_non_empty_env("HOME")
+            .or_else(|| read_non_empty_env("USERPROFILE"))
+            .unwrap_or_else(|| ".".to_string());
+        PathBuf::from(home).join(".claude").join("projects")
+    };
+    let canonical =
+        std::fs::canonicalize(&config.workdir).unwrap_or_else(|_| config.workdir.clone());
+    let encoded = claude_encode_cwd_subdir(&canonical.to_string_lossy());
+    base.join(encoded)
+}
+
+/// Encode a cwd into claude's per-cwd projects subdir name: replace BOTH `/`
+/// and `.` with `-`. E.g. `/private/tmp/cc/ws` -> `-private-tmp-cc-ws`.
+fn claude_encode_cwd_subdir(cwd: &str) -> String {
+    cwd.chars()
+        .map(|ch| match ch {
+            '/' | '\\' | '.' => '-',
+            other => other,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod claude_cwd_encoding_tests {
+    use super::{claude_encode_cwd_subdir, generate_uuid_v4};
+
+    #[test]
+    fn encodes_cwd_replacing_slash_and_dot() {
+        // Both `/` and `.` map to `-`, with no leading/trailing wrapper (unlike
+        // pi). Canonicalized macOS path example.
+        assert_eq!(
+            claude_encode_cwd_subdir("/private/tmp/cc/ws"),
+            "-private-tmp-cc-ws"
+        );
+        assert_eq!(
+            claude_encode_cwd_subdir("/Users/a/proj.dir/sub"),
+            "-Users-a-proj-dir-sub"
+        );
+    }
+
+    #[test]
+    fn generated_ids_are_uuid_v4_shaped_and_unique() {
+        let a = generate_uuid_v4();
+        let b = generate_uuid_v4();
+        assert_ne!(a, b);
+        // 8-4-4-4-12 hex layout.
+        let parts: Vec<&str> = a.split('-').collect();
+        assert_eq!(parts.len(), 5);
+        assert_eq!(
+            parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+            vec![8, 4, 4, 4, 12]
+        );
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+        // version nibble == 4, variant nibble in {8,9,a,b}.
+        assert_eq!(parts[2].chars().next(), Some('4'));
+        let variant = parts[3].chars().next().unwrap();
+        assert!(matches!(variant, '8' | '9' | 'a' | 'b'));
+    }
+}
+
+struct ClaudeSessionScanRecord {
+    session_id: String,
+    title: Option<String>,
+    updated_at_sec: u64,
+    message_count: u64,
+}
+
+struct ClaudeSessionFileParse {
+    title: Option<String>,
+    updated_at_sec: u64,
+    messages: Vec<Value>,
+}
+
+/// Scan claude's per-cwd projects dir for `*.jsonl` session files. Robust:
+/// ignores unparseable files, returns empty when the dir is missing, never
+/// panics.
+async fn claude_scan_session_files(root: &Path, _workdir: &Path) -> Vec<ClaudeSessionScanRecord> {
+    let mut records = Vec::new();
+    let Ok(mut entries) = fs::read_dir(root).await else {
+        return records;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(session_id) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let parsed = claude_read_session_file(&path).await;
+        let message_count = parsed.messages.len() as u64;
+        records.push(ClaudeSessionScanRecord {
+            session_id,
+            title: parsed.title,
+            updated_at_sec: parsed.updated_at_sec,
+            message_count,
+        });
+    }
+    records
+}
+
+/// Read and parse a claude session JSONL file: title (from a `summary` line if
+/// present, else the first user message text), file mtime, and the raw records.
+/// Robust to junk lines; never panics.
+async fn claude_read_session_file(path: &Path) -> ClaudeSessionFileParse {
+    let contents = fs::read_to_string(path).await.unwrap_or_default();
+    let mtime_sec = fs::metadata(path)
+        .await
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+
+    let mut summary_title = None;
+    let mut first_user_text = None;
+    let mut messages = Vec::new();
+
+    for line in contents.lines() {
+        let trimmed = line.trim_end_matches('\r').trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("summary") => {
+                if summary_title.is_none() {
+                    summary_title = read_string(value.get("summary"));
+                }
+            }
+            Some("user") => {
+                if first_user_text.is_none() {
+                    first_user_text = claude_message_text(value.get("message"));
+                }
+                messages.push(value);
+            }
+            _ => {
+                messages.push(value);
+            }
+        }
+    }
+
+    let title = summary_title.or(first_user_text);
+    ClaudeSessionFileParse {
+        title,
+        updated_at_sec: mtime_sec,
+        messages,
+    }
+}
+
+/// Extract plain text from a claude `message` field whose `content` is either a
+/// string or an array of content blocks.
+fn claude_message_text(message: Option<&Value>) -> Option<String> {
+    let content = message.and_then(|message| message.get("content"))?;
+    if let Some(text) = content.as_str() {
+        let trimmed = text.trim();
+        return if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+    let array = content.as_array()?;
+    let mut parts = Vec::new();
+    for block in array {
+        if block.get("type").and_then(Value::as_str) == Some("text") {
+            if let Some(text) = read_string(block.get("text")) {
+                parts.push(text);
+            }
+        }
+    }
+    let joined = parts.join("\n");
+    let trimmed = joined.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Flatten the bridge's `turn/start` input array into a single prompt string
+/// (mirrors pi's flattening).
+fn claude_prompt_text_from_turn_input(input: Option<&Value>) -> String {
+    let Some(items) = input.and_then(Value::as_array) else {
+        return input
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+    };
+    let mut parts = Vec::new();
+    for item in items {
+        if let Some(text) = item.as_str() {
+            parts.push(text.to_string());
+            continue;
+        }
+        if let Some(object) = item.as_object() {
+            if let Some(text) = read_string(object.get("text")) {
+                parts.push(text);
+            }
+        }
+    }
+    parts.join("\n")
+}
+
+/// Produce a human-readable one-line summary of a tool's input for the approval
+/// card: bash -> command, edit/write -> path, else compact JSON.
+fn claude_describe_tool_input(tool_name: &str, input: &Value) -> Option<String> {
+    let lowered = tool_name.to_lowercase();
+    if lowered.contains("bash") || lowered.contains("shell") || lowered.contains("exec") {
+        if let Some(command) = read_string(input.get("command")) {
+            return Some(command);
+        }
+    }
+    if lowered.contains("edit")
+        || lowered.contains("write")
+        || lowered.contains("read")
+        || lowered.contains("multiedit")
+    {
+        if let Some(path) =
+            read_string(input.get("file_path")).or_else(|| read_string(input.get("path")))
+        {
+            return Some(path);
+        }
+    }
+    if input.is_null() {
+        return None;
+    }
+    let rendered = serde_json::to_string(input).unwrap_or_default();
+    if rendered.trim().is_empty() || rendered == "{}" {
+        None
+    } else {
+        Some(rendered)
+    }
+}
+
+/// Generate a RFC 4122 v4-shaped UUID string using the OS clock + a process
+/// counter as entropy (no `uuid` crate dependency). Sufficient for session ids.
+fn generate_uuid_v4() -> String {
+    use std::sync::atomic::AtomicU64 as Counter;
+    static COUNTER: Counter = Counter::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed) as u128;
+    let pid = std::process::id() as u128;
+    // Mix the sources into 128 bits via a splitmix64-style scramble.
+    let mut hi = (nanos ^ (pid.wrapping_mul(0x9E3779B97F4A7C15))) as u64;
+    let mut lo = ((nanos >> 64) ^ count.wrapping_mul(0xD1B54A32D192ED03)) as u64;
+    hi = splitmix64(hi ^ nanos as u64);
+    lo = splitmix64(lo ^ (count as u64));
+    let bytes = [hi.to_be_bytes(), lo.to_be_bytes()].concat();
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&bytes);
+    // Set version (4) and variant (RFC 4122) bits.
+    b[6] = (b[6] & 0x0F) | 0x40;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+        b[14], b[15]
+    )
+}
+
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E3779B97F4A7C15);
+    let mut z = x;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    z ^ (z >> 31)
+}
+
+fn now_unix_sec() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn pi_extension_path(config: &Arc<BridgeConfig>) -> Result<PathBuf, String> {
+    // The bundled shim lives next to the bridge sources at
+    // services/rust-bridge/pi-extensions/clawdex-approval.ts. Resolve it from
+    // the crate manifest dir so it works regardless of cwd.
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let path = PathBuf::from(manifest_dir)
+        .join("pi-extensions")
+        .join("clawdex-approval.ts");
+    if path.exists() {
+        return Ok(path);
+    }
+    // Fallback: relative to the configured workdir.
+    let fallback = config
+        .workdir
+        .join("services/rust-bridge/pi-extensions/clawdex-approval.ts");
+    if fallback.exists() {
+        return Ok(fallback);
+    }
+    Err(format!(
+        "pi approval extension not found at {} (or workdir fallback)",
+        path.to_string_lossy()
+    ))
+}
+
+/// Encode a cwd into pi's per-cwd session subdir name, mirroring pi's JS:
+///   const safePath = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+/// i.e. strip a single leading `/` or `\`, replace each of `/ \ :` with `-`,
+/// then wrap in leading + trailing `--`.
+fn pi_encode_cwd_subdir(cwd: &str) -> String {
+    let without_leading = cwd
+        .strip_prefix('/')
+        .or_else(|| cwd.strip_prefix('\\'))
+        .unwrap_or(cwd);
+    let replaced: String = without_leading
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' => '-',
+            other => other,
+        })
+        .collect();
+    format!("--{replaced}--")
+}
+
+/// Base session dir (replaces `~/.pi/agent/sessions` when PI_SESSION_DIR is set).
+fn resolve_pi_session_base(config: &Arc<BridgeConfig>) -> PathBuf {
+    if let Some(dir) = config.pi_session_dir.as_deref() {
+        return PathBuf::from(dir);
+    }
+    let home = read_non_empty_env("HOME")
+        .or_else(|| read_non_empty_env("USERPROFILE"))
+        .unwrap_or_else(|| ".".to_string());
+    PathBuf::from(home)
+        .join(".pi")
+        .join("agent")
+        .join("sessions")
+}
+
+fn resolve_pi_session_root(config: &Arc<BridgeConfig>) -> PathBuf {
+    let base = resolve_pi_session_base(config);
+    // pi stores per-cwd sessions under an encoded subdir; the cwd must be
+    // canonicalized first (macOS `/tmp` -> `/private/tmp`, etc).
+    let canonical =
+        std::fs::canonicalize(&config.workdir).unwrap_or_else(|_| config.workdir.clone());
+    let encoded = pi_encode_cwd_subdir(&canonical.to_string_lossy());
+    base.join(encoded)
+}
+
+#[cfg(test)]
+mod pi_cwd_encoding_tests {
+    use super::pi_encode_cwd_subdir;
+
+    #[test]
+    fn encodes_cwd_into_pi_session_subdir() {
+        // Mirrors pi's JS:
+        //   `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`
+        assert_eq!(
+            pi_encode_cwd_subdir("/private/tmp/foo"),
+            "--private-tmp-foo--"
+        );
+        // Only a single leading separator is stripped.
+        assert_eq!(pi_encode_cwd_subdir("//a/b"), "---a-b--");
+        // Backslash and colon are also replaced; leading backslash stripped once.
+        assert_eq!(pi_encode_cwd_subdir("\\C:\\Users\\x"), "--C--Users-x--");
+        // No leading separator: nothing stripped, separators still replaced.
+        assert_eq!(pi_encode_cwd_subdir("a/b:c"), "--a-b-c--");
+    }
+}
+
+struct PiSessionScanRecord {
+    session_id: String,
+    file: PathBuf,
+    name: Option<String>,
+    cwd: Option<String>,
+    parent_session: Option<String>,
+    created_at_sec: u64,
+    updated_at_sec: u64,
+}
+
+struct PiSessionFileParse {
+    name: Option<String>,
+    cwd: Option<String>,
+    parent_session: Option<String>,
+    created_at_sec: u64,
+    updated_at_sec: u64,
+    messages: Vec<Value>,
+}
+
+/// Scan pi's session directory for JSONL session files whose cwd matches this
+/// bridge's workdir. Robust: ignores unparseable files, never panics.
+async fn pi_scan_session_files(root: &Path, workdir: &Path) -> Vec<PiSessionScanRecord> {
+    let mut records = Vec::new();
+    if !root.is_dir() {
+        return records;
+    }
+    let workdir_canonical = fs::canonicalize(workdir)
+        .await
+        .unwrap_or_else(|_| workdir.to_path_buf());
+
+    // Sessions live under per-cwd subdirs; walk one level of subdirs plus the
+    // root itself for *.jsonl files.
+    let mut dirs_to_scan = vec![root.to_path_buf()];
+    if let Ok(mut entries) = fs::read_dir(root).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs_to_scan.push(path);
+            }
+        }
+    }
+
+    for dir in dirs_to_scan {
+        let Ok(mut entries) = fs::read_dir(&dir).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(parsed) = pi_read_session_file(&path).await else {
+                continue;
+            };
+            // Filter to this workdir when the header carries a cwd.
+            if let Some(cwd) = parsed.cwd.as_deref() {
+                let cwd_canonical = fs::canonicalize(cwd)
+                    .await
+                    .unwrap_or_else(|_| PathBuf::from(cwd));
+                if cwd_canonical != workdir_canonical {
+                    continue;
+                }
+            }
+            let Some(session_id) = pi_session_id_from_file(&path).await else {
+                continue;
+            };
+            records.push(PiSessionScanRecord {
+                session_id,
+                file: path,
+                name: parsed.name,
+                cwd: parsed.cwd,
+                parent_session: parsed.parent_session,
+                created_at_sec: parsed.created_at_sec,
+                updated_at_sec: parsed.updated_at_sec,
+            });
+        }
+    }
+
+    records
+}
+
+async fn pi_session_id_from_file(path: &Path) -> Option<String> {
+    let contents = fs::read_to_string(path).await.ok()?;
+    for line in contents.lines() {
+        let trimmed = line.trim_end_matches('\r').trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) == Some("session") {
+            return read_string(value.get("id"));
+        }
+        // The header should be the first record; stop after the first line.
+        break;
+    }
+    None
+}
+
+/// Read and parse a pi session JSONL file: header (cwd/parent/created), the
+/// latest session_info name, file mtime, and message records. Robust to junk.
+async fn pi_read_session_file(path: &Path) -> Result<PiSessionFileParse, std::io::Error> {
+    let contents = fs::read_to_string(path).await?;
+    let mtime_sec = fs::metadata(path)
+        .await
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+
+    let mut name = None;
+    let mut cwd = None;
+    let mut parent_session = None;
+    let mut created_at_sec = 0u64;
+    let mut messages = Vec::new();
+
+    for line in contents.lines() {
+        let trimmed = line.trim_end_matches('\r').trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("session") => {
+                cwd = read_string(value.get("cwd")).or(cwd);
+                parent_session = read_string(value.get("parentSession")).or(parent_session);
+                if let Some(ts) = read_string(value.get("timestamp")) {
+                    created_at_sec = parse_iso_to_unix_sec(&ts).unwrap_or(created_at_sec);
+                }
+            }
+            Some("session_info") => {
+                if let Some(value_name) = read_string(value.get("name")) {
+                    name = Some(value_name);
+                }
+            }
+            _ => {
+                messages.push(value);
+            }
+        }
+    }
+
+    let updated_at_sec = mtime_sec.max(created_at_sec);
+    if created_at_sec == 0 {
+        created_at_sec = updated_at_sec;
+    }
+
+    Ok(PiSessionFileParse {
+        name,
+        cwd,
+        parent_session,
+        created_at_sec,
+        updated_at_sec,
+        messages,
+    })
+}
+
+fn parse_iso_to_unix_sec(value: &str) -> Option<u64> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|dt| dt.timestamp().max(0) as u64)
+}
+
+/// Flatten the bridge's `turn/start` input array into a single prompt string.
+fn pi_prompt_text_from_turn_input(input: Option<&Value>) -> String {
+    let Some(items) = input.and_then(Value::as_array) else {
+        // Allow a bare string input too.
+        return input
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+    };
+    let mut parts = Vec::new();
+    for item in items {
+        if let Some(text) = item.as_str() {
+            parts.push(text.to_string());
+            continue;
+        }
+        if let Some(object) = item.as_object() {
+            if let Some(text) = read_string(object.get("text")) {
+                parts.push(text);
+            }
+        }
+    }
+    parts.join("\n")
+}
+
+fn pi_check_response_success(response: &Value, command: &str) -> Result<(), String> {
+    if response.get("success").and_then(Value::as_bool) == Some(false) {
+        let error = read_string(response.get("error"))
+            .unwrap_or_else(|| format!("pi {command} command failed"));
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -12020,7 +15160,7 @@ fn parse_enabled_bridge_engines_csv(raw: &str) -> Result<Vec<BridgeRuntimeEngine
 
     if parsed.is_empty() {
         return Err(
-            "BRIDGE_ENABLED_ENGINES must include one or more of: codex, opencode, cursor"
+            "BRIDGE_ENABLED_ENGINES must include one or more of: codex, opencode, cursor, pi"
                 .to_string(),
         );
     }
@@ -12050,6 +15190,12 @@ fn legacy_default_enabled_engines(
         BridgeRuntimeEngine::Cursor => {
             vec![BridgeRuntimeEngine::Cursor, BridgeRuntimeEngine::Codex]
         }
+        BridgeRuntimeEngine::Pi => {
+            vec![BridgeRuntimeEngine::Pi, BridgeRuntimeEngine::Codex]
+        }
+        BridgeRuntimeEngine::ClaudeCode => {
+            vec![BridgeRuntimeEngine::ClaudeCode, BridgeRuntimeEngine::Codex]
+        }
     }
 }
 
@@ -12059,6 +15205,8 @@ impl BridgeRuntimeEngine {
             Self::Codex => "codex",
             Self::Opencode => "opencode",
             Self::Cursor => "cursor",
+            Self::Pi => "pi",
+            Self::ClaudeCode => "claude",
         }
     }
 }
@@ -12068,18 +15216,24 @@ fn parse_bridge_runtime_engine(value: &str) -> Option<BridgeRuntimeEngine> {
         "codex" => Some(BridgeRuntimeEngine::Codex),
         "opencode" => Some(BridgeRuntimeEngine::Opencode),
         "cursor" => Some(BridgeRuntimeEngine::Cursor),
+        "pi" => Some(BridgeRuntimeEngine::Pi),
+        "claude" | "claude-code" => Some(BridgeRuntimeEngine::ClaudeCode),
         _ => None,
     }
 }
 
 fn is_known_engine(value: &str) -> bool {
-    matches!(value, "codex" | "opencode" | "cursor")
+    matches!(value, "codex" | "opencode" | "cursor" | "pi" | "claude")
 }
 
 fn decode_engine_qualified_id(value: &str) -> String {
     let trimmed = value.trim();
     match trimmed.split_once(':') {
-        Some(("codex", raw)) | Some(("opencode", raw)) | Some(("cursor", raw))
+        Some(("codex", raw))
+        | Some(("opencode", raw))
+        | Some(("cursor", raw))
+        | Some(("pi", raw))
+        | Some(("claude", raw))
             if !raw.trim().is_empty() =>
         {
             raw.trim().to_string()
@@ -12279,7 +15433,7 @@ fn route_engine_from_params(params: Option<&Value>) -> Option<BridgeRuntimeEngin
             .or_else(|| params.get("parent_thread_id")),
     );
     if let Some(thread_id) = thread_id.as_deref() {
-        if let Some((engine, _)) = parse_engine_qualified_id(&thread_id) {
+        if let Some((engine, _)) = parse_engine_qualified_id(thread_id) {
             return Some(engine);
         }
     }
@@ -14887,6 +18041,8 @@ mod tests {
             codex,
             opencode,
             cursor: Arc::new(StdRwLock::new(None)),
+            pi: None,
+            claude_code: None,
         })
     }
 
@@ -14902,6 +18058,12 @@ mod tests {
             cli_bin: "cat".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex, BridgeRuntimeEngine::Opencode],
             opencode_host: "127.0.0.1".to_string(),
@@ -15242,6 +18404,10 @@ mod tests {
         assert_eq!(decode_engine_qualified_id("codex:thr_123"), "thr_123");
         assert_eq!(decode_engine_qualified_id("opencode:ses_456"), "ses_456");
         assert_eq!(decode_engine_qualified_id("cursor:agt_789"), "agt_789");
+        assert_eq!(
+            decode_engine_qualified_id("claude:8c58e3b3-3e3f-4205-9a4f-2d9b1c7e44aa"),
+            "8c58e3b3-3e3f-4205-9a4f-2d9b1c7e44aa"
+        );
         assert_eq!(
             decode_engine_qualified_id(" custom-prefix:value "),
             "custom-prefix:value"
@@ -16974,6 +20140,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex],
             opencode_host: "127.0.0.1".to_string(),
@@ -17010,6 +20182,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex],
             opencode_host: "127.0.0.1".to_string(),
@@ -17047,6 +20225,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex],
             opencode_host: "127.0.0.1".to_string(),
@@ -17083,6 +20267,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex, BridgeRuntimeEngine::Opencode],
             opencode_host: "127.0.0.1".to_string(),
