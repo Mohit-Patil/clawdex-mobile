@@ -1662,11 +1662,25 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       externalStatusFullSyncNextAllowedAtRef.current =
         Date.now() + env.externalStatusFullSyncDebounceMs;
 
+      // Capture the authoritative-read sequence at launch. A status-sync read
+      // can be kicked off mid-turn (against a pre-reply snapshot) and resolve
+      // AFTER the turn/completed `loadChat` has already rendered the reply. Since
+      // `resolveEquivalentChat` happily replaces newer messages with an older
+      // snapshot, applying that late stale result would drop the just-rendered
+      // assistant reply until an unrelated refetch (focus change) ran — the
+      // 2-3 min "reply appears late" bug. `loadChat` bumps `loadChatRequestRef`,
+      // so if it changed while this read was in flight a newer authoritative
+      // read has superseded us and this result must be discarded. Forcing the
+      // read also prevents piggybacking on an even-staler in-flight promise.
+      const fullSyncReadSeq = loadChatRequestRef.current;
       api
-        .getChat(queuedThreadId)
+        .getChat(queuedThreadId, { forceRefresh: true })
         .then((latest) => {
           const resolvedLatest = mergeChatWithPendingOptimisticMessages(latest);
           if (chatIdRef.current !== queuedThreadId) {
+            return;
+          }
+          if (loadChatRequestRef.current !== fullSyncReadSeq) {
             return;
           }
           setSelectedChat((prev) => {

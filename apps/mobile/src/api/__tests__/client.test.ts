@@ -1359,30 +1359,32 @@ describe('HostBridgeApiClient', () => {
     }
   });
 
-  it('sendChatMessage() keeps a repeated user prompt when the new turn is missing from thread/read', async () => {
+  it('sendChatMessage() does not duplicate a prompt already present under a mismatched turn id', async () => {
+    // Claude/pi assign their own record uuids when persisting a turn, so the
+    // persisted turn id never equals the `turn-<millis>` id that turn/start
+    // returned. The turn-scoped match therefore fails even though the user
+    // message IS in the thread; if we fabricated a synthetic message anyway the
+    // prompt would render twice on the live send path. The content fallback
+    // must recognize the message is already present and return it once.
     jest.useFakeTimers();
     try {
       const ws = createWsMock();
-      const staleReadResponse = {
+      const readResponse = {
         thread: {
-          id: 'thr_repeat',
-          preview: 'repeat',
+          id: 'thr_mismatch',
+          preview: 'ping',
           createdAt: 1700000000,
           updatedAt: 1700000002,
           status: { type: 'idle' },
           turns: [
             {
-              id: 'turn_old',
+              // Persisted turn id differs from turn/start's `turn_new` below.
+              id: 'claude-record-uuid-abc',
               items: [
                 {
                   type: 'userMessage',
-                  id: 'u_old_repeat',
-                  content: [{ type: 'text', text: 'repeat' }],
-                },
-                {
-                  type: 'agentMessage',
-                  id: 'a_old_repeat',
-                  text: 'old answer',
+                  id: 'u_ping',
+                  content: [{ type: 'text', text: 'ping' }],
                 },
               ],
             },
@@ -1392,20 +1394,72 @@ describe('HostBridgeApiClient', () => {
 
       ws.request
         .mockResolvedValueOnce({}) // thread/resume
-        .mockResolvedValueOnce({ turn: { id: 'turn_new_repeat' } }) // turn/start
-        .mockResolvedValue(staleReadResponse); // thread/read retries always stale
+        .mockResolvedValueOnce({ turn: { id: 'turn_new' } }) // turn/start
+        .mockResolvedValue(readResponse); // thread/read: message present, id mismatched
 
       const client = new HostBridgeApiClient({ ws: ws as unknown as HostBridgeWsClient });
-      const chatPromise = client.sendChatMessage('thr_repeat', { content: 'repeat' });
+      const chatPromise = client.sendChatMessage('thr_mismatch', { content: 'ping' });
 
       await Promise.resolve();
       await jest.advanceTimersByTimeAsync(2_000);
       const chat = await chatPromise;
 
-      const repeatedUserMessages = chat.messages.filter(
-        (message) => message.role === 'user' && message.content === 'repeat'
+      const pingUserMessages = chat.messages.filter(
+        (message) => message.role === 'user' && message.content === 'ping'
       );
-      expect(repeatedUserMessages.length).toBeGreaterThanOrEqual(2);
+      expect(pingUserMessages).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('sendChatMessage() appends a synthetic user message when the prompt is absent from a stale read', async () => {
+    // Safety net for engines whose write genuinely lags thread/read: when the
+    // just-sent prompt is NOT present at all, fabricate it so the caller still
+    // reflects the message that was sent.
+    jest.useFakeTimers();
+    try {
+      const ws = createWsMock();
+      const staleReadResponse = {
+        thread: {
+          id: 'thr_absent',
+          preview: 'old',
+          createdAt: 1700000000,
+          updatedAt: 1700000002,
+          status: { type: 'idle' },
+          turns: [
+            {
+              id: 'turn_old',
+              items: [
+                {
+                  type: 'userMessage',
+                  id: 'u_old',
+                  content: [{ type: 'text', text: 'old prompt' }],
+                },
+                { type: 'agentMessage', id: 'a_old', text: 'old answer' },
+              ],
+            },
+          ],
+        },
+      };
+
+      ws.request
+        .mockResolvedValueOnce({}) // thread/resume
+        .mockResolvedValueOnce({ turn: { id: 'turn_new_absent' } }) // turn/start
+        .mockResolvedValue(staleReadResponse); // thread/read retries always stale (new prompt missing)
+
+      const client = new HostBridgeApiClient({ ws: ws as unknown as HostBridgeWsClient });
+      const chatPromise = client.sendChatMessage('thr_absent', { content: 'brand new prompt' });
+
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(2_000);
+      const chat = await chatPromise;
+
+      expect(
+        chat.messages.some(
+          (message) => message.role === 'user' && message.content === 'brand new prompt'
+        )
+      ).toBe(true);
     } finally {
       jest.useRealTimers();
     }

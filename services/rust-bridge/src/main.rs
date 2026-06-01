@@ -7490,10 +7490,25 @@ struct ClaudeCodeBackend {
     sessions: RwLock<HashMap<String, Arc<ClaudeSession>>>,
     /// sessionId -> synthetic active turn id (claude returns none).
     active_turns: RwLock<HashMap<String, String>>,
-    /// Live streaming item ids (`<sid>:msg:<n>` / `<sid>:reasoning:<n>`) that have
-    /// already had an `item/started` emitted this turn, so deltas attach to a
-    /// bubble. Cleared per turn (on turn/result) and on shutdown.
+    /// Live streaming item ids that have already had an `item/started` emitted
+    /// this turn, so deltas attach to a bubble. Tracked as `<sid>\u{1}<item_id>`
+    /// composite keys (the broadcast item id itself is `<message_id>:<block>`,
+    /// which carries no session prefix). Cleared per turn (on turn/result) and on
+    /// shutdown.
     streamed_items: RwLock<HashSet<String>>,
+    /// sessionId -> claude `message.id` of the assistant message currently being
+    /// streamed (captured from the `message_start` stream event). Used so the
+    /// live `item/agentMessage/delta` / `item/reasoning/textDelta` item ids match
+    /// the ids `claude_assistant_record_items` derives at thread/read time
+    /// (`<message_id>:<block_index>`), collapsing the streamed bubble and the
+    /// reloaded bubble into ONE item. Reset on each `message_start`.
+    live_message_ids: RwLock<HashMap<String, String>>,
+    /// (sessionId|messageId) -> next content-block index. Reconstructs the API
+    /// content-block index for the split-per-block `assistant` records claude
+    /// persists (each record carries one block, so its own `enumerate()` is
+    /// always 0). Incremented once per block seen in `handle_assistant`, matching
+    /// the `index` the live `content_block_delta` events carry.
+    live_block_indices: RwLock<HashMap<String, usize>>,
     /// approval key (session|tool|input) -> pending approval entry. Collapses
     /// claude's repeated `can_use_tool` re-emissions into one approval.
     pending_approvals: Mutex<HashMap<String, ClaudePendingApprovalEntry>>,
@@ -7556,6 +7571,8 @@ impl ClaudeCodeBackend {
             sessions: RwLock::new(HashMap::new()),
             active_turns: RwLock::new(HashMap::new()),
             streamed_items: RwLock::new(HashSet::new()),
+            live_message_ids: RwLock::new(HashMap::new()),
+            live_block_indices: RwLock::new(HashMap::new()),
             pending_approvals: Mutex::new(HashMap::new()),
             recently_resolved: Mutex::new(HashMap::new()),
             next_control_id: AtomicU64::new(1),
@@ -7598,6 +7615,8 @@ impl ClaudeCodeBackend {
         self.pending_approvals.lock().await.clear();
         self.active_turns.write().await.clear();
         self.streamed_items.write().await.clear();
+        self.live_message_ids.write().await.clear();
+        self.live_block_indices.write().await.clear();
     }
 
     // ---- process lifecycle ---------------------------------------------
@@ -8039,14 +8058,22 @@ impl ClaudeCodeBackend {
         turn_id
     }
 
-    /// Drop all tracked streamed-item ids belonging to `session_id` (item ids are
-    /// prefixed with `<session_id>:`).
+    /// Drop all tracked streamed-item ids belonging to `session_id`. The tracking
+    /// keys are `<session_id>\u{1}<item_id>` composites, so a session prefix match
+    /// still works even though broadcast item ids (`<message_id>:<block>`) carry no
+    /// session prefix. Also drops this session's live message-id / block-index
+    /// reconstruction state.
     async fn clear_streamed_items_for(&self, session_id: &str) {
-        let prefix = format!("{session_id}:");
+        let prefix = format!("{session_id}\u{1}");
         self.streamed_items
             .write()
             .await
-            .retain(|item_id| !item_id.starts_with(&prefix));
+            .retain(|key| !key.starts_with(&prefix));
+        self.live_message_ids.write().await.remove(session_id);
+        self.live_block_indices
+            .write()
+            .await
+            .retain(|key, _| !key.starts_with(&prefix));
     }
 
     /// Emit a single `item/started` for a streamed message item the first time it
@@ -8054,17 +8081,14 @@ impl ClaudeCodeBackend {
     /// param shape mirrors Codex/OpenCode `item/started`: `{ threadId, item: {
     /// id, type, content/text } }`. Returns true if a started event was emitted.
     async fn ensure_item_started(&self, session_id: &str, item_id: &str, item_type: &str) -> bool {
+        let track_key = format!("{session_id}\u{1}{item_id}");
         {
             let started = self.streamed_items.read().await;
-            if started.contains(item_id) {
+            if started.contains(&track_key) {
                 return false;
             }
         }
-        let newly_inserted = self
-            .streamed_items
-            .write()
-            .await
-            .insert(item_id.to_string());
+        let newly_inserted = self.streamed_items.write().await.insert(track_key);
         if !newly_inserted {
             return false;
         }
@@ -8087,15 +8111,32 @@ impl ClaudeCodeBackend {
     async fn handle_assistant(&self, session_id: &str, event: &Value) {
         self.ensure_turn_started(session_id).await;
         let thread_id = Self::thread_id_for(session_id);
-        let Some(content) = event
-            .get("message")
+        let message = event.get("message");
+        let message_id = message.and_then(|message| read_string(message.get("id")));
+        let Some(content) = message
             .and_then(|message| message.get("content"))
             .and_then(Value::as_array)
         else {
             return;
         };
 
-        for (index, block) in content.iter().enumerate() {
+        // Reconstruct the per-message content-block index so the live item ids
+        // match `claude_assistant_record_items` byte-for-byte. claude streams each
+        // block as its own single-block `assistant` record (so this record's own
+        // enumerate always starts at 0); we thread a per-(session, message_id)
+        // counter that mirrors the API `index` carried by `content_block_delta`.
+        let block_index_base = if let Some(mid) = message_id.as_deref() {
+            let key = format!("{session_id}\u{1}{mid}");
+            let mut indices = self.live_block_indices.write().await;
+            let base = *indices.get(&key).unwrap_or(&0);
+            indices.insert(key, base + content.len());
+            base
+        } else {
+            0
+        };
+
+        for (offset, block) in content.iter().enumerate() {
+            let index = block_index_base + offset;
             let block_type = block.get("type").and_then(Value::as_str);
             match block_type {
                 Some("text") => {
@@ -8103,7 +8144,8 @@ impl ClaudeCodeBackend {
                     if text.is_empty() {
                         continue;
                     }
-                    let item_id = format!("{session_id}:msg:{index}");
+                    let item_id =
+                        claude_block_item_id(session_id, 0, block, message_id.as_deref(), index);
                     // Open the bubble if streaming deltas never fired (e.g.
                     // non-streaming mode); idempotent if they did. The return is
                     // true ONLY when this call first opened the item, i.e. the
@@ -8140,7 +8182,8 @@ impl ClaudeCodeBackend {
                     if text.is_empty() {
                         continue;
                     }
-                    let item_id = format!("{session_id}:reasoning:{index}");
+                    let item_id =
+                        claude_block_item_id(session_id, 0, block, message_id.as_deref(), index);
                     // Same double-emit guard as the text arm: only deliver the
                     // full reasoning text as a delta when the incremental
                     // `thinking_delta` stream events never opened this item.
@@ -8168,8 +8211,8 @@ impl ClaudeCodeBackend {
                     .await;
                 }
                 Some("tool_use") => {
-                    let tool_id = read_string(block.get("id"))
-                        .unwrap_or_else(|| format!("{session_id}:tool:{index}"));
+                    let tool_id =
+                        claude_block_item_id(session_id, 0, block, message_id.as_deref(), index);
                     let tool_name = read_string(block.get("name")).unwrap_or_default();
                     self.broadcast_json_notification(
                         "item/started",
@@ -8228,13 +8271,36 @@ impl ClaudeCodeBackend {
         let Some(inner) = event.get("event") else {
             return;
         };
-        if inner.get("type").and_then(Value::as_str) != Some("content_block_delta") {
+        let inner_type = inner.get("type").and_then(Value::as_str);
+        // Capture the claude `message.id` for the message currently streaming so
+        // live delta item ids can be built as `<message_id>:<block_index>`, exactly
+        // matching the ids `claude_assistant_record_items` emits at thread/read.
+        // The message_start `index` resets to 0, so we also clear the
+        // `handle_assistant` block-index counter for this new message id.
+        if inner_type == Some("message_start") {
+            if let Some(message_id) = inner
+                .get("message")
+                .and_then(|message| read_string(message.get("id")))
+            {
+                self.live_message_ids
+                    .write()
+                    .await
+                    .insert(session_id.to_string(), message_id.clone());
+                self.live_block_indices
+                    .write()
+                    .await
+                    .remove(&format!("{session_id}\u{1}{message_id}"));
+            }
+            return;
+        }
+        if inner_type != Some("content_block_delta") {
             return;
         }
         let Some(delta) = inner.get("delta") else {
             return;
         };
-        let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let message_id = self.live_message_ids.read().await.get(session_id).cloned();
         let thread_id = Self::thread_id_for(session_id);
         match delta.get("type").and_then(Value::as_str) {
             Some("text_delta") => {
@@ -8243,7 +8309,7 @@ impl ClaudeCodeBackend {
                     return;
                 }
                 self.ensure_turn_started(session_id).await;
-                let item_id = format!("{session_id}:msg:{index}");
+                let item_id = claude_live_block_item_id(session_id, message_id.as_deref(), index);
                 self.ensure_item_started(session_id, &item_id, "agentMessage")
                     .await;
                 self.broadcast_json_notification(
@@ -8258,7 +8324,7 @@ impl ClaudeCodeBackend {
                     return;
                 }
                 self.ensure_turn_started(session_id).await;
-                let item_id = format!("{session_id}:reasoning:{index}");
+                let item_id = claude_live_block_item_id(session_id, message_id.as_deref(), index);
                 self.ensure_item_started(session_id, &item_id, "reasoning")
                     .await;
                 self.broadcast_json_notification(
@@ -9292,6 +9358,12 @@ fn claude_message_text(message: Option<&Value>) -> Option<String> {
 /// `text` field (both forms are accepted by the renderer).
 fn claude_messages_to_turns(session_id: &str, messages: &[Value]) -> Vec<Value> {
     let mut turns: Vec<Value> = Vec::new();
+    // Running content-block index per claude `message.id`. claude persists each
+    // block of one logical assistant message as its own single-block record, so
+    // this recovers the true API content-block index (matching the live stream's
+    // `content_block_delta` index) to keep thread/read item ids byte-identical to
+    // the streamed ones.
+    let mut block_index_by_message: HashMap<String, usize> = HashMap::new();
 
     for (index, record) in messages.iter().enumerate() {
         let record_type = record.get("type").and_then(Value::as_str);
@@ -9319,7 +9391,18 @@ fn claude_messages_to_turns(session_id: &str, messages: &[Value]) -> Vec<Value> 
                 }));
             }
             Some("assistant") => {
-                let items = claude_assistant_record_items(session_id, index, record);
+                let message_id = record
+                    .get("message")
+                    .and_then(|message| read_string(message.get("id")));
+                let base = message_id
+                    .as_ref()
+                    .map(|id| *block_index_by_message.get(id).unwrap_or(&0))
+                    .unwrap_or(0);
+                let (items, next_base) =
+                    claude_assistant_record_items(session_id, index, record, base);
+                if let Some(id) = message_id {
+                    block_index_by_message.insert(id, next_base);
+                }
                 if items.is_empty() {
                     continue;
                 }
@@ -9349,31 +9432,90 @@ fn claude_messages_to_turns(session_id: &str, messages: &[Value]) -> Vec<Value> 
     turns
 }
 
+/// Derive the stable transcript item id for one claude assistant content block.
+/// This is the SINGLE source of truth shared by the live stream
+/// (`ClaudeCodeBackend::handle_assistant` / `handle_stream_event`) and the
+/// thread/read reconstruction (`claude_assistant_record_items`), so a streamed
+/// bubble and the reloaded bubble for the same block collapse into one item
+/// instead of rendering twice.
+///
+/// - `tool_use` blocks carry their own `toolu_…` id, which is identical in both
+///   paths, so it is always preferred when present.
+/// - text / thinking blocks use `<message_id>:<block_index>`, where
+///   `block_index` is the block's position within its claude message
+///   (`message.id`). claude persists each block as its own single-block
+///   `assistant` record, so the reader reconstructs this index with a
+///   per-`message_id` running counter that matches the API `index` the live
+///   `content_block_delta` events carry.
+/// - Only when claude omits a `message.id` does this fall back to a
+///   session/record-scoped id (both paths fall back identically given the same
+///   record, so they still match).
+fn claude_block_item_id(
+    session_id: &str,
+    record_index: usize,
+    block: &Value,
+    message_id: Option<&str>,
+    block_index: usize,
+) -> String {
+    read_string(block.get("id"))
+        .or_else(|| message_id.map(|id| format!("{id}:{block_index}")))
+        .unwrap_or_else(|| format!("{session_id}:{record_index}:{block_index}"))
+}
+
+/// Live-delta variant of `claude_block_item_id` for the streaming path, where the
+/// raw block `Value` (and thus a `tool_use` `toolu_…` id) is not in hand — only
+/// the captured `message.id` and the API content-block `index`. text/thinking
+/// blocks always take the `<message_id>:<block_index>` branch of
+/// `claude_block_item_id`, so this stays byte-identical for them. (tool deltas
+/// are not streamed, so the `toolu_…` branch never applies here.) When no
+/// `message.id` was captured yet, both paths fall back to the same
+/// session/record-scoped id (`record_index` 0 here mirrors `handle_assistant`).
+fn claude_live_block_item_id(
+    session_id: &str,
+    message_id: Option<&str>,
+    block_index: usize,
+) -> String {
+    claude_block_item_id(session_id, 0, &Value::Null, message_id, block_index)
+}
+
 /// Build the transcript items for a single claude `assistant` record. The
 /// record's `message.content` is an array of blocks; text -> `agentMessage`,
 /// thinking -> `reasoning` (skipped when empty/redacted), tool_use -> `toolCall`.
+///
+/// `block_index_base` is the running content-block index for this record's
+/// `message.id` (claude splits one logical message across several single-block
+/// records, so each record's own `enumerate()` always starts at 0; the caller
+/// threads a per-`message_id` counter to recover the true API index). The
+/// updated counter (base + blocks consumed) is returned so the caller can
+/// advance it for the next record sharing the same `message_id`.
 fn claude_assistant_record_items(
     session_id: &str,
     record_index: usize,
     record: &Value,
-) -> Vec<Value> {
+    block_index_base: usize,
+) -> (Vec<Value>, usize) {
     let Some(content) = record
         .get("message")
         .and_then(|message| message.get("content"))
         .and_then(Value::as_array)
     else {
-        return Vec::new();
+        return (Vec::new(), block_index_base);
     };
     let message_id = record
         .get("message")
         .and_then(|message| read_string(message.get("id")));
 
     let mut items = Vec::new();
-    for (block_index, block) in content.iter().enumerate() {
+    for (offset, block) in content.iter().enumerate() {
+        let block_index = block_index_base + offset;
         let block_type = block.get("type").and_then(Value::as_str);
-        let item_id = read_string(block.get("id"))
-            .or_else(|| message_id.as_ref().map(|id| format!("{id}:{block_index}")))
-            .unwrap_or_else(|| format!("{session_id}:{record_index}:{block_index}"));
+        let item_id = claude_block_item_id(
+            session_id,
+            record_index,
+            block,
+            message_id.as_deref(),
+            block_index,
+        );
         match block_type {
             Some("text") => {
                 if let Some(text) =
@@ -9413,7 +9555,7 @@ fn claude_assistant_record_items(
         }
     }
 
-    items
+    (items, block_index_base + content.len())
 }
 
 /// Flatten the bridge's `turn/start` input array into a single prompt string
@@ -19990,6 +20132,103 @@ mod tests {
         assert_eq!(turns[0]["items"][1]["type"], "agentMessage");
         assert_eq!(turns[0]["items"][1]["text"], "ok");
         assert_eq!(turns[0]["items"].as_array().map(Vec::len), Some(2));
+    }
+
+    /// Regression for the "Claude reply appears TWICE" bug: the live-streamed
+    /// agentMessage / reasoning item id MUST equal the thread/read item id
+    /// byte-for-byte, so the streamed bubble and the reloaded bubble collapse into
+    /// one item. claude persists each content block as its OWN single-block
+    /// `assistant` record (all sharing one `message.id`), so the reader has to
+    /// reconstruct the API content-block index — which is exactly the index the
+    /// live `content_block_delta` stream carries. This test feeds the reader the
+    /// realistic split-record shape and asserts both ids match.
+    #[test]
+    fn claude_live_and_thread_read_item_ids_match() {
+        let session = "sess-claude";
+        // One logical assistant message (`msg_X`) split across three single-block
+        // records exactly as claude persists / streams it: thinking@0, text@1,
+        // tool_use@2. (The live stream assigns these same API content-block
+        // indices 0/1/2 via `content_block_start`/`content_block_delta`.)
+        let messages = vec![
+            json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_X", "role": "assistant",
+                    "content": [{ "type": "thinking", "thinking": "weighing" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_X", "role": "assistant",
+                    "content": [{ "type": "text", "text": "the answer" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_X", "role": "assistant",
+                    "content": [{ "type": "tool_use", "id": "toolu_42", "name": "Bash",
+                        "input": { "command": "ls" } }] }
+            }),
+        ];
+
+        let turns = claude_messages_to_turns(session, &messages);
+        let items = turns[0]["items"].as_array().expect("turn items");
+        // items[0] = userMessage, then reasoning / agentMessage / toolCall.
+        let read_reasoning_id = items[1]["id"].as_str().unwrap();
+        let read_text_id = items[2]["id"].as_str().unwrap();
+        let read_tool_id = items[3]["id"].as_str().unwrap();
+        assert_eq!(items[1]["type"], "reasoning");
+        assert_eq!(items[2]["type"], "agentMessage");
+        assert_eq!(items[3]["type"], "toolCall");
+
+        // The live path derives ids from the captured `message.id` + the API
+        // content-block `index` (see ClaudeCodeBackend::handle_stream_event /
+        // handle_assistant). thinking@0, text@1; tool keeps its own `toolu_…` id.
+        let live_reasoning_id = claude_live_block_item_id(session, Some("msg_X"), 0);
+        let live_text_id = claude_live_block_item_id(session, Some("msg_X"), 1);
+        let live_tool_id = claude_block_item_id(
+            session,
+            0,
+            &json!({ "type": "tool_use", "id": "toolu_42" }),
+            Some("msg_X"),
+            2,
+        );
+
+        // THE INVARIANT: live id == thread/read id, byte-for-byte, per block.
+        assert_eq!(
+            live_reasoning_id, read_reasoning_id,
+            "reasoning id mismatch"
+        );
+        assert_eq!(live_text_id, read_text_id, "agentMessage id mismatch");
+        assert_eq!(live_tool_id, read_tool_id, "toolCall id mismatch");
+        assert_eq!(read_reasoning_id, "msg_X:0");
+        assert_eq!(read_text_id, "msg_X:1");
+        assert_eq!(read_tool_id, "toolu_42");
+
+        // And the reasoning/text ids must NOT collide (the pre-fix reader gave
+        // both block-index 0 because each split record's own enumerate was 0).
+        assert_ne!(
+            read_reasoning_id, read_text_id,
+            "reasoning/text id collision"
+        );
+    }
+
+    /// The common no-thinking case: a single text record streams + persists with
+    /// API content-block index 0, so both paths yield `<message_id>:0`.
+    #[test]
+    fn claude_live_and_thread_read_item_ids_match_text_only() {
+        let session = "sess-claude";
+        let messages = vec![
+            json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_Y", "role": "assistant",
+                    "content": [{ "type": "text", "text": "just text" }] }
+            }),
+        ];
+        let turns = claude_messages_to_turns(session, &messages);
+        let read_text_id = turns[0]["items"][1]["id"].as_str().unwrap();
+        let live_text_id = claude_live_block_item_id(session, Some("msg_Y"), 0);
+        assert_eq!(live_text_id, read_text_id);
+        assert_eq!(read_text_id, "msg_Y:0");
     }
 
     #[test]

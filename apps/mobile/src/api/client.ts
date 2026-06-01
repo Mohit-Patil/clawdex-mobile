@@ -1037,8 +1037,17 @@ export class HostBridgeApiClient {
       }
     }
 
+    // Reuse an in-flight read only when the caller did NOT ask for a fresh
+    // one. A forceRefresh caller (e.g. the turn/completed handler) must start
+    // its own read: an earlier non-forced read kicked off mid-turn (by a
+    // thread/status/changed sync) can still be in flight and resolve with a
+    // snapshot taken before the assistant message was committed. Piggybacking
+    // on that stale promise is exactly why live Claude/pi/opencode replies did
+    // not render until an unrelated refetch (focus change) ran. The fresh read
+    // below replaces the in-flight entry so concurrent non-forced callers
+    // dedupe onto it.
     const inFlight = this.chatInFlight.get(threadId);
-    if (inFlight) {
+    if (inFlight && !options.forceRefresh) {
       return cloneChat(await inFlight);
     }
 
@@ -2040,6 +2049,22 @@ export class HostBridgeApiClient {
       }
     }
 
+    // The turn-scoped match above keys on `turn.id === turnId`. For Claude (and
+    // pi) the engine assigns its own record uuids when it persists the turn, so
+    // the persisted turn id can never equal the `turn-<millis>` id that
+    // turn/start returned — the match always fails even though the user message
+    // IS already in the thread. Before fabricating a synthetic message, fall
+    // back to a content check regardless of whether the thread exposes turns;
+    // otherwise we append a duplicate of a message that's already present, which
+    // made the user's prompt render twice on the live send path (a reload uses
+    // getChat(), which never appends, which is why it looked correct only after
+    // switching focus). When the message is genuinely not persisted yet (e.g. a
+    // repeated prompt with a lagging read), the UI's pending-optimistic
+    // reconciliation still appends it, so display is unaffected.
+    if (chatHasRecentUserMessage(latest, normalizedContent, mentions, localImages)) {
+      this.rememberChat(latest);
+      return latest;
+    }
     const synthetic = appendSyntheticUserMessage(
       latest,
       normalizedContent,
