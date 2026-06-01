@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
         Arc, OnceLock, RwLock as StdRwLock,
     },
     time::{Duration, Instant, SystemTime},
@@ -169,7 +169,7 @@ impl BridgeConfig {
         let claude_max_processes = read_non_empty_env("CLAUDE_MAX_PROCESSES")
             .and_then(|raw| raw.parse::<usize>().ok())
             .filter(|value| *value > 0)
-            .unwrap_or(8);
+            .unwrap_or(16);
         let claude_default_model = read_non_empty_env("CLAUDE_DEFAULT_MODEL");
         let requested_active_engine = match env::var("BRIDGE_ACTIVE_ENGINE") {
             Ok(raw) => parse_bridge_runtime_engine(raw.trim())
@@ -7407,6 +7407,42 @@ struct ClaudeSession {
     child_pid: u32,
     child: Mutex<Child>,
     writer: Mutex<ChildStdin>,
+    /// The reasoning effort the live child was spawned with (the value passed to
+    /// claude's `--effort` flag), or `None` if spawned without one. `--effort` is
+    /// a spawn-time flag, so changing effort requires respawning the child; this
+    /// records what the running process is using so start_turn can detect a
+    /// mismatch and respawn.
+    effort: Option<String>,
+    /// Unix-seconds timestamp of the last time this session was used to start a
+    /// turn. Used to pick the least-recently-active IDLE session to evict when
+    /// the concurrent-process cap is hit (see `spawn_session_mode`). Updated on
+    /// every turn that reuses or (re)spawns the session.
+    last_active: AtomicI64,
+}
+
+impl ClaudeSession {
+    /// Stamp this session as used right now, for LRU eviction ordering.
+    fn touch(&self) {
+        self.last_active
+            .store(now_unix_sec() as i64, Ordering::Relaxed);
+    }
+}
+
+/// Validate/clamp a requested reasoning-effort string to a value claude's
+/// `--effort` flag accepts. claude supports low/medium/high/xhigh/max, but the
+/// mobile app never sends "max" (its ReasoningEffort type drops it); we still
+/// map "max" -> "xhigh" defensively and drop anything else so we never pass
+/// claude an invalid flag. Returns `None` for unknown/absent input.
+fn claude_normalize_effort(effort: Option<&str>) -> Option<String> {
+    let raw = effort?;
+    match raw.trim().to_lowercase().as_str() {
+        "low" => Some("low".to_string()),
+        "medium" => Some("medium".to_string()),
+        "high" => Some("high".to_string()),
+        "xhigh" => Some("xhigh".to_string()),
+        "max" => Some("xhigh".to_string()),
+        _ => None,
+    }
 }
 
 /// How a `claude` child should be launched. `New` mints a fresh session under a
@@ -7573,6 +7609,7 @@ impl ClaudeCodeBackend {
         self: &Arc<Self>,
         session_id: &str,
         resume: bool,
+        effort: Option<&str>,
     ) -> Result<Arc<ClaudeSession>, String> {
         {
             let sessions = self.sessions.read().await;
@@ -7588,7 +7625,42 @@ impl ClaudeCodeBackend {
         } else {
             ClaudeSpawnMode::New(session_id.to_string())
         };
-        self.spawn_session_mode(mode).await
+        self.spawn_session_mode(mode, effort).await
+    }
+
+    /// Pick the least-recently-active IDLE session to evict so a new spawn can
+    /// fit under the concurrent-process cap. "Idle" = NOT present in
+    /// `active_turns` (no in-flight turn). Among idle sessions, the one with the
+    /// oldest `last_active` wins. Returns `None` when every live session is busy
+    /// (so the caller can report a genuine at-capacity error). Pure/sync so it
+    /// is unit-testable without spawning processes.
+    fn pick_lru_idle_victim(
+        sessions: &HashMap<String, Arc<ClaudeSession>>,
+        active_turns: &HashMap<String, String>,
+    ) -> Option<String> {
+        let candidates = sessions.values().map(|session| {
+            (
+                session.session_id.clone(),
+                session.last_active.load(Ordering::Relaxed),
+            )
+        });
+        Self::lru_idle_victim_from(candidates, |id| active_turns.contains_key(id))
+    }
+
+    /// Core LRU victim selection, decoupled from `ClaudeSession` so it is
+    /// unit-testable without spawning processes. Given `(session_id,
+    /// last_active)` candidates and an `is_busy` predicate, returns the idle
+    /// (not-busy) id with the smallest `last_active`, or `None` if all are busy.
+    fn lru_idle_victim_from<I, F>(candidates: I, is_busy: F) -> Option<String>
+    where
+        I: IntoIterator<Item = (String, i64)>,
+        F: Fn(&str) -> bool,
+    {
+        candidates
+            .into_iter()
+            .filter(|(id, _)| !is_busy(id))
+            .min_by_key(|(_, last_active)| *last_active)
+            .map(|(id, _)| id)
     }
 
     /// Unified spawn used by `start_thread` (new), `ensure_session` (resume),
@@ -7600,15 +7672,54 @@ impl ClaudeCodeBackend {
     async fn spawn_session_mode(
         self: &Arc<Self>,
         mode: ClaudeSpawnMode,
+        effort: Option<&str>,
     ) -> Result<Arc<ClaudeSession>, String> {
-        {
-            let sessions = self.sessions.read().await;
-            if sessions.len() >= self.max_processes {
-                return Err(format!(
-                    "claude max concurrent processes ({}) reached; close a thread before starting another",
-                    self.max_processes
-                ));
+        // Enforce the concurrent-process cap, but LRU-evict an IDLE session to
+        // make room rather than failing outright. Only when EVERY live session
+        // is busy (mid-turn) is the bridge genuinely at capacity. Collect the
+        // victim under a short read/write lock, release it, then await the
+        // (async) terminate -- never hold the sessions lock across the kill.
+        loop {
+            let victim = {
+                let sessions = self.sessions.read().await;
+                if sessions.len() < self.max_processes {
+                    None
+                } else {
+                    let active = self.active_turns.read().await;
+                    match Self::pick_lru_idle_victim(&sessions, &active) {
+                        Some(id) => Some(id),
+                        None => {
+                            return Err(format!(
+                                "All {} Claude sessions are busy; wait for a turn to finish or close a chat before starting another",
+                                self.max_processes
+                            ));
+                        }
+                    }
+                }
+            };
+            let Some(victim_id) = victim else { break };
+            // Remove the victim from the live map (if still the same/idle) and
+            // capture its pid to terminate after releasing the lock.
+            let victim_pid = {
+                let mut sessions = self.sessions.write().await;
+                let active = self.active_turns.read().await;
+                // Re-check idleness under the write lock: a turn may have started
+                // on the chosen victim between selection and now. If so, loop and
+                // pick again.
+                match sessions.get(&victim_id) {
+                    Some(session) if !active.contains_key(&victim_id) => {
+                        let pid = session.child_pid;
+                        sessions.remove(&victim_id);
+                        Some(pid)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(pid) = victim_pid {
+                terminate_claude_child(pid, "claude").await;
             }
+            // Re-check the cap (the victim may have already been below it, or a
+            // concurrent spawn refilled it); loop until there is room.
         }
 
         let mut command = Command::new(&self.cli_bin);
@@ -7654,6 +7765,14 @@ impl ClaudeCodeBackend {
         }
         if let Some(model) = self.default_model.as_deref() {
             command.arg("--model").arg(model);
+        }
+        // `--effort` is a spawn-time flag (validated/clamped to a level claude
+        // accepts). Only pass it when an effort is provided; the resolved value
+        // is recorded on the ClaudeSession so a later effort change can trigger a
+        // respawn.
+        let normalized_effort = claude_normalize_effort(effort);
+        if let Some(level) = normalized_effort.as_deref() {
+            command.arg("--effort").arg(level);
         }
         command.arg("--add-dir").arg(&self.workdir);
         command
@@ -7706,6 +7825,8 @@ impl ClaudeCodeBackend {
             child_pid,
             child: Mutex::new(child),
             writer: Mutex::new(stdin),
+            effort: normalized_effort,
+            last_active: AtomicI64::new(now_unix_sec() as i64),
         });
 
         self.sessions
@@ -7725,12 +7846,32 @@ impl ClaudeCodeBackend {
     async fn ensure_session(
         self: &Arc<Self>,
         session_id: &str,
+        effort: Option<&str>,
     ) -> Result<Arc<ClaudeSession>, String> {
         if let Some(existing) = self.sessions.read().await.get(session_id) {
             return Ok(existing.clone());
         }
-        // Not live; reopen via --resume.
-        self.spawn_session(session_id, true).await
+        // Not live; reopen the session, applying the requested effort. Pick the
+        // spawn mode by whether claude has persisted a conversation for this id.
+        // A `--resume <id>` against an id with no persisted conversation fails
+        // ("No conversation found with session ID") and the turn produces no
+        // output -- this is exactly what happens when a child died before its
+        // first turn was persisted. So mirror the effort-change branch's guard:
+        //   * session file exists -> --resume to continue the conversation.
+        //   * no session file yet -> respawn as New(<same id>): a fresh
+        //     `--session-id <id>` session keeps the id and has nothing to lose.
+        let has_conversation = tokio::fs::metadata(self.session_file_path(session_id))
+            .await
+            .is_ok();
+        let mode = if has_conversation {
+            ClaudeSpawnMode::Resume {
+                source: session_id.to_string(),
+                fork: None,
+            }
+        } else {
+            ClaudeSpawnMode::New(session_id.to_string())
+        };
+        self.spawn_session_mode(mode, effort).await
     }
 
     fn spawn_stdout_loop_from(
@@ -8414,12 +8555,24 @@ impl ClaudeCodeBackend {
         self.projects_root.join(format!("{session_id}.jsonl"))
     }
 
-    async fn start_thread(self: &Arc<Self>, _params: Option<Value>) -> Result<Value, String> {
+    async fn start_thread(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
         let session_id = generate_uuid_v4();
+        // If thread/start carries an effort, spawn with it; otherwise spawn
+        // without --effort. Either way the first turn's effort (if it differs)
+        // triggers a respawn, so a missing value here is harmless.
+        let requested_effort = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|object| {
+                read_string(object.get("effort"))
+                    .or_else(|| read_string(object.get("reasoningEffort")))
+            });
+        let effort = claude_normalize_effort(requested_effort.as_deref());
         // Spawn the child eagerly so the session is live and ready for the first
         // turn. claude echoes the session id on system/init; we keep the id we
         // requested via --session-id (claude honors it for fresh sessions).
-        self.spawn_session(&session_id, false).await?;
+        self.spawn_session(&session_id, false, effort.as_deref())
+            .await?;
 
         let thread = json!({
             "id": session_id,
@@ -8474,10 +8627,15 @@ impl ClaudeCodeBackend {
 
         let new_id = generate_uuid_v4();
         let session = self
-            .spawn_session_mode(ClaudeSpawnMode::Resume {
-                source: source_id.clone(),
-                fork: Some(new_id),
-            })
+            .spawn_session_mode(
+                ClaudeSpawnMode::Resume {
+                    source: source_id.clone(),
+                    fork: Some(new_id),
+                },
+                // Fork without a specific effort; the first turn on the new
+                // thread will respawn at the requested effort if it differs.
+                None,
+            )
             .await?;
         let new_session_id = session.session_id.clone();
 
@@ -8515,6 +8673,18 @@ impl ClaudeCodeBackend {
     /// matches pi's list_models (`{ data: [ { id, model, displayName,
     /// providerName } ] }`); the mobile picker reads id/displayName from these.
     async fn list_models(self: &Arc<Self>) -> Result<Value, String> {
+        // claude's `--effort` flag accepts low/medium/high/xhigh/max, but the
+        // mobile app's ReasoningEffort type drops "max" (normalizeEffort), so we
+        // advertise only low/medium/high/xhigh. Field names + array-of-objects
+        // shape match OpenCode's model/list (supportedReasoningEfforts /
+        // defaultReasoningEffort) so the picker renders for Claude chats.
+        let supported_efforts = json!([
+            { "effort": "low", "description": "Faster, less thinking" },
+            { "effort": "medium", "description": "Balanced" },
+            { "effort": "high", "description": "More thorough" },
+            { "effort": "xhigh", "description": "Maximum thinking" },
+        ]);
+        let default_effort = json!("medium");
         Ok(json!({
             "data": [
                 {
@@ -8522,18 +8692,24 @@ impl ClaudeCodeBackend {
                     "model": "opus",
                     "displayName": "Claude Opus 4.8",
                     "providerName": "Anthropic",
+                    "supportedReasoningEfforts": supported_efforts,
+                    "defaultReasoningEffort": default_effort,
                 },
                 {
                     "id": "sonnet",
                     "model": "sonnet",
                     "displayName": "Claude Sonnet 4.6",
                     "providerName": "Anthropic",
+                    "supportedReasoningEfforts": supported_efforts,
+                    "defaultReasoningEffort": default_effort,
                 },
                 {
                     "id": "haiku",
                     "model": "haiku",
                     "displayName": "Claude Haiku 4.5",
                     "providerName": "Anthropic",
+                    "supportedReasoningEfforts": supported_efforts,
+                    "defaultReasoningEffort": default_effort,
                 },
             ]
         }))
@@ -8552,7 +8728,65 @@ impl ClaudeCodeBackend {
             return Err("turn/start requires non-empty input".to_string());
         }
 
-        let session = self.ensure_session(&session_id).await?;
+        // claude's `--effort` is a spawn-time flag, so a change in requested
+        // effort requires respawning the (long-lived) child. Resolve the desired
+        // effort, then pick the live session strategy:
+        //   * no live session -> spawn/resume WITH the requested effort.
+        //   * live session whose effort differs -> respawn it via --resume so the
+        //     conversation is reopened under the SAME session id at the new
+        //     effort (gracefully terminating the old child first).
+        //   * live session whose effort matches -> reuse as-is.
+        let requested_effort = claude_normalize_effort(
+            read_string(params_object.get("effort"))
+                .or_else(|| read_string(params_object.get("reasoningEffort")))
+                .as_deref(),
+        );
+
+        let existing = self.sessions.read().await.get(&session_id).cloned();
+        let session = match existing {
+            None => {
+                // Not live; spawn/resume with the requested effort.
+                self.ensure_session(&session_id, requested_effort.as_deref())
+                    .await?
+            }
+            Some(existing) if existing.effort == requested_effort => existing,
+            Some(existing) => {
+                // Effort changed: tear down the live child and respawn the SAME
+                // session id at the new effort. Reuse spawn_session_mode so every
+                // other flag (permission-prompt-tool, model, add-dir,
+                // process-group) stays identical to a normal spawn.
+                //
+                // Pick the spawn mode by whether claude has persisted a
+                // conversation for this id yet. A child spawned by thread/start
+                // is live but, until its FIRST user turn completes, has written
+                // nothing to ~/.claude/projects/<cwd>/<id>.jsonl. `--resume <id>`
+                // against that empty session fails ("No conversation found with
+                // session ID") and the turn produces no output. So:
+                //   * no session file yet -> respawn as New(<same id>): a fresh
+                //     `--session-id <id> --effort <level>` session keeps the id
+                //     and there is no conversation to lose.
+                //   * session file exists -> --resume to preserve the
+                //     conversation at the new effort.
+                let has_conversation = tokio::fs::metadata(self.session_file_path(&session_id))
+                    .await
+                    .is_ok();
+                self.sessions.write().await.remove(&session_id);
+                terminate_claude_child(existing.child_pid, "claude").await;
+                let mode = if has_conversation {
+                    ClaudeSpawnMode::Resume {
+                        source: session_id.clone(),
+                        fork: None,
+                    }
+                } else {
+                    ClaudeSpawnMode::New(session_id.clone())
+                };
+                self.spawn_session_mode(mode, requested_effort.as_deref())
+                    .await?
+            }
+        };
+        // Stamp the session as just-used so LRU eviction never targets a session
+        // that is actively starting a turn (covers reuse and (re)spawn paths).
+        session.touch();
         session
             .write_json(json!({
                 "type": "user",
@@ -21606,5 +21840,68 @@ mod tests {
             "workflow".to_string(),
             "read:user".to_string()
         ]));
+    }
+
+    #[test]
+    fn claude_normalize_effort_accepts_known_levels_and_clamps_max() {
+        assert_eq!(claude_normalize_effort(Some("low")).as_deref(), Some("low"));
+        assert_eq!(
+            claude_normalize_effort(Some("medium")).as_deref(),
+            Some("medium")
+        );
+        assert_eq!(
+            claude_normalize_effort(Some("high")).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            claude_normalize_effort(Some("xhigh")).as_deref(),
+            Some("xhigh")
+        );
+        // case-insensitive + trimmed
+        assert_eq!(
+            claude_normalize_effort(Some("  HIGH ")).as_deref(),
+            Some("high")
+        );
+        // "max" is clamped to xhigh (the app never sends it, but be defensive).
+        assert_eq!(
+            claude_normalize_effort(Some("max")).as_deref(),
+            Some("xhigh")
+        );
+        // unknown / none / absent -> None so we never pass an invalid flag.
+        assert_eq!(claude_normalize_effort(Some("none")), None);
+        assert_eq!(claude_normalize_effort(Some("minimal")), None);
+        assert_eq!(claude_normalize_effort(Some("bogus")), None);
+        assert_eq!(claude_normalize_effort(Some("")), None);
+        assert_eq!(claude_normalize_effort(None), None);
+    }
+
+    #[test]
+    fn lru_idle_victim_picks_oldest_idle_and_skips_busy() {
+        // Oldest overall is "a" (last_active 10) but it is busy; the oldest
+        // IDLE session is "b" (20), so "b" is the victim.
+        let candidates = vec![
+            ("a".to_string(), 10_i64),
+            ("b".to_string(), 20_i64),
+            ("c".to_string(), 30_i64),
+        ];
+        let busy = ["a"];
+        let victim =
+            ClaudeCodeBackend::lru_idle_victim_from(candidates.clone(), |id| busy.contains(&id));
+        assert_eq!(victim.as_deref(), Some("b"));
+
+        // With no busy sessions, the globally-oldest ("a") is evicted.
+        let victim_none_busy =
+            ClaudeCodeBackend::lru_idle_victim_from(candidates.clone(), |_| false);
+        assert_eq!(victim_none_busy.as_deref(), Some("a"));
+
+        // When EVERY session is busy, there is no idle victim -> None
+        // (caller reports a genuine at-capacity error).
+        let victim_all_busy = ClaudeCodeBackend::lru_idle_victim_from(candidates, |_| true);
+        assert_eq!(victim_all_busy, None);
+
+        // Empty set -> None.
+        let victim_empty =
+            ClaudeCodeBackend::lru_idle_victim_from(Vec::<(String, i64)>::new(), |_| false);
+        assert_eq!(victim_empty, None);
     }
 }
