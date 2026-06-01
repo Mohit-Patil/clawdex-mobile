@@ -6331,17 +6331,31 @@ impl PiBackend {
 
         // Resolve the target path from our own registry first (trusted), falling
         // back to a filesystem rescan. pi's `switch_session` does NOT fail on a
-        // bogus path — it silently adopts whatever path it is handed and returns
-        // success — so the response cannot be used to detect a bad target. The
-        // only safe guard is to reject session ids we cannot resolve to any
-        // known path at all. A freshly-created session has a known intended path
-        // but no file on disk yet (pi writes it on the first persisted message);
-        // that path is legitimate and pi will create/adopt it, so we must NOT
-        // require the file to already exist.
+        // bogus path — it silently adopts whatever path it is handed, returns
+        // `success:true` with `cancelled:false`, and starts a brand-new empty
+        // session at that path with a fresh sessionId — so the response cannot be
+        // used to detect a bad target (verified live against pi 0.73.1).
         let file = self
             .session_file_for(session_id)
             .await
             .ok_or_else(|| format!("unknown pi session: {session_id}"))?;
+
+        // Guard against the silent-adoption behavior above: only switch to a
+        // path that actually exists on disk, otherwise the switch would
+        // fabricate a divergent session instead of restoring the requested one.
+        // A freshly-created session is registered with its intended path before
+        // pi has persisted the file, but it is also set as the active session, so
+        // the `already_active` short-circuit above means we never reach this
+        // switch for it until pi has written the file on its first turn. If a
+        // session id resolves to a path pi never persisted (and is no longer
+        // active), pi has discarded it and it cannot be restored — erroring is
+        // correct rather than spawning a bogus replacement.
+        if !fs::try_exists(&file).await.unwrap_or(false) {
+            return Err(format!(
+                "pi session file does not exist on disk: {}",
+                file.to_string_lossy()
+            ));
+        }
 
         let response = self
             .send_command_awaiting_response(
@@ -7440,6 +7454,10 @@ struct ClaudeCodeBackend {
     sessions: RwLock<HashMap<String, Arc<ClaudeSession>>>,
     /// sessionId -> synthetic active turn id (claude returns none).
     active_turns: RwLock<HashMap<String, String>>,
+    /// Live streaming item ids (`<sid>:msg:<n>` / `<sid>:reasoning:<n>`) that have
+    /// already had an `item/started` emitted this turn, so deltas attach to a
+    /// bubble. Cleared per turn (on turn/result) and on shutdown.
+    streamed_items: RwLock<HashSet<String>>,
     /// approval key (session|tool|input) -> pending approval entry. Collapses
     /// claude's repeated `can_use_tool` re-emissions into one approval.
     pending_approvals: Mutex<HashMap<String, ClaudePendingApprovalEntry>>,
@@ -7501,6 +7519,7 @@ impl ClaudeCodeBackend {
             max_processes: config.claude_max_processes,
             sessions: RwLock::new(HashMap::new()),
             active_turns: RwLock::new(HashMap::new()),
+            streamed_items: RwLock::new(HashSet::new()),
             pending_approvals: Mutex::new(HashMap::new()),
             recently_resolved: Mutex::new(HashMap::new()),
             next_control_id: AtomicU64::new(1),
@@ -7542,6 +7561,7 @@ impl ClaudeCodeBackend {
         }
         self.pending_approvals.lock().await.clear();
         self.active_turns.write().await.clear();
+        self.streamed_items.write().await.clear();
     }
 
     // ---- process lifecycle ---------------------------------------------
@@ -7794,6 +7814,7 @@ impl ClaudeCodeBackend {
                 }
             }
             this.active_turns.write().await.remove(&session.session_id);
+            this.clear_streamed_items_for(&session.session_id).await;
             // Drop any pending approvals owned by this session.
             this.pending_approvals
                 .lock()
@@ -7848,6 +7869,51 @@ impl ClaudeCodeBackend {
         turn_id
     }
 
+    /// Drop all tracked streamed-item ids belonging to `session_id` (item ids are
+    /// prefixed with `<session_id>:`).
+    async fn clear_streamed_items_for(&self, session_id: &str) {
+        let prefix = format!("{session_id}:");
+        self.streamed_items
+            .write()
+            .await
+            .retain(|item_id| !item_id.starts_with(&prefix));
+    }
+
+    /// Emit a single `item/started` for a streamed message item the first time it
+    /// is seen this turn, so the streamed deltas have a bubble to attach to. The
+    /// param shape mirrors Codex/OpenCode `item/started`: `{ threadId, item: {
+    /// id, type, content/text } }`. Returns true if a started event was emitted.
+    async fn ensure_item_started(&self, session_id: &str, item_id: &str, item_type: &str) -> bool {
+        {
+            let started = self.streamed_items.read().await;
+            if started.contains(item_id) {
+                return false;
+            }
+        }
+        let newly_inserted = self
+            .streamed_items
+            .write()
+            .await
+            .insert(item_id.to_string());
+        if !newly_inserted {
+            return false;
+        }
+        let thread_id = Self::thread_id_for(session_id);
+        self.broadcast_json_notification(
+            "item/started",
+            json!({
+                "threadId": thread_id,
+                "item": {
+                    "id": item_id,
+                    "type": item_type,
+                    "text": "",
+                }
+            }),
+        )
+        .await;
+        true
+    }
+
     async fn handle_assistant(&self, session_id: &str, event: &Value) {
         self.ensure_turn_started(session_id).await;
         let thread_id = Self::thread_id_for(session_id);
@@ -7868,9 +7934,26 @@ impl ClaudeCodeBackend {
                         continue;
                     }
                     let item_id = format!("{session_id}:msg:{index}");
+                    // Open the bubble if streaming deltas never fired (e.g.
+                    // non-streaming mode); idempotent if they did.
+                    self.ensure_item_started(session_id, &item_id, "agentMessage")
+                        .await;
                     self.broadcast_json_notification(
                         "item/agentMessage/delta",
                         json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                    )
+                    .await;
+                    // Close the bubble with the authoritative final text.
+                    self.broadcast_json_notification(
+                        "item/completed",
+                        json!({
+                            "threadId": thread_id,
+                            "item": {
+                                "id": item_id,
+                                "type": "agentMessage",
+                                "text": text,
+                            }
+                        }),
                     )
                     .await;
                 }
@@ -7880,9 +7963,23 @@ impl ClaudeCodeBackend {
                         continue;
                     }
                     let item_id = format!("{session_id}:reasoning:{index}");
+                    self.ensure_item_started(session_id, &item_id, "reasoning")
+                        .await;
                     self.broadcast_json_notification(
                         "item/reasoning/textDelta",
                         json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                    )
+                    .await;
+                    self.broadcast_json_notification(
+                        "item/completed",
+                        json!({
+                            "threadId": thread_id,
+                            "item": {
+                                "id": item_id,
+                                "type": "reasoning",
+                                "text": text,
+                            }
+                        }),
                     )
                     .await;
                 }
@@ -7963,6 +8060,8 @@ impl ClaudeCodeBackend {
                 }
                 self.ensure_turn_started(session_id).await;
                 let item_id = format!("{session_id}:msg:{index}");
+                self.ensure_item_started(session_id, &item_id, "agentMessage")
+                    .await;
                 self.broadcast_json_notification(
                     "item/agentMessage/delta",
                     json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
@@ -7976,6 +8075,8 @@ impl ClaudeCodeBackend {
                 }
                 self.ensure_turn_started(session_id).await;
                 let item_id = format!("{session_id}:reasoning:{index}");
+                self.ensure_item_started(session_id, &item_id, "reasoning")
+                    .await;
                 self.broadcast_json_notification(
                     "item/reasoning/textDelta",
                     json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
@@ -8121,6 +8222,8 @@ impl ClaudeCodeBackend {
     async fn handle_result(&self, session_id: &str, _event: &Value) {
         let thread_id = Self::thread_id_for(session_id);
         let turn_id = self.active_turns.write().await.remove(session_id);
+        // Reset per-turn streamed-item tracking so the next turn re-opens bubbles.
+        self.clear_streamed_items_for(session_id).await;
         self.broadcast_json_notification(
             "turn/completed",
             json!({ "threadId": thread_id, "turnId": turn_id, "status": "completed" }),
@@ -8302,7 +8405,7 @@ impl ClaudeCodeBackend {
             "source": json!("appServer"),
         });
         if include_turns {
-            thread["turns"] = Value::Array(parsed.messages);
+            thread["turns"] = Value::Array(claude_messages_to_turns(&session_id, &parsed.messages));
         }
         Ok(json!({ "thread": thread }))
     }
@@ -8466,6 +8569,39 @@ impl ClaudeCodeBackend {
             .get(&session_id)
             .cloned()
             .unwrap_or_else(|| format!("turn-{}", Utc::now().timestamp_millis()));
+
+        // Surface the user's prompt bubble immediately (claude does not echo the
+        // user message back as an event). Emit item/started + item/completed in
+        // the Codex/OpenCode shape with the user text as `content`.
+        let thread_id = Self::thread_id_for(&session_id);
+        let user_item_id = format!("{session_id}:user:{turn_id}");
+        self.broadcast_json_notification(
+            "item/started",
+            json!({
+                "threadId": thread_id,
+                "turnId": turn_id,
+                "item": {
+                    "id": user_item_id,
+                    "type": "userMessage",
+                    "content": [{ "type": "text", "text": message }],
+                }
+            }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "item/completed",
+            json!({
+                "threadId": thread_id,
+                "turnId": turn_id,
+                "item": {
+                    "id": user_item_id,
+                    "type": "userMessage",
+                    "content": [{ "type": "text", "text": message }],
+                }
+            }),
+        )
+        .await;
+
         Ok(json!({ "turn": { "id": turn_id } }))
     }
 
@@ -8857,6 +8993,150 @@ fn claude_message_text(message: Option<&Value>) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
+}
+
+/// Project raw claude `.jsonl` records into the mobile transcript turn shape:
+/// `[{ id, status, items: [...] }]`, mirroring `opencode_messages_to_turns`.
+///
+/// The mobile renderer (`chatMapping.ts::mapMessages`) only renders
+/// `turns[].items[]` whose `type` it recognizes (`userMessage`/`agentMessage`/
+/// `reasoning`/tool types). Raw claude records have no `items` array and use
+/// `type: "user"/"assistant"/...`, so they must be rewritten here.
+///
+/// Grouping: each `type == "user"` record begins a new turn (with a
+/// `userMessage` item); subsequent `type == "assistant"` records append their
+/// content blocks (text -> `agentMessage`, thinking -> `reasoning`,
+/// tool_use -> `toolCall`) to the current turn. All other record types
+/// (`summary`, `system`, `queue-operation`, `attachment`, `ai-title`, ...) are
+/// skipped so they never become turns or items.
+///
+/// Item field shapes match `opencode_*` field-for-field: `userMessage` carries
+/// `content: [{type:"text",text}]`; `agentMessage`/`reasoning` carry a flat
+/// `text` field (both forms are accepted by the renderer).
+fn claude_messages_to_turns(session_id: &str, messages: &[Value]) -> Vec<Value> {
+    let mut turns: Vec<Value> = Vec::new();
+
+    for (index, record) in messages.iter().enumerate() {
+        let record_type = record.get("type").and_then(Value::as_str);
+        match record_type {
+            Some("user") => {
+                let Some(text) = claude_message_text(record.get("message"))
+                    .filter(|text| !text.trim().is_empty())
+                else {
+                    // Skip user records with no renderable text (e.g. tool_result
+                    // only) so we don't emit an empty turn.
+                    continue;
+                };
+                let turn_id = read_string(record.get("uuid"))
+                    .unwrap_or_else(|| format!("{session_id}:{index}"));
+                turns.push(json!({
+                    "id": turn_id.clone(),
+                    "status": "completed",
+                    "items": [
+                        {
+                            "type": "userMessage",
+                            "id": turn_id,
+                            "content": [{ "type": "text", "text": text }],
+                        }
+                    ],
+                }));
+            }
+            Some("assistant") => {
+                let items = claude_assistant_record_items(session_id, index, record);
+                if items.is_empty() {
+                    continue;
+                }
+                // Append to the current (last) turn, creating one if a stray
+                // assistant record arrives before any user record.
+                if turns.is_empty() {
+                    turns.push(json!({
+                        "id": format!("{session_id}:{index}"),
+                        "status": "completed",
+                        "items": [],
+                    }));
+                }
+                if let Some(turn_items) = turns
+                    .last_mut()
+                    .and_then(|turn| turn.get_mut("items"))
+                    .and_then(Value::as_array_mut)
+                {
+                    turn_items.extend(items);
+                }
+            }
+            // summary / system / queue-operation / attachment / ai-title /
+            // last-prompt / model_change / anything else: never a turn or item.
+            _ => {}
+        }
+    }
+
+    turns
+}
+
+/// Build the transcript items for a single claude `assistant` record. The
+/// record's `message.content` is an array of blocks; text -> `agentMessage`,
+/// thinking -> `reasoning` (skipped when empty/redacted), tool_use -> `toolCall`.
+fn claude_assistant_record_items(
+    session_id: &str,
+    record_index: usize,
+    record: &Value,
+) -> Vec<Value> {
+    let Some(content) = record
+        .get("message")
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let message_id = record
+        .get("message")
+        .and_then(|message| read_string(message.get("id")));
+
+    let mut items = Vec::new();
+    for (block_index, block) in content.iter().enumerate() {
+        let block_type = block.get("type").and_then(Value::as_str);
+        let item_id = read_string(block.get("id"))
+            .or_else(|| message_id.as_ref().map(|id| format!("{id}:{block_index}")))
+            .unwrap_or_else(|| format!("{session_id}:{record_index}:{block_index}"));
+        match block_type {
+            Some("text") => {
+                if let Some(text) =
+                    read_string(block.get("text")).filter(|text| !text.trim().is_empty())
+                {
+                    items.push(json!({
+                        "type": "agentMessage",
+                        "id": item_id,
+                        "text": text,
+                    }));
+                }
+            }
+            Some("thinking") => {
+                // claude often redacts thinking text; skip when empty.
+                if let Some(text) =
+                    read_string(block.get("thinking")).filter(|text| !text.trim().is_empty())
+                {
+                    items.push(json!({
+                        "type": "reasoning",
+                        "id": item_id,
+                        "text": text,
+                    }));
+                }
+            }
+            Some("tool_use") => {
+                let tool_name = read_string(block.get("name")).unwrap_or_default();
+                items.push(json!({
+                    "type": "toolCall",
+                    "id": item_id,
+                    "toolName": tool_name.clone(),
+                    "name": tool_name,
+                    "args": block.get("input").cloned().unwrap_or(Value::Null),
+                    "status": "completed",
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    items
 }
 
 /// Flatten the bridge's `turn/start` input array into a single prompt string
@@ -19347,6 +19627,92 @@ mod tests {
         );
 
         assert_eq!(variant.as_deref(), Some("max"));
+    }
+
+    #[test]
+    fn claude_message_projection_builds_turns_for_mobile_contract() {
+        let messages = vec![
+            json!({
+                "type": "user",
+                "uuid": "u-1",
+                "message": { "role": "user", "content": "hello" }
+            }),
+            json!({
+                "type": "assistant",
+                "message": {
+                    "id": "a-1",
+                    "role": "assistant",
+                    "content": [
+                        { "type": "thinking", "thinking": "pondering" },
+                        { "type": "text", "text": "world" },
+                        { "type": "tool_use", "id": "tool-1", "name": "Bash", "input": { "command": "ls" } }
+                    ]
+                }
+            }),
+            // Noise records that must never become turns or items.
+            json!({ "type": "summary", "summary": "title" }),
+            json!({ "type": "queue-operation" }),
+            json!({ "type": "ai-title", "title": "x" }),
+        ];
+
+        let turns = claude_messages_to_turns("sess-claude", &messages);
+
+        assert_eq!(turns.len(), 1, "only the user record opens a turn");
+        assert_eq!(turns[0]["id"], "u-1");
+        assert_eq!(turns[0]["status"], "completed");
+        // userMessage carries content[{type:text,text}] (OpenCode shape).
+        assert_eq!(turns[0]["items"][0]["type"], "userMessage");
+        assert_eq!(turns[0]["items"][0]["content"][0]["type"], "text");
+        assert_eq!(turns[0]["items"][0]["content"][0]["text"], "hello");
+        // assistant blocks append in order: reasoning, agentMessage, toolCall.
+        assert_eq!(turns[0]["items"][1]["type"], "reasoning");
+        assert_eq!(turns[0]["items"][1]["text"], "pondering");
+        assert_eq!(turns[0]["items"][2]["type"], "agentMessage");
+        assert_eq!(turns[0]["items"][2]["text"], "world");
+        assert_eq!(turns[0]["items"][3]["type"], "toolCall");
+        assert_eq!(turns[0]["items"][3]["toolName"], "Bash");
+        assert_eq!(turns[0]["items"][3]["id"], "tool-1");
+        assert_eq!(turns[0]["items"].as_array().map(Vec::len), Some(4));
+    }
+
+    #[test]
+    fn claude_message_projection_skips_empty_and_redacted_blocks() {
+        let messages = vec![
+            json!({
+                "type": "user",
+                "message": { "role": "user", "content": "" }
+            }),
+            json!({
+                "type": "user",
+                "uuid": "u-2",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "real" }]
+                }
+            }),
+            json!({
+                "type": "assistant",
+                "message": {
+                    "id": "a-2",
+                    "role": "assistant",
+                    "content": [
+                        { "type": "thinking", "thinking": "   " },
+                        { "type": "text", "text": "ok" }
+                    ]
+                }
+            }),
+        ];
+
+        let turns = claude_messages_to_turns("sess-claude", &messages);
+
+        // The empty user record yields no turn; only the real one survives.
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["id"], "u-2");
+        assert_eq!(turns[0]["items"][0]["type"], "userMessage");
+        // Redacted thinking is dropped; agentMessage follows the userMessage.
+        assert_eq!(turns[0]["items"][1]["type"], "agentMessage");
+        assert_eq!(turns[0]["items"][1]["text"], "ok");
+        assert_eq!(turns[0]["items"].as_array().map(Vec::len), Some(2));
     }
 
     #[test]
