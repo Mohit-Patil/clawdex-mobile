@@ -6468,7 +6468,10 @@ impl PiBackend {
                 self.live_message_seq.fetch_add(1, Ordering::Relaxed);
             }
             // Bookkeeping-only or safely-ignored events.
-            "turn_start" | "turn_end" | "message_end" | "queue_update"
+            "turn_start"
+            | "turn_end"
+            | "message_end"
+            | "queue_update"
             | "tool_execution_update" => {}
             _ => {}
         }
@@ -9126,8 +9129,11 @@ impl ClaudeCodeBackend {
                         .get(&watch_session_id)
                         .map(|live| Arc::ptr_eq(live, &session))
                         .unwrap_or(false);
-                    let still_running =
-                        this.active_turns.read().await.contains_key(&watch_session_id);
+                    let still_running = this
+                        .active_turns
+                        .read()
+                        .await
+                        .contains_key(&watch_session_id);
                     if still_live && still_running {
                         eprintln!(
                             "claude interrupt not honored for session {watch_session_id}; terminating child as fallback"
@@ -10159,8 +10165,7 @@ fn pi_messages_to_turns(session_id: &str, records: &[Value]) -> Vec<Value> {
                             let tool_name = read_string(block.get("name")).unwrap_or_default();
                             let tool_id =
                                 read_string(block.get("id")).unwrap_or_else(|| item_id.clone());
-                            tool_item_index
-                                .insert(tool_id.clone(), (turn_index, items.len()));
+                            tool_item_index.insert(tool_id.clone(), (turn_index, items.len()));
                             items.push(json!({
                                 "type": "toolCall",
                                 "id": tool_id,
