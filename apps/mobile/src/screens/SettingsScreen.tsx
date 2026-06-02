@@ -58,6 +58,7 @@ import {
   formatComposerUsageLimitResetAt,
 } from '../components/usageLimitBadges';
 import { getChatEngineLabel } from '../chatEngines';
+import { mergeChatEngines } from './mainScreenHelpers';
 import { type PushEventKey } from '../pushNotifications';
 import {
   createDefaultPushSettings,
@@ -3213,27 +3214,6 @@ function formatAccountHelpText(account: AccountSnapshot | null): string {
   }
 
   return 'This connection can be used without a separate account sign-in.';
-}
-
-function mergeChatEngines(
-  engines: readonly ChatEngine[],
-  ...extraEngines: Array<ChatEngine | null | undefined>
-): ChatEngine[] {
-  const merged: ChatEngine[] = [];
-  for (const engine of [...engines, ...extraEngines]) {
-    if (
-      (engine === 'codex' ||
-        engine === 'opencode' ||
-        engine === 'cursor' ||
-        engine === 'pi' ||
-        engine === 'claude') &&
-      !merged.includes(engine)
-    ) {
-      merged.push(engine);
-    }
-  }
-
-  return merged.length > 0 ? merged : ['codex'];
 }
 
 function formatEnginesSummary(

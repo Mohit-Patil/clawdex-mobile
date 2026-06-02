@@ -23,7 +23,7 @@ export interface ChatMessage {
   role: ChatMessageRole;
   content: string;
   createdAt: string;
-  systemKind?: 'tool' | 'reasoning' | 'subAgent' | 'compaction';
+  systemKind?: 'tool' | 'reasoning' | 'subAgent' | 'compaction' | 'error';
   subAgentMeta?: ChatMessageSubAgentMeta;
 }
 

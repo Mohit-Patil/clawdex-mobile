@@ -251,6 +251,31 @@ function ChatMessageComponent({
       </View>
     );
   }
+  if (message.role === 'system' && message.systemKind === 'error') {
+    return (
+      <View
+        style={[
+          styles.messageWrapper,
+          styles.messageWrapperAssistant,
+          styles.messageWrapperFullWidth,
+        ]}
+      >
+        <View style={styles.errorCard}>
+          <View style={styles.errorCardHeader}>
+            <Ionicons
+              name="alert-circle"
+              size={16}
+              color={theme.colors.statusError}
+            />
+            <Text style={styles.errorCardTitle}>Turn failed</Text>
+          </View>
+          <SelectableMessageText style={styles.errorCardText}>
+            {message.content}
+          </SelectableMessageText>
+        </View>
+      </View>
+    );
+  }
   if (
     isCursor &&
     message.role === 'system' &&
@@ -1967,6 +1992,32 @@ const createStyles = (theme: AppTheme) => {
   subAgentCardError: {
     borderColor: theme.colors.statusError,
     backgroundColor: theme.colors.errorBg,
+  },
+  errorCard: {
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.statusError,
+    backgroundColor: theme.colors.errorBg,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm + 1,
+    gap: theme.spacing.xs,
+  },
+  errorCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  errorCardTitle: {
+    ...theme.typography.body,
+    color: theme.colors.statusError,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  errorCardText: {
+    ...theme.typography.caption,
+    color: theme.colors.textPrimary,
+    lineHeight: 17,
   },
   subAgentHeader: {
     flexDirection: 'row',

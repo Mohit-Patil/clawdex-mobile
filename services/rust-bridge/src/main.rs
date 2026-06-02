@@ -169,7 +169,7 @@ impl BridgeConfig {
         let claude_max_processes = read_non_empty_env("CLAUDE_MAX_PROCESSES")
             .and_then(|raw| raw.parse::<usize>().ok())
             .filter(|value| *value > 0)
-            .unwrap_or(16);
+            .unwrap_or(8);
         let claude_default_model = read_non_empty_env("CLAUDE_DEFAULT_MODEL");
         let requested_active_engine = match env::var("BRIDGE_ACTIVE_ENGINE") {
             Ok(raw) => parse_bridge_runtime_engine(raw.trim())
@@ -1892,28 +1892,42 @@ impl RuntimeBackend {
             }
         }
 
-        // Pi is a pooled stdio process and is always started best-effort: a
-        // missing `pi` binary or a spawn failure logs a warning and skips the
-        // engine rather than hard-failing bridge startup (mirrors opencode/cursor).
+        // Pi is a pooled stdio process. When it is merely an enabled secondary
+        // engine, a missing `pi` binary or spawn failure logs a warning and skips
+        // it (mirrors opencode/cursor). But when pi is the ACTIVE engine, failing
+        // to start must abort startup with a clear config error — otherwise the
+        // bridge would come up routing every request to a non-existent backend
+        // and return "pi backend is unavailable" at runtime (mirrors how the
+        // codex/opencode/cursor active arms hard-fail via `?`).
         if pi_enabled {
             match PiBackend::start(config, hub.clone()).await {
                 Ok(backend) => pi = Some(backend),
-                Err(error) => eprintln!(
-                    "pi backend unavailable; continuing with selected harnesses only: {error}"
-                ),
+                Err(error) => {
+                    if matches!(preferred_engine, BridgeRuntimeEngine::Pi) {
+                        return Err(format!("active engine `pi` failed to start: {error}"));
+                    }
+                    eprintln!(
+                        "pi backend unavailable; continuing with selected harnesses only: {error}"
+                    );
+                }
             }
         }
 
-        // Claude Code runs one child process per active thread and is always
-        // started best-effort: a missing `claude` binary or a spawn failure logs
-        // a warning and skips the engine rather than hard-failing bridge startup
-        // (mirrors pi/opencode/cursor).
+        // Claude Code runs one child process per active thread. Same rule as pi:
+        // best-effort when it is a secondary engine, but a hard startup failure
+        // when it is the ACTIVE engine, so a missing/broken `claude` binary
+        // surfaces as a config error instead of every request failing at runtime.
         if claude_enabled {
             match ClaudeCodeBackend::start(config, hub.clone()).await {
                 Ok(backend) => claude_code = Some(backend),
-                Err(error) => eprintln!(
-                    "claude backend unavailable; continuing with selected harnesses only: {error}"
-                ),
+                Err(error) => {
+                    if matches!(preferred_engine, BridgeRuntimeEngine::ClaudeCode) {
+                        return Err(format!("active engine `claude` failed to start: {error}"));
+                    }
+                    eprintln!(
+                        "claude backend unavailable; continuing with selected harnesses only: {error}"
+                    );
+                }
             }
         }
 
@@ -2110,6 +2124,10 @@ impl RuntimeBackend {
     ) -> BridgeRuntimeEngine {
         if is_dual_engine_aggregate_method(method) {
             return self.preferred_engine;
+        }
+
+        if is_codex_only_method(method) {
+            return BridgeRuntimeEngine::Codex;
         }
 
         route_engine_from_params(raw_params).unwrap_or_else(|| self.engine())
@@ -6107,6 +6125,12 @@ struct PiBackend {
     sessions: RwLock<HashMap<String, PiSessionRecord>>,
     /// Per-session active turn id (synthetic; one turn at a time per session).
     active_turns: RwLock<HashMap<String, String>>,
+    /// Monotonic sequence of the current assistant message within a turn. pi's
+    /// `contentIndex` resets to 0 for each assistant message, so the streamed
+    /// item id must also carry this per-message sequence (bumped on
+    /// `message_start`, reset on `agent_start`) or a multi-step turn's later
+    /// message would collide with the first on `{session}:{contentIndex}`.
+    live_message_seq: AtomicU64,
     /// Correlation id counter for commands that expect a `response`.
     next_command_id: AtomicU64,
     /// id -> oneshot resolved when `{"type":"response","id":...}` arrives.
@@ -6162,6 +6186,7 @@ impl PiBackend {
             turn_lock: Mutex::new(()),
             sessions: RwLock::new(HashMap::new()),
             active_turns: RwLock::new(HashMap::new()),
+            live_message_seq: AtomicU64::new(0),
             next_command_id: AtomicU64::new(1),
             command_waiters: Mutex::new(HashMap::new()),
             pending_approvals: Mutex::new(HashMap::new()),
@@ -6182,11 +6207,19 @@ impl PiBackend {
     fn spawn_stdout_loop(self: &Arc<Self>, stdout: ChildStdout) {
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
+            // Decode lines lossily (see ClaudeCodeBackend::spawn_stdout_loop_from):
+            // `Lines::next_line()` errors on the first invalid UTF-8 byte and would
+            // break the reader permanently, freezing every pi thread. Reading raw
+            // bytes confines a bad byte to its own line.
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
             loop {
-                match lines.next_line().await {
-                    Ok(Some(line)) => {
-                        let trimmed = line.trim_end_matches('\r');
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) => break, // EOF
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf);
+                        let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
                         if trimmed.trim().is_empty() {
                             continue;
                         }
@@ -6197,7 +6230,6 @@ impl PiBackend {
                             }
                         }
                     }
-                    Ok(None) => break,
                     Err(error) => {
                         eprintln!("pi stdout read error: {error}");
                         break;
@@ -6329,6 +6361,22 @@ impl PiBackend {
             return Ok(guard);
         }
 
+        // The pooled pi process serves ONE session at a time. If a turn is
+        // currently streaming on a different session, issuing `switch_session`
+        // now would yank the process off that session mid-turn and corrupt its
+        // output (and mis-attribute the trailing events to the wrong thread).
+        // Refuse rather than clobber — the caller can retry once it finishes.
+        // (Same-session operations took the `already_active` short-circuit
+        // above, so interrupting or steering the live thread is unaffected.)
+        {
+            let active_turns = self.active_turns.read().await;
+            if let Some(busy) = active_turns.keys().find(|id| id.as_str() != session_id) {
+                return Err(format!(
+                    "pi is busy streaming another thread ({busy}); retry once it finishes"
+                ));
+            }
+        }
+
         // Resolve the target path from our own registry first (trusted), falling
         // back to a filesystem rescan. pi's `switch_session` does NOT fail on a
         // bogus path — it silently adopts whatever path it is handed, returns
@@ -6413,12 +6461,14 @@ impl PiBackend {
             "tool_execution_end" => self.handle_tool_execution_end(&event).await,
             "session_info_changed" => self.handle_session_info_changed(&event).await,
             "extension_ui_request" => self.handle_extension_ui_request(&event).await,
+            // A new assistant message begins; advance the per-message sequence so
+            // its `contentIndex`-keyed streamed items do not collide with the
+            // previous message's (both restart `contentIndex` at 0 in one turn).
+            "message_start" => {
+                self.live_message_seq.fetch_add(1, Ordering::Relaxed);
+            }
             // Bookkeeping-only or safely-ignored events.
-            "turn_start"
-            | "turn_end"
-            | "message_start"
-            | "message_end"
-            | "queue_update"
+            "turn_start" | "turn_end" | "message_end" | "queue_update"
             | "tool_execution_update" => {}
             _ => {}
         }
@@ -6445,6 +6495,9 @@ impl PiBackend {
             return;
         };
         let session_id = decode_engine_qualified_id(&thread_id);
+        // A fresh turn restarts message numbering so item ids stay short and
+        // stable per turn.
+        self.live_message_seq.store(0, Ordering::Relaxed);
         let turn_id = format!("turn-{}", Utc::now().timestamp_millis());
         self.active_turns
             .write()
@@ -6497,7 +6550,7 @@ impl PiBackend {
         if delta.is_empty() {
             return;
         }
-        let item_id = read_string(assistant_event.get("contentIndex"))
+        let content_index = read_string(assistant_event.get("contentIndex"))
             .or_else(|| {
                 assistant_event
                     .get("contentIndex")
@@ -6505,7 +6558,15 @@ impl PiBackend {
                     .map(|index| index.to_string())
             })
             .unwrap_or_else(|| "0".to_string());
-        let item_id = format!("{}:{item_id}", decode_engine_qualified_id(&thread_id));
+        // Key by the per-message sequence as well as `contentIndex`: pi restarts
+        // `contentIndex` at 0 for every assistant message within a turn, so
+        // without the sequence a later message's deltas would merge into the
+        // first message's bubble.
+        let message_seq = self.live_message_seq.load(Ordering::Relaxed);
+        let item_id = format!(
+            "{}:{message_seq}:{content_index}",
+            decode_engine_qualified_id(&thread_id)
+        );
 
         match kind {
             Some("text_delta") => {
@@ -6875,6 +6936,7 @@ impl PiBackend {
         } else {
             let now = now_unix_sec();
             PiSessionFileParse {
+                session_id: Some(session_id.clone()),
                 name: None,
                 cwd: Some(self.workdir.to_string_lossy().to_string()),
                 parent_session: None,
@@ -6903,7 +6965,7 @@ impl PiBackend {
         });
 
         if include_turns {
-            thread["turns"] = Value::Array(parsed.messages);
+            thread["turns"] = Value::Array(pi_messages_to_turns(&session_id, &parsed.messages));
         }
 
         Ok(json!({ "thread": thread }))
@@ -6913,6 +6975,27 @@ impl PiBackend {
         let params_object = params.as_ref().and_then(Value::as_object);
         let requested_name = read_string(params_object.and_then(|params| params.get("threadName")))
             .or_else(|| read_string(params_object.and_then(|params| params.get("name"))));
+
+        // The pooled pi process runs in a single workdir and has no per-session
+        // cwd. If the client requests a different cwd we cannot honor it, so
+        // reject loudly instead of silently creating the session in the bridge
+        // workdir while reporting a cwd the user picked (which the UI would then
+        // display, uncorrectably). A null or matching cwd is fine.
+        if let Some(requested_cwd) = read_string(params_object.and_then(|params| params.get("cwd")))
+        {
+            let requested_canonical = fs::canonicalize(&requested_cwd)
+                .await
+                .unwrap_or_else(|_| PathBuf::from(&requested_cwd));
+            let workdir_canonical = fs::canonicalize(&self.workdir)
+                .await
+                .unwrap_or_else(|_| self.workdir.clone());
+            if requested_canonical != workdir_canonical {
+                return Err(format!(
+                    "pi runs in a single workspace ({}); a per-thread cwd ({requested_cwd}) is not supported",
+                    self.workdir.to_string_lossy()
+                ));
+            }
+        }
 
         let _guard = self.turn_lock.lock().await;
 
@@ -7829,7 +7912,7 @@ impl ClaudeCodeBackend {
         // reading claude's init line (in stream-json input mode claude emits
         // nothing until it receives a user message on stdin, so blocking here
         // would deadlock the fork against the not-yet-sent first turn).
-        let lines = BufReader::new(stdout).lines();
+        let reader = BufReader::new(stdout);
         let session_id = match &mode {
             ClaudeSpawnMode::New(id) => id.clone(),
             ClaudeSpawnMode::Resume { source, fork: None } => source.clone(),
@@ -7853,7 +7936,7 @@ impl ClaudeCodeBackend {
             .await
             .insert(session_id.clone(), session.clone());
 
-        self.spawn_stdout_loop_from(session_id.clone(), lines);
+        self.spawn_stdout_loop_from(session_id.clone(), reader);
         self.spawn_stderr_loop(session_id.clone(), stderr);
         self.spawn_wait_loop(session.clone());
 
@@ -7896,14 +7979,23 @@ impl ClaudeCodeBackend {
     fn spawn_stdout_loop_from(
         self: &Arc<Self>,
         session_id: String,
-        mut lines: tokio::io::Lines<BufReader<ChildStdout>>,
+        mut reader: BufReader<ChildStdout>,
     ) {
         let this = Arc::clone(self);
         tokio::spawn(async move {
+            // Read raw bytes and decode each line lossily rather than using
+            // `Lines` (whose `next_line()` returns Err on the first invalid UTF-8
+            // byte and would then break the loop permanently, dropping every
+            // later event and stranding the turn as "running"). A stray non-UTF-8
+            // byte now corrupts only its own line.
+            let mut buf = Vec::new();
             loop {
-                match lines.next_line().await {
-                    Ok(Some(line)) => {
-                        let trimmed = line.trim_end_matches('\r');
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) => break, // EOF
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf);
+                        let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
                         if trimmed.trim().is_empty() {
                             continue;
                         }
@@ -7914,7 +8006,6 @@ impl ClaudeCodeBackend {
                             }
                         }
                     }
-                    Ok(None) => break,
                     Err(error) => {
                         eprintln!("claude stdout read error: {error}");
                         break;
@@ -7977,15 +8068,20 @@ impl ClaudeCodeBackend {
                 }
                 same
             };
-            // If the child exited while a turn was still open (crash, kill, or a
-            // clean exit that never emitted a `result`), the mobile client never
-            // got turn/completed and the thread would be stuck "running" forever.
-            // Close it out so the thread always returns to idle. Skip this when a
-            // replacement handle owns the id -- that path's own `result`/wait loop
-            // is authoritative for the turn.
-            let stranded_turn = this.active_turns.write().await.remove(&session.session_id);
-            this.clear_streamed_items_for(&session.session_id).await;
+            // When a replacement handle now owns this id (resume / effort
+            // respawn), it -- not this torn-down child -- owns the live turn,
+            // streamed-item state, and pending approvals for the session. Only
+            // tear those down when THIS child is still the live handle; touching
+            // them otherwise would wipe the replacement turn's state mid-stream
+            // (active_turns.remove would delete the new turn id, so its `result`
+            // would report turnId:null and the thread could hang "running").
             if is_live_handle {
+                // If the child exited while a turn was still open (crash, kill,
+                // or a clean exit that never emitted a `result`), the mobile
+                // client never got turn/completed and the thread would be stuck
+                // "running" forever. Close it out so it always returns to idle.
+                let stranded_turn = this.active_turns.write().await.remove(&session.session_id);
+                this.clear_streamed_items_for(&session.session_id).await;
                 if let Some(turn_id) = stranded_turn {
                     let thread_id = Self::thread_id_for(&session.session_id);
                     this.broadcast_json_notification(
@@ -8003,12 +8099,12 @@ impl ClaudeCodeBackend {
                     )
                     .await;
                 }
+                // Drop any pending approvals owned by this session.
+                this.pending_approvals
+                    .lock()
+                    .await
+                    .retain(|_, entry| entry.session_id != session.session_id);
             }
-            // Drop any pending approvals owned by this session.
-            this.pending_approvals
-                .lock()
-                .await
-                .retain(|_, entry| entry.session_id != session.session_id);
         });
     }
 
@@ -8624,8 +8720,12 @@ impl ClaudeCodeBackend {
 
         let file = self.session_file_path(&session_id);
         // A freshly-started session has no JSONL file yet: return an empty shell.
+        // But if the file exists and the read fails, surface the error instead of
+        // silently returning an empty transcript that hides real history.
         let parsed = if file.exists() {
-            claude_read_session_file(&file).await
+            claude_read_session_file(&file)
+                .await
+                .map_err(|error| format!("failed reading claude session {session_id}: {error}"))?
         } else {
             ClaudeSessionFileParse {
                 title: None,
@@ -8993,18 +9093,49 @@ impl ClaudeCodeBackend {
             "bridge-interrupt-{}",
             self.next_control_id.fetch_add(1, Ordering::Relaxed)
         );
-        if session
+        let child_pid = session.child_pid;
+        let write_result = session
             .write_json(json!({
                 "type": "control_request",
                 "request_id": control_id,
                 "request": { "subtype": "interrupt" },
             }))
-            .await
-            .is_err()
-        {
-            // Fallback: terminate the child directly (not its group; the
-            // claude child is not a process-group leader).
-            terminate_claude_child(session.child_pid, "claude").await;
+            .await;
+        match write_result {
+            Err(_) => {
+                // The write itself failed (stdin closed/child gone): terminate the
+                // child directly (not its group; the claude child is not a
+                // process-group leader).
+                terminate_claude_child(child_pid, "claude").await;
+            }
+            Ok(()) => {
+                // The interrupt was delivered, but a client-originated interrupt
+                // control_request is not guaranteed to be honored by claude. Arm a
+                // watchdog: if the SAME child is still live and its turn is still
+                // open a few seconds later, terminate it as a fallback so Stop is
+                // never a silent no-op. The session stays recoverable via --resume
+                // on the next turn, and the wait loop closes out the stuck turn.
+                let this = Arc::clone(self);
+                let watch_session_id = session_id.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    let still_live = this
+                        .sessions
+                        .read()
+                        .await
+                        .get(&watch_session_id)
+                        .map(|live| Arc::ptr_eq(live, &session))
+                        .unwrap_or(false);
+                    let still_running =
+                        this.active_turns.read().await.contains_key(&watch_session_id);
+                    if still_live && still_running {
+                        eprintln!(
+                            "claude interrupt not honored for session {watch_session_id}; terminating child as fallback"
+                        );
+                        terminate_claude_child(child_pid, "claude").await;
+                    }
+                });
+            }
         }
         Ok(json!({}))
     }
@@ -9083,6 +9214,19 @@ impl ClaudeCodeBackend {
             })
         };
 
+        // Remember the decision BEFORE writing the response. claude re-emits the
+        // same `can_use_tool` with new request_ids while streaming, and the write
+        // below has an `.await`; if we recorded the decision only afterwards, a
+        // duplicate arriving in that window would find neither the (already
+        // removed) pending entry nor a recently_resolved one and would surface a
+        // second approval card for a tool the user already answered. Recording it
+        // first makes such duplicates auto-answer instead.
+        {
+            let mut recent = self.recently_resolved.lock().await;
+            recent.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+            recent.insert(approval_id.to_string(), (allow, Instant::now()));
+        }
+
         let session = self.sessions.read().await.get(&pending.session_id).cloned();
         let Some(session) = session else {
             // The owning child is gone; nothing to write to, but surface the
@@ -9101,19 +9245,15 @@ impl ClaudeCodeBackend {
         };
 
         if let Err(error) = session.write_json(response).await {
+            // The write failed, so the decision never reached claude: roll back
+            // both the pending entry and the recently_resolved marker so a retry
+            // (or a re-emitted request) surfaces the approval again.
             self.pending_approvals
                 .lock()
                 .await
                 .insert(approval_id.to_string(), pending.clone());
+            self.recently_resolved.lock().await.remove(approval_id);
             return Err(error);
-        }
-
-        // Remember the decision briefly so late duplicate `can_use_tool`
-        // re-emissions for this same tool are auto-answered, not re-surfaced.
-        {
-            let mut recent = self.recently_resolved.lock().await;
-            recent.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
-            recent.insert(approval_id.to_string(), (allow, Instant::now()));
         }
 
         self.broadcast_json_notification(
@@ -9245,7 +9385,11 @@ async fn claude_scan_session_files(root: &Path, _workdir: &Path) -> Vec<ClaudeSe
         else {
             continue;
         };
-        let parsed = claude_read_session_file(&path).await;
+        // Skip a file we cannot read rather than dropping a misleading
+        // zero-message entry into the list.
+        let Ok(parsed) = claude_read_session_file(&path).await else {
+            continue;
+        };
         let message_count = parsed.messages.len() as u64;
         records.push(ClaudeSessionScanRecord {
             session_id,
@@ -9259,9 +9403,12 @@ async fn claude_scan_session_files(root: &Path, _workdir: &Path) -> Vec<ClaudeSe
 
 /// Read and parse a claude session JSONL file: title (from a `summary` line if
 /// present, else the first user message text), file mtime, and the raw records.
-/// Robust to junk lines; never panics.
-async fn claude_read_session_file(path: &Path) -> ClaudeSessionFileParse {
-    let contents = fs::read_to_string(path).await.unwrap_or_default();
+/// Robust to junk lines; never panics. Returns `Err` on an I/O read failure so
+/// callers can distinguish "unreadable" from "genuinely empty" — `thread/read`
+/// surfaces the error instead of rendering an empty transcript, while the
+/// thread/list scan skips the file.
+async fn claude_read_session_file(path: &Path) -> Result<ClaudeSessionFileParse, std::io::Error> {
+    let contents = fs::read_to_string(path).await?;
     let mtime_sec = fs::metadata(path)
         .await
         .ok()
@@ -9301,11 +9448,11 @@ async fn claude_read_session_file(path: &Path) -> ClaudeSessionFileParse {
     }
 
     let title = summary_title.or(first_user_text);
-    ClaudeSessionFileParse {
+    Ok(ClaudeSessionFileParse {
         title,
         updated_at_sec: mtime_sec,
         messages,
-    }
+    })
 }
 
 /// Extract plain text from a claude `message` field whose `content` is either a
@@ -9756,6 +9903,8 @@ struct PiSessionScanRecord {
 }
 
 struct PiSessionFileParse {
+    /// Session id from the `session` header record (the file's uuid).
+    session_id: Option<String>,
     name: Option<String>,
     cwd: Option<String>,
     parent_session: Option<String>,
@@ -9808,7 +9957,9 @@ async fn pi_scan_session_files(root: &Path, workdir: &Path) -> Vec<PiSessionScan
                     continue;
                 }
             }
-            let Some(session_id) = pi_session_id_from_file(&path).await else {
+            // Reuse the session id captured by the parse above instead of reading
+            // and reparsing the whole file a second time.
+            let Some(session_id) = parsed.session_id.clone() else {
                 continue;
             };
             records.push(PiSessionScanRecord {
@@ -9826,25 +9977,6 @@ async fn pi_scan_session_files(root: &Path, workdir: &Path) -> Vec<PiSessionScan
     records
 }
 
-async fn pi_session_id_from_file(path: &Path) -> Option<String> {
-    let contents = fs::read_to_string(path).await.ok()?;
-    for line in contents.lines() {
-        let trimmed = line.trim_end_matches('\r').trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        if value.get("type").and_then(Value::as_str) == Some("session") {
-            return read_string(value.get("id"));
-        }
-        // The header should be the first record; stop after the first line.
-        break;
-    }
-    None
-}
-
 /// Read and parse a pi session JSONL file: header (cwd/parent/created), the
 /// latest session_info name, file mtime, and message records. Robust to junk.
 async fn pi_read_session_file(path: &Path) -> Result<PiSessionFileParse, std::io::Error> {
@@ -9857,6 +9989,7 @@ async fn pi_read_session_file(path: &Path) -> Result<PiSessionFileParse, std::io
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
 
+    let mut session_id = None;
     let mut name = None;
     let mut cwd = None;
     let mut parent_session = None;
@@ -9873,6 +10006,7 @@ async fn pi_read_session_file(path: &Path) -> Result<PiSessionFileParse, std::io
         };
         match value.get("type").and_then(Value::as_str) {
             Some("session") => {
+                session_id = read_string(value.get("id")).or(session_id);
                 cwd = read_string(value.get("cwd")).or(cwd);
                 parent_session = read_string(value.get("parentSession")).or(parent_session);
                 if let Some(ts) = read_string(value.get("timestamp")) {
@@ -9896,6 +10030,7 @@ async fn pi_read_session_file(path: &Path) -> Result<PiSessionFileParse, std::io
     }
 
     Ok(PiSessionFileParse {
+        session_id,
         name,
         cwd,
         parent_session,
@@ -9909,6 +10044,162 @@ fn parse_iso_to_unix_sec(value: &str) -> Option<u64> {
     DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|dt| dt.timestamp().max(0) as u64)
+}
+
+/// Concatenate the `text` blocks of a pi `message.content` array into a single
+/// string (used for user prompts and tool-result output, both of which pi
+/// persists as `content:[{type:"text", text}]`).
+fn pi_message_text(message: &Value) -> String {
+    let Some(blocks) = message.get("content").and_then(Value::as_array) else {
+        return String::new();
+    };
+    blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| read_string(block.get("text")))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// Project pi's persisted JSONL records into the mobile transcript turn shape
+/// `[{ id, status, items: [...] }]`, mirroring `claude_messages_to_turns` /
+/// `opencode_messages_to_turns`. Without this, `read_thread` would hand the
+/// mobile client raw pi records, whose `turn.items` is undefined, so reopening
+/// any pi thread renders every historical message blank.
+///
+/// `records` is what `pi_read_session_file` collected (every line except the
+/// `session` header and `session_info`). Only `type:"message"` records map to
+/// transcript content; bookkeeping records (thinking_level_change, model_change,
+/// …) are ignored. `message.role` drives the shape:
+///   * `user`       -> a new turn whose single item is a `userMessage`.
+///   * `assistant`  -> `text` -> `agentMessage`, `thinking` -> `reasoning`,
+///                     `toolCall` -> `toolCall`, appended to the current turn.
+///   * `toolResult` -> patches the matching `toolCall` item's status/result.
+fn pi_messages_to_turns(session_id: &str, records: &[Value]) -> Vec<Value> {
+    let mut turns: Vec<Value> = Vec::new();
+    // toolCall id -> (turn index, item index) so a later `toolResult` record can
+    // attach its output to the `toolCall` item emitted by the assistant record.
+    let mut tool_item_index: HashMap<String, (usize, usize)> = HashMap::new();
+
+    for (index, record) in records.iter().enumerate() {
+        if record.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(message) = record.get("message") else {
+            continue;
+        };
+        let record_id =
+            read_string(record.get("id")).unwrap_or_else(|| format!("{session_id}:{index}"));
+
+        match message.get("role").and_then(Value::as_str) {
+            Some("user") => {
+                let text = pi_message_text(message);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                turns.push(json!({
+                    "id": record_id.clone(),
+                    "status": "completed",
+                    "items": [
+                        {
+                            "type": "userMessage",
+                            "id": record_id,
+                            "content": [{ "type": "text", "text": text }],
+                        }
+                    ],
+                }));
+            }
+            Some("assistant") => {
+                let Some(content) = message.get("content").and_then(Value::as_array) else {
+                    continue;
+                };
+                // Append to the current turn, creating one if a stray assistant
+                // record arrives before any user record.
+                if turns.is_empty() {
+                    turns.push(json!({
+                        "id": format!("{session_id}:{index}"),
+                        "status": "completed",
+                        "items": [],
+                    }));
+                }
+                let turn_index = turns.len() - 1;
+                let Some(items) = turns[turn_index]
+                    .get_mut("items")
+                    .and_then(Value::as_array_mut)
+                else {
+                    continue;
+                };
+                for (offset, block) in content.iter().enumerate() {
+                    let item_id = format!("{record_id}:{offset}");
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if let Some(text) =
+                                read_string(block.get("text")).filter(|t| !t.trim().is_empty())
+                            {
+                                items.push(json!({
+                                    "type": "agentMessage",
+                                    "id": item_id,
+                                    "text": text,
+                                }));
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(text) = read_string(block.get("text"))
+                                .or_else(|| read_string(block.get("thinking")))
+                                .filter(|t| !t.trim().is_empty())
+                            {
+                                items.push(json!({
+                                    "type": "reasoning",
+                                    "id": item_id,
+                                    "text": text,
+                                }));
+                            }
+                        }
+                        Some("toolCall") => {
+                            let tool_name = read_string(block.get("name")).unwrap_or_default();
+                            let tool_id =
+                                read_string(block.get("id")).unwrap_or_else(|| item_id.clone());
+                            tool_item_index
+                                .insert(tool_id.clone(), (turn_index, items.len()));
+                            items.push(json!({
+                                "type": "toolCall",
+                                "id": tool_id,
+                                "toolName": tool_name.clone(),
+                                "name": tool_name,
+                                "args": block.get("arguments").cloned().unwrap_or(Value::Null),
+                                "status": "completed",
+                            }));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("toolResult") => {
+                let Some(tool_call_id) = read_string(message.get("toolCallId")) else {
+                    continue;
+                };
+                let Some(&(turn_index, item_index)) = tool_item_index.get(&tool_call_id) else {
+                    continue;
+                };
+                let is_error = read_bool(message.get("isError")).unwrap_or(false);
+                let result_text = pi_message_text(message);
+                if let Some(item) = turns
+                    .get_mut(turn_index)
+                    .and_then(|turn| turn.get_mut("items"))
+                    .and_then(Value::as_array_mut)
+                    .and_then(|items| items.get_mut(item_index))
+                {
+                    item["status"] = json!(if is_error { "failed" } else { "completed" });
+                    if !result_text.is_empty() {
+                        item["result"] = json!(result_text);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    turns
 }
 
 /// Flatten the bridge's `turn/start` input array into a single prompt string.
@@ -16235,7 +16526,7 @@ fn parse_enabled_bridge_engines_csv(raw: &str) -> Result<Vec<BridgeRuntimeEngine
 
     if parsed.is_empty() {
         return Err(
-            "BRIDGE_ENABLED_ENGINES must include one or more of: codex, opencode, cursor, pi"
+            "BRIDGE_ENABLED_ENGINES must include one or more of: codex, opencode, cursor, pi, claude"
                 .to_string(),
         );
     }
@@ -16494,6 +16785,15 @@ fn normalize_loaded_thread_ids_result(value: Value, engine: BridgeRuntimeEngine)
 
 fn is_dual_engine_aggregate_method(method: &str) -> bool {
     matches!(method, "thread/list" | "thread/loaded/list")
+}
+
+/// ChatGPT account login is only implemented by the Codex app-server backend
+/// (it drives the OAuth/token exchange); pi and Claude Code have no login
+/// protocol and would `-32601` it. These methods also carry no threadId/engine
+/// to route on, so without this they fall back to the active engine — which can
+/// be pi/claude — and fail. Force them to Codex regardless of the active engine.
+fn is_codex_only_method(method: &str) -> bool {
+    matches!(method, "account/login/start" | "account/login/cancel")
 }
 
 fn route_engine_from_params(params: Option<&Value>) -> Option<BridgeRuntimeEngine> {
@@ -20132,6 +20432,105 @@ mod tests {
         assert_eq!(turns[0]["items"][1]["type"], "agentMessage");
         assert_eq!(turns[0]["items"][1]["text"], "ok");
         assert_eq!(turns[0]["items"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn pi_message_projection_builds_turns_for_mobile_contract() {
+        // Records as pi persists them (`type:"message"`, role user/assistant/
+        // toolResult), interleaved with bookkeeping records that must be ignored.
+        let records = vec![
+            json!({ "type": "thinking_level_change", "id": "tlc", "thinkingLevel": "off" }),
+            json!({ "type": "model_change", "id": "mc", "modelId": "gpt-5.5" }),
+            json!({
+                "type": "message",
+                "id": "u-1",
+                "message": { "role": "user", "content": [{ "type": "text", "text": "list files" }] }
+            }),
+            json!({
+                "type": "message",
+                "id": "a-1",
+                "message": {
+                    "role": "assistant",
+                    "content": [{ "type": "toolCall", "id": "call_1", "name": "bash", "arguments": { "command": "ls -la" } }]
+                }
+            }),
+            json!({
+                "type": "message",
+                "id": "tr-1",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "call_1",
+                    "toolName": "bash",
+                    "content": [{ "type": "text", "text": "readme.txt" }],
+                    "isError": false
+                }
+            }),
+            json!({
+                "type": "message",
+                "id": "a-2",
+                "message": { "role": "assistant", "content": [{ "type": "text", "text": "Here is the listing." }] }
+            }),
+        ];
+
+        let turns = pi_messages_to_turns("sess-pi", &records);
+
+        // Only the user record opens a turn; the assistant + tool items append to it.
+        assert_eq!(turns.len(), 1, "bookkeeping records never open a turn");
+        assert_eq!(turns[0]["id"], "u-1");
+        assert_eq!(turns[0]["status"], "completed");
+        let items = turns[0]["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 3, "userMessage + toolCall + agentMessage");
+        assert_eq!(items[0]["type"], "userMessage");
+        assert_eq!(items[0]["content"][0]["text"], "list files");
+        // toolCall keeps pi's call id and gets its result/status patched in.
+        assert_eq!(items[1]["type"], "toolCall");
+        assert_eq!(items[1]["id"], "call_1");
+        assert_eq!(items[1]["toolName"], "bash");
+        assert_eq!(items[1]["status"], "completed");
+        assert_eq!(items[1]["result"], "readme.txt");
+        assert_eq!(items[2]["type"], "agentMessage");
+        assert_eq!(items[2]["text"], "Here is the listing.");
+    }
+
+    #[test]
+    fn pi_message_projection_marks_failed_tool_results() {
+        let records = vec![
+            json!({
+                "type": "message",
+                "id": "u-1",
+                "message": { "role": "user", "content": [{ "type": "text", "text": "run it" }] }
+            }),
+            json!({
+                "type": "message",
+                "id": "a-1",
+                "message": { "role": "assistant", "content": [{ "type": "toolCall", "id": "call_x", "name": "bash", "arguments": {} }] }
+            }),
+            json!({
+                "type": "message",
+                "id": "tr-1",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "call_x",
+                    "content": [{ "type": "text", "text": "Denied from Clawdex Mobile" }],
+                    "isError": true
+                }
+            }),
+        ];
+
+        let turns = pi_messages_to_turns("sess-pi", &records);
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["items"][1]["status"], "failed");
+        assert_eq!(turns[0]["items"][1]["result"], "Denied from Clawdex Mobile");
+    }
+
+    #[test]
+    fn account_login_methods_route_to_codex_regardless_of_active_engine() {
+        // login carries no threadId/engine, so without the codex-only override it
+        // would fall back to the active engine (which can be pi/claude) and -32601.
+        assert!(is_codex_only_method("account/login/start"));
+        assert!(is_codex_only_method("account/login/cancel"));
+        assert!(!is_codex_only_method("account/logout"));
+        assert!(!is_codex_only_method("turn/start"));
     }
 
     /// Regression for the "Claude reply appears TWICE" bug: the live-streamed

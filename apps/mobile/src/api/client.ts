@@ -1057,7 +1057,14 @@ export class HostBridgeApiClient {
         return snapshot.chat;
       })
       .finally(() => {
-        this.chatInFlight.delete(threadId);
+        // Only clear the in-flight entry if it is still THIS request. A
+        // concurrent forceRefresh read overwrites the map with its own promise;
+        // deleting by key unconditionally would drop that newer entry when this
+        // (older) read settles first, so later non-forced callers would miss the
+        // dedup and start redundant reads.
+        if (this.chatInFlight.get(threadId) === request) {
+          this.chatInFlight.delete(threadId);
+        }
       });
 
     this.chatInFlight.set(threadId, request);

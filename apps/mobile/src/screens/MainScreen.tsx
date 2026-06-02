@@ -4198,6 +4198,48 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       [scrollToBottomIfPinned, selectedChatId]
     );
 
+    // Surface a failed/errored turn as a persistent error card in the
+    // transcript. Keyed by the turn id so repeated renders/refreshes don't
+    // duplicate it; preserved across loadChat() by resolveEquivalentChat (the
+    // server's thread/read has no renderable error item, so it must survive
+    // client-side). Without this an engine error — e.g. a Codex provider
+    // 401 — completed silently as "Turn completed" with no reply and no cause.
+    const appendErrorSystemMessage = useCallback(
+      (threadId: string, key: string, message: string) => {
+        const normalized = message.trim();
+        if (!threadId || !normalized) {
+          return;
+        }
+        const messageId = `local-error-${key}`;
+        const createdAt = new Date().toISOString();
+        setSelectedChat((prev) => {
+          if (!prev || prev.id !== threadId) {
+            return prev;
+          }
+          if (prev.messages.some((existing) => existing.id === messageId)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            updatedAt: createdAt,
+            statusUpdatedAt: createdAt,
+            messages: [
+              ...prev.messages,
+              {
+                id: messageId,
+                role: 'system',
+                systemKind: 'error',
+                content: normalized,
+                createdAt,
+              },
+            ],
+          };
+        });
+        scrollToBottomIfPinned(true);
+      },
+      [scrollToBottomIfPinned]
+    );
+
     const upsertLiveReasoningMessage = useCallback(
       (threadId: string, delta?: string | null) => {
         if (!threadId || chatIdRef.current !== threadId) {
@@ -4372,6 +4414,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           });
         } else {
           setError(message);
+          if (chatIdRef.current) {
+            appendErrorSystemMessage(chatIdRef.current, `send-${message}`, message);
+          }
           setActivity({
             tone: 'error',
             title: 'Turn failed',
@@ -4384,7 +4429,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         stopRequestedRef.current = interruptedByUser;
         clearRunWatchdog();
       },
-      [appendStopSystemMessageIfNeeded, clearRunWatchdog]
+      [appendErrorSystemMessage, appendStopSystemMessageIfNeeded, clearRunWatchdog]
     );
 
     const interruptActiveTurn = useCallback(
@@ -4893,6 +4938,20 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         if (name === 'compact') {
           if (!selectedChatId) {
             setError('/compact requires an open chat');
+            return true;
+          }
+
+          // Claude Code has no compaction command, so the bridge would reject
+          // thread/compact/start with an error. Surface a friendly message
+          // instead (mirrors the review gate for OpenCode below).
+          if (selectedChat?.engine === 'claude') {
+            const detail = 'Compaction is not supported for Claude Code chats yet.';
+            setError(detail);
+            setActivity({
+              tone: 'error',
+              title: 'Compact unavailable',
+              detail,
+            });
             return true;
           }
 
@@ -7174,8 +7233,14 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           const interruptedByUser = status === 'interrupted' && stopRequestedRef.current;
           const turnError = toRecord(turn?.error) ?? toRecord(params?.error);
           const turnErrorMessage = readString(turnError?.message);
+          // Some engines (e.g. Codex on a provider auth failure) report a turn
+          // that ended in error but with a non-"failed" status; trust the
+          // presence of an error payload, not just the status string.
+          const hasTurnError = Boolean(turnErrorMessage) && !interruptedByUser;
           const terminalStatus: ChatStatus =
-            status === 'failed' || (status === 'interrupted' && !interruptedByUser)
+            status === 'failed' ||
+            (status === 'interrupted' && !interruptedByUser) ||
+            hasTurnError
               ? 'error'
               : 'complete';
           const terminalStatusAt = new Date().toISOString();
@@ -7209,7 +7274,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           reasoningSummaryRef.current = {};
           codexReasoningBufferRef.current = '';
 
-          if (status === 'failed' || status === 'interrupted') {
+          if (status === 'failed' || status === 'interrupted' || hasTurnError) {
             if (interruptedByUser) {
               setError(null);
               appendStopSystemMessageIfNeeded();
@@ -7218,7 +7283,13 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 title: 'Turn stopped',
               });
             } else {
-              setError(turnErrorMessage ?? `turn ${status ?? 'failed'}`);
+              const errorText = turnErrorMessage ?? `turn ${status ?? 'failed'}`;
+              setError(errorText);
+              appendErrorSystemMessage(
+                threadId,
+                completedTurnId ?? terminalStatusAt,
+                errorText
+              );
               setActivity({
                 tone: 'error',
                 title: 'Turn failed',
@@ -7548,6 +7619,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       pendingUserInputRequest?.id,
       loadChat,
       appendStopSystemMessageIfNeeded,
+      appendErrorSystemMessage,
       bumpRunWatchdog,
       clearDeferredDisconnectActivity,
       cacheCodexRuntimeForThread,
@@ -8531,7 +8603,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           attachments={composerAttachments}
           onRemoveAttachment={removeComposerAttachment}
           isLoading={isLoading}
-          placeholder={selectedChat ? 'Reply...' : 'Message Codex...'}
+          placeholder={selectedChat ? 'Reply...' : `Message ${activeChatEngineLabel}...`}
           voiceState={canUseVoiceInput ? voiceRecorder.voiceState : 'idle'}
           voiceRecordingDurationMillis={
             canUseVoiceInput ? voiceRecorder.recordingDurationMillis : 0
@@ -9885,8 +9957,32 @@ function areChatStatusMapsEquivalent(
 }
 
 function resolveEquivalentChat(previous: Chat, next: Chat): Chat {
-  const stabilizedNext = preserveRecentUserTurnTranscript(previous, next);
+  const stabilizedNext = preserveLocalErrorMessages(
+    previous,
+    preserveRecentUserTurnTranscript(previous, next)
+  );
   return areChatsEquivalent(previous, stabilizedNext) ? previous : stabilizedNext;
+}
+
+// Locally-injected turn-error cards (id `local-error-*`) have no counterpart in
+// the server's thread/read, so a refresh would otherwise drop them. Carry them
+// over for the same thread so a failed turn's cause stays visible.
+function preserveLocalErrorMessages(previous: Chat, next: Chat): Chat {
+  if (previous.id !== next.id) {
+    return next;
+  }
+  const nextIds = new Set(next.messages.map((message) => message.id));
+  const carried = previous.messages.filter(
+    (message) =>
+      message.role === 'system' &&
+      message.systemKind === 'error' &&
+      message.id.startsWith('local-error-') &&
+      !nextIds.has(message.id)
+  );
+  if (carried.length === 0) {
+    return next;
+  }
+  return { ...next, messages: [...next.messages, ...carried] };
 }
 
 function mergeChatSummaryPreservingMessages(previous: Chat, summary: ChatSummary): Chat {
