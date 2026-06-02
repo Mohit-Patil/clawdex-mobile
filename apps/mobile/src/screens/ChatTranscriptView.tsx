@@ -30,6 +30,7 @@ import {
   filterReasoningMessagesForEngine,
   findInlineChoiceSet,
   getInitialVisibleMessageStartIndex,
+  normalizeChatMessageMatchContent,
 } from './mainScreenHelpers';
 import { createStyles } from './mainScreenStyles';
 import { trimInheritedParentMessages } from './subAgentTranscript';
@@ -60,9 +61,42 @@ export interface ChatTranscriptViewProps {
   // as a trailing bubble only while the turn is running and before the persisted
   // agentMessage lands.
   streamingText: string | null;
+  // In-chat message search. `searchQuery` is the (debounced) case-insensitive
+  // substring; matched message blocks are highlighted and the active match is
+  // scrolled into view. The active match index is owned by the parent find bar;
+  // this view reports the total match count back via `onSearchMatchCountChange`.
+  searchQuery: string;
+  searchActiveMatchIndex: number;
+  onSearchMatchCountChange: (count: number) => void;
 }
 
 const STREAMING_TAIL_KEY = 'streaming-tail';
+
+type TranscriptMessage = Chat['messages'][number];
+
+/**
+ * Computes the indices (within `messages`) whose materialized text contains the
+ * query as a case-insensitive substring. Synthetic user attachment lines are
+ * stripped first so `[file: …]` markers don't produce confusing matches.
+ */
+function findTranscriptSearchMatchIndices(
+  messages: TranscriptMessage[],
+  query: string
+): number[] {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (!normalizedQuery) {
+    return [];
+  }
+
+  const matches: number[] = [];
+  for (let index = 0; index < messages.length; index += 1) {
+    const haystack = normalizeChatMessageMatchContent(messages[index]?.content ?? '').toLowerCase();
+    if (haystack.includes(normalizedQuery)) {
+      matches.push(index);
+    }
+  }
+  return matches;
+}
 
 export const ChatTranscriptView = memo(function ChatTranscriptView({
   chat,
@@ -81,6 +115,9 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
   autoScrollStateRef,
   bottomInset,
   streamingText,
+  searchQuery,
+  searchActiveMatchIndex,
+  onSearchMatchCountChange,
 }: ChatTranscriptViewProps) {
   const theme = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -116,6 +153,36 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
     () => syncVisibleSubAgentStatuses(transcriptView.messages, agentThreadStatusById),
     [agentThreadStatusById, transcriptView.messages]
   );
+  // In-chat search matches resolved against the full (non-paginated) visible
+  // message list, so a match can live in an older page that isn't mounted yet.
+  // We track matched message ids (stable across pagination) plus the index of
+  // each match in `visibleMessages` so we can expand the window when navigating.
+  const searchMatches = useMemo(() => {
+    const indices = findTranscriptSearchMatchIndices(visibleMessages, searchQuery);
+    return indices.map((index) => ({
+      index,
+      messageId: visibleMessages[index]?.id ?? '',
+    }));
+  }, [searchQuery, visibleMessages]);
+  const matchedMessageIds = useMemo(
+    () => new Set(searchMatches.map((match) => match.messageId)),
+    [searchMatches]
+  );
+  const activeMatch = useMemo(
+    () =>
+      searchMatches.length > 0
+        ? searchMatches[
+            Math.min(Math.max(searchActiveMatchIndex, 0), searchMatches.length - 1)
+          ]
+        : null,
+    [searchActiveMatchIndex, searchMatches]
+  );
+  const activeMatchMessageId = activeMatch?.messageId ?? null;
+  const activeMatchSourceIndex = activeMatch?.index ?? null;
+  useEffect(() => {
+    onSearchMatchCountChange(searchMatches.length);
+  }, [onSearchMatchCountChange, searchMatches.length]);
+
   const [visibleStartIndex, setVisibleStartIndex] = useState(() =>
     getInitialVisibleMessageStartIndex(visibleMessages.length)
   );
@@ -279,12 +346,65 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
     () => (streamingTailItem ? [streamingTailItem, ...displayMessages] : displayMessages),
     [displayMessages, streamingTailItem]
   );
+  // Mirror the rendered list in a ref so the scroll-to-match effect can resolve
+  // the target cell without re-running on every streamed token.
+  const renderedDisplayMessagesRef = useRef(renderedDisplayMessages);
+  renderedDisplayMessagesRef.current = renderedDisplayMessages;
   // Re-render the list (and the in-place streaming cell) on status changes and on
-  // every streamed token, without changing the identity of any other cell.
+  // every streamed token, without changing the identity of any other cell. The
+  // search query + active match are folded in so highlight tints repaint.
   const listExtraData = useMemo(
-    () => ({ status: chat.status, streamingTail: showStreamingTail ? streamingTail : null }),
-    [chat.status, showStreamingTail, streamingTail]
+    () => ({
+      status: chat.status,
+      streamingTail: showStreamingTail ? streamingTail : null,
+      searchQuery,
+      activeMatchMessageId,
+      matchCount: searchMatches.length,
+    }),
+    [activeMatchMessageId, chat.status, searchMatches.length, searchQuery, showStreamingTail, streamingTail]
   );
+  // When the active match lives in an older, not-yet-paginated page, expand the
+  // window so the matched cell mounts before we try to scroll to it.
+  useEffect(() => {
+    if (activeMatchSourceIndex === null) {
+      return;
+    }
+    setVisibleStartIndex((current) =>
+      activeMatchSourceIndex < current ? activeMatchSourceIndex : current
+    );
+  }, [activeMatchSourceIndex]);
+  // Scroll the active match into view. The list is inverted, so we locate the
+  // matched cell within the rendered list (read from a ref to avoid re-running
+  // on every streamed token) and scrollToIndex onto it. Re-runs when the active
+  // match changes or after the window expands to mount an older match.
+  useEffect(() => {
+    if (!activeMatchMessageId) {
+      return;
+    }
+    const targetIndex = renderedDisplayMessagesRef.current.findIndex(
+      (item) => item.kind === 'message' && item.message.id === activeMatchMessageId
+    );
+    if (targetIndex < 0) {
+      return;
+    }
+    // Pin the active match toward the viewport center and stop bottom-stick from
+    // yanking the list back down while the user is navigating matches.
+    autoScrollStateRef.current.shouldStickToBottom = false;
+    const handle = requestAnimationFrame(() => {
+      scrollRef.current?.scrollToIndex({
+        index: targetIndex,
+        animated: true,
+        viewPosition: 0.5,
+      });
+    });
+    return () => cancelAnimationFrame(handle);
+  }, [
+    activeMatchMessageId,
+    autoScrollStateRef,
+    scrollRef,
+    searchActiveMatchIndex,
+    visibleStartIndex,
+  ]);
   const isLargeChat = visibleMessages.length >= LARGE_CHAT_MESSAGE_COUNT_THRESHOLD;
   const keyExtractor = useCallback(
     (item: TranscriptDisplayItem) => (item.kind === 'message' ? item.renderKey : item.id),
@@ -318,8 +438,16 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
         );
       }
       const showInlineChoices = inlineChoiceSet?.messageId === msg.id;
+      const isSearchMatch = matchedMessageIds.has(msg.id);
+      const isActiveSearchMatch = activeMatchMessageId === msg.id;
       return (
-        <View style={styles.chatMessageBlock}>
+        <View
+          style={[
+            styles.chatMessageBlock,
+            isSearchMatch && styles.searchMatchBlock,
+            isActiveSearchMatch && styles.searchMatchBlockActive,
+          ]}
+        >
           <ChatMessage
             message={msg}
             engine={chat.engine}
@@ -358,12 +486,14 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
       );
     },
     [
+      activeMatchMessageId,
       bridgeToken,
       bridgeUrl,
       chat.engine,
       chat.status,
       inlineChoiceSet,
       liveTurnActive,
+      matchedMessageIds,
       onInlineOptionSelect,
       onOpenLocalPreview,
     ]
@@ -420,6 +550,21 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
         updateCellsBatchingPeriod={isLargeChat ? 32 : undefined}
         windowSize={isLargeChat ? 13 : 11}
         removeClippedSubviews={false}
+        onScrollToIndexFailed={(info) => {
+          // The matched cell wasn't measured yet (off-window). Nudge the list to
+          // an estimated offset, then retry the precise scroll next frame.
+          scrollRef.current?.scrollToOffset({
+            offset: info.averageItemLength * info.index,
+            animated: false,
+          });
+          requestAnimationFrame(() => {
+            scrollRef.current?.scrollToIndex({
+              index: info.index,
+              animated: true,
+              viewPosition: 0.5,
+            });
+          });
+        }}
       />
       {showJumpToLatest ? (
         <Pressable
@@ -465,7 +610,10 @@ function areChatTranscriptViewPropsEqual(previous: ChatTranscriptViewProps, next
     previous.onScrollInteractionStart === next.onScrollInteractionStart &&
     previous.autoScrollStateRef === next.autoScrollStateRef &&
     previous.bottomInset === next.bottomInset &&
-    previous.streamingText === next.streamingText
+    previous.streamingText === next.streamingText &&
+    previous.searchQuery === next.searchQuery &&
+    previous.searchActiveMatchIndex === next.searchActiveMatchIndex &&
+    previous.onSearchMatchCountChange === next.onSearchMatchCountChange
   );
 }
 

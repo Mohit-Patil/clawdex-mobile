@@ -167,7 +167,6 @@ import {
   EXTERNAL_COMPLETE_STATUS_HINTS,
   type ChatModelPreference,
   type SelectedServiceTier,
-  SLASH_COMMANDS,
   toRecord,
   readString,
   readNumber,
@@ -234,7 +233,9 @@ import {
   parseSlashCommand,
   parseSlashQuery,
   findSlashCommandDefinition,
-  filterSlashCommands,
+  filterEngineSlashCommands,
+  getEngineSlashCommands,
+  type SlashCommandEngineCapabilities,
   formatAgentThreadOptionTitle,
   iconForAgentThread,
   stripMarkdownInline,
@@ -301,6 +302,18 @@ const SUGGESTIONS = [
 ];
 const OPEN_CHAT_MIN_LOADING_MS = 250;
 const EMPTY_MODEL_OPTIONS: ModelOption[] = [];
+// In-chat message search (find bar). Debounce keystrokes before recomputing
+// matches so long transcripts don't re-scan on every character, and cap the
+// query length to keep substring scans bounded.
+const TRANSCRIPT_SEARCH_DEBOUNCE_MS = 180;
+const MAX_TRANSCRIPT_SEARCH_QUERY_LENGTH = 200;
+
+function normalizeTranscriptSearchQuery(value: string): string {
+  return value
+    .replace(/\r\n/g, ' ')
+    .replace(/\n/g, ' ')
+    .slice(0, MAX_TRANSCRIPT_SEARCH_QUERY_LENGTH);
+}
 
 export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
   function MainScreen(
@@ -492,6 +505,14 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const [gitCheckoutCloning, setGitCheckoutCloning] = useState(false);
     const [chatTitleMenuVisible, setChatTitleMenuVisible] = useState(false);
     const [agentThreadMenuVisible, setAgentThreadMenuVisible] = useState(false);
+    // In-chat message search (find bar). `findQuery` is the raw input; the
+    // debounced copy is what actually drives matching in the transcript.
+    const [findBarVisible, setFindBarVisible] = useState(false);
+    const [findQuery, setFindQuery] = useState('');
+    const [debouncedFindQuery, setDebouncedFindQuery] = useState('');
+    const [findActiveMatchIndex, setFindActiveMatchIndex] = useState(0);
+    const [findMatchCount, setFindMatchCount] = useState(0);
+    const findInputRef = useRef<TextInput>(null);
     const [modelModalVisible, setModelModalVisible] = useState(false);
     const [modelSettingsMenuVisible, setModelSettingsMenuVisible] = useState(false);
     const [engineModalVisible, setEngineModalVisible] = useState(false);
@@ -871,18 +892,23 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const activeApprovalPolicy = toApprovalPolicyForMode(approvalMode);
     const attachmentWorkspace = selectedChat?.cwd ?? preferredStartCwd ?? null;
     attachmentWorkspaceRef.current = attachmentWorkspace;
+    // Single source of truth for which slash commands are offered: both the
+    // slash suggestion list and the /help palette filter SLASH_COMMANDS through
+    // the engine-aware helper using these flags + the active engine. This
+    // replaces the inline /review + /compact filtering Batch 1 added here.
+    const slashCommandCapabilities = useMemo<SlashCommandEngineCapabilities>(
+      () => ({
+        supportsTurnSteer,
+        supportsReview,
+        supportsCompaction,
+        supportsFastMode,
+      }),
+      [supportsTurnSteer, supportsReview, supportsCompaction, supportsFastMode]
+    );
     const slashQuery = parseSlashQuery(draft);
     const slashSuggestions =
       slashQuery !== null
-        ? filterSlashCommands(slashQuery).filter((command) => {
-            if (command.name === 'review' && !supportsReview) {
-              return false;
-            }
-            if (command.name === 'compact' && !supportsCompaction) {
-              return false;
-            }
-            return true;
-          })
+        ? filterEngineSlashCommands(slashQuery, activeChatEngine, slashCommandCapabilities)
         : [];
     const mentionQuery = parseMentionQuery(draft);
     const mentionPathSuggestions = useMemo(
@@ -3799,6 +3825,64 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       setChatTitleMenuVisible(true);
     }, [selectedChat]);
 
+    // Debounce the find query so long transcripts only re-scan after the user
+    // pauses typing, then reset the active match to the first hit.
+    useEffect(() => {
+      if (!findBarVisible) {
+        return;
+      }
+      const handle = setTimeout(() => {
+        setDebouncedFindQuery(findQuery.trim());
+        setFindActiveMatchIndex(0);
+      }, TRANSCRIPT_SEARCH_DEBOUNCE_MS);
+      return () => clearTimeout(handle);
+    }, [findBarVisible, findQuery]);
+
+    const closeFindBar = useCallback(() => {
+      setFindBarVisible(false);
+      setFindQuery('');
+      setDebouncedFindQuery('');
+      setFindActiveMatchIndex(0);
+      setFindMatchCount(0);
+      Keyboard.dismiss();
+    }, []);
+
+    const openFindBar = useCallback(() => {
+      if (!selectedChat) {
+        return;
+      }
+      setFindBarVisible(true);
+      // Defer focus until the bar has mounted.
+      requestAnimationFrame(() => findInputRef.current?.focus());
+    }, [selectedChat]);
+
+    const handleFindMatchCountChange = useCallback((count: number) => {
+      setFindMatchCount(count);
+      setFindActiveMatchIndex((current) => {
+        if (count === 0) {
+          return 0;
+        }
+        return current > count - 1 ? count - 1 : current;
+      });
+    }, []);
+
+    const goToNextMatch = useCallback(() => {
+      setFindActiveMatchIndex((current) =>
+        findMatchCount === 0 ? 0 : (current + 1) % findMatchCount
+      );
+    }, [findMatchCount]);
+
+    const goToPreviousMatch = useCallback(() => {
+      setFindActiveMatchIndex((current) =>
+        findMatchCount === 0 ? 0 : (current - 1 + findMatchCount) % findMatchCount
+      );
+    }, [findMatchCount]);
+
+    // Close the find bar (and clear highlights) whenever the active chat changes.
+    useEffect(() => {
+      closeFindBar();
+    }, [closeFindBar, selectedChatId]);
+
     const openCollaborationModeMenu = useCallback(() => {
       setCollaborationModeMenuVisible(true);
     }, []);
@@ -3882,6 +3966,16 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const chatTitleMenuOptions = useMemo<SelectionSheetOption[]>(
       () => [
         {
+          key: 'find-in-chat',
+          title: 'Find in chat',
+          description: 'Search the messages in this transcript.',
+          icon: 'search-outline',
+          onPress: () => {
+            setChatTitleMenuVisible(false);
+            openFindBar();
+          },
+        },
+        {
           key: 'rename-chat',
           title: 'Rename chat',
           description: 'Update the title shown in the transcript and sidebar.',
@@ -3892,7 +3986,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           },
         },
       ],
-      [openRenameModal]
+      [openFindBar, openRenameModal]
     );
 
     const collaborationModeOptions = useMemo<SelectionSheetOption[]>(
@@ -4619,12 +4713,19 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         }
 
         if (name === 'help') {
-          const lines = SLASH_COMMANDS.map((command) => {
+          // Engine-aware palette: only list commands the active engine + bridge
+          // capabilities actually support, via the same helper as the inline
+          // slash suggestions (one source of truth).
+          const lines = getEngineSlashCommands(
+            activeChatEngine,
+            slashCommandCapabilities
+          ).map((command) => {
             const suffix = command.argsHint ? ` ${command.argsHint}` : '';
-            const scope = command.mobileSupported ? 'mobile' : 'CLI only';
-            return `/${command.name}${suffix} — ${command.summary} (${scope})`;
+            return `/${command.name}${suffix} — ${command.summary}`;
           });
-          appendLocalAssistantMessage(`Supported slash commands:\n${lines.join('\n')}`);
+          appendLocalAssistantMessage(
+            `Supported slash commands for ${activeChatEngineLabel}:\n${lines.join('\n')}`
+          );
           return true;
         }
 
@@ -5117,6 +5218,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       },
       [
         activeChatEngine,
+        activeChatEngineLabel,
         activeEffort,
         activeModelId,
         activeEffortLabel,
@@ -5125,6 +5227,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         activeServiceTier,
         api,
         appendLocalAssistantMessage,
+        slashCommandCapabilities,
         bumpRunWatchdog,
         clearRunWatchdog,
         discardOptimisticUserMessage,
@@ -8437,6 +8540,14 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       !queueActionInFlight;
     const canCancelQueuedMessage =
       Boolean(oldestQueuedMessage) && !showingOptimisticQueuedMessage && !queueActionInFlight;
+    // Per-chip cancel is a steer-adjacent affordance, so gate it on the same
+    // engine capability that gates steering; hide the X entirely when unsupported.
+    const canCancelQueuedChip =
+      supportsTurnSteer && !showingOptimisticQueuedMessage && !queueActionInFlight;
+    const cancelingQueuedMessageId =
+      queueActionKind === 'cancel' ? queueActionItemId : null;
+    const showQueuedMessageChips =
+      Boolean(selectedChat) && !isOpeningChat && selectedQueuedMessages.length > 0;
     const queuedMessageSteerDisabledReason = showingOptimisticQueuedMessage
       ? 'Sending the queued message to the bridge.'
       : selectedQueueError?.message
@@ -8691,6 +8802,16 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             }}
           />
         ) : null}
+        {showQueuedMessageChips ? (
+          <QueuedMessageChips
+            queuedMessages={selectedQueuedMessages}
+            cancelEnabled={canCancelQueuedChip}
+            cancelingMessageId={cancelingQueuedMessageId}
+            onCancelQueuedMessage={(messageId) => {
+              void handleCancelQueuedMessage(messageId);
+            }}
+          />
+        ) : null}
         {showSlashSuggestions ? (
           <ScrollView
             style={[
@@ -8716,9 +8837,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 >
                   <Text style={styles.slashSuggestionTitle}>{`/${command.name}${suffix}`}</Text>
                   <Text style={styles.slashSuggestionSummary} numberOfLines={1}>
-                    {command.mobileSupported
-                      ? command.summary
-                      : `${command.summary} · CLI only`}
+                    {command.summary}
                   </Text>
                 </Pressable>
               );
@@ -9138,6 +9257,73 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           </View>
         ) : null}
 
+        {selectedChat && !isOpeningChat && findBarVisible ? (
+          <View style={styles.findBar} accessibilityRole="search">
+            <View style={styles.findBarInputWrap}>
+              <Ionicons name="search-outline" size={14} color={theme.colors.textMuted} />
+              <TextInput
+                ref={findInputRef}
+                style={styles.findBarInput}
+                value={findQuery}
+                onChangeText={(text) => setFindQuery(normalizeTranscriptSearchQuery(text))}
+                placeholder="Find in chat"
+                placeholderTextColor={theme.colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                maxLength={MAX_TRANSCRIPT_SEARCH_QUERY_LENGTH}
+                keyboardAppearance={theme.keyboardAppearance}
+                onSubmitEditing={goToNextMatch}
+                accessibilityLabel="Find in chat"
+              />
+            </View>
+            <Text style={styles.findBarCount} accessibilityLabel={`${String(
+              debouncedFindQuery ? (findMatchCount === 0 ? 0 : findActiveMatchIndex + 1) : 0
+            )} of ${String(findMatchCount)} matches`}>
+              {debouncedFindQuery
+                ? `${String(findMatchCount === 0 ? 0 : findActiveMatchIndex + 1)}/${String(findMatchCount)}`
+                : '0/0'}
+            </Text>
+            <Pressable
+              onPress={goToPreviousMatch}
+              disabled={findMatchCount === 0}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Previous match"
+              style={({ pressed }) => [
+                styles.findBarButton,
+                pressed && styles.findBarButtonPressed,
+                findMatchCount === 0 && styles.findBarButtonDisabled,
+              ]}
+            >
+              <Ionicons name="chevron-up" size={16} color={theme.colors.textPrimary} />
+            </Pressable>
+            <Pressable
+              onPress={goToNextMatch}
+              disabled={findMatchCount === 0}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Next match"
+              style={({ pressed }) => [
+                styles.findBarButton,
+                pressed && styles.findBarButtonPressed,
+                findMatchCount === 0 && styles.findBarButtonDisabled,
+              ]}
+            >
+              <Ionicons name="chevron-down" size={16} color={theme.colors.textPrimary} />
+            </Pressable>
+            <Pressable
+              onPress={closeFindBar}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Close find bar"
+              style={({ pressed }) => [styles.findBarButton, pressed && styles.findBarButtonPressed]}
+            >
+              <Ionicons name="close" size={18} color={theme.colors.textPrimary} />
+            </Pressable>
+          </View>
+        ) : null}
+
         {showTopCardsRow ? (
           <View style={styles.topCardsRow}>
             {workflowBridgeUiSurfaces.map((surface) => (
@@ -9213,6 +9399,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                   autoScrollStateRef={autoScrollStateRef}
                   bottomInset={androidComposerReservedInset}
                   streamingText={streamingText}
+                  searchQuery={findBarVisible ? debouncedFindQuery : ''}
+                  searchActiveMatchIndex={findActiveMatchIndex}
+                  onSearchMatchCountChange={handleFindMatchCountChange}
                 />
               ) : isOpeningChat ? (
                 <ChatOpeningView />
@@ -9268,6 +9457,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 autoScrollStateRef={autoScrollStateRef}
                 bottomInset={chatBottomInset}
                 streamingText={streamingText}
+                searchQuery={findBarVisible ? debouncedFindQuery : ''}
+                searchActiveMatchIndex={findActiveMatchIndex}
+                onSearchMatchCountChange={handleFindMatchCountChange}
               />
             ) : isOpeningChat ? (
               <ChatOpeningView />
@@ -10772,6 +10964,88 @@ function QueuedMessageDock({
           <Text style={styles.queuedMessageHint}>{steerDisabledReason}</Text>
         ) : null}
       </View>
+    </View>
+  );
+}
+
+function toQueuedMessageChipLabel(content: string): string {
+  const collapsed = content.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= 48) {
+    return collapsed;
+  }
+  return `${collapsed.slice(0, 47).trimEnd()}…`;
+}
+
+function QueuedMessageChips({
+  queuedMessages,
+  cancelEnabled,
+  cancelingMessageId,
+  onCancelQueuedMessage,
+}: {
+  queuedMessages: BridgeQueuedMessage[];
+  cancelEnabled: boolean;
+  cancelingMessageId: string | null;
+  onCancelQueuedMessage: (messageId: string) => void;
+}) {
+  const theme = useAppTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
+  if (queuedMessages.length === 0) {
+    return null;
+  }
+
+  return (
+    <View style={styles.queuedMessageChipsDock}>
+      <Text style={styles.queuedMessageChipsLabel}>
+        {queuedMessages.length === 1
+          ? '1 message queued'
+          : `${String(queuedMessages.length)} messages queued`}
+      </Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.queuedMessageChipsRow}
+      >
+        {queuedMessages.map((item, index) => {
+          const canceling = cancelingMessageId === item.id;
+          const chipCancelEnabled = cancelEnabled && !canceling;
+          return (
+            <View
+              key={item.id}
+              style={[
+                styles.queuedMessageChip,
+                !cancelEnabled && styles.queuedMessageChipReadonly,
+                canceling && styles.queuedMessageChipDisabled,
+              ]}
+            >
+              <Text style={styles.queuedMessageChipIndex}>{String(index + 1)}</Text>
+              <Text style={styles.queuedMessageChipText} numberOfLines={1}>
+                {toQueuedMessageChipLabel(item.content)}
+              </Text>
+              {cancelEnabled ? (
+                <Pressable
+                  onPress={() => onCancelQueuedMessage(item.id)}
+                  disabled={!chipCancelEnabled}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel queued message"
+                  style={({ pressed }) => [
+                    styles.queuedMessageChipCancel,
+                    pressed && chipCancelEnabled && styles.queuedMessageChipCancelPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="close"
+                    size={12}
+                    color={chipCancelEnabled ? theme.colors.error : theme.colors.textMuted}
+                  />
+                </Pressable>
+              ) : null}
+            </View>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 }

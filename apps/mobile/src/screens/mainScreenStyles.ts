@@ -172,6 +172,56 @@ export const createStyles = (theme: AppTheme) => {
     borderBottomColor: theme.colors.borderLight,
     paddingVertical: theme.spacing.xs + 2,
   },
+  // In-chat message find bar (toggled from the chat title overflow menu).
+  findBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    backgroundColor: theme.colors.bgElevated,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.borderLight,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.xs + 2,
+  },
+  findBarInputWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.bgInput,
+    paddingHorizontal: theme.spacing.sm,
+    minHeight: 34,
+  },
+  findBarInput: {
+    flex: 1,
+    ...theme.typography.body,
+    fontSize: 14,
+    color: theme.colors.textPrimary,
+    paddingVertical: 0,
+  },
+  findBarCount: {
+    ...theme.typography.caption,
+    color: theme.colors.textMuted,
+    fontVariant: ['tabular-nums'],
+    minWidth: 42,
+    textAlign: 'right',
+  },
+  findBarButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  findBarButtonPressed: {
+    backgroundColor: theme.colors.bgItem,
+  },
+  findBarButtonDisabled: {
+    opacity: 0.4,
+  },
   sessionMetaRowContent: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -490,6 +540,70 @@ export const createStyles = (theme: AppTheme) => {
   },
   queuedMessageActionLabelDisabled: {
     color: theme.colors.textMuted,
+  },
+  queuedMessageChipsDock: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.xs,
+    paddingBottom: theme.spacing.xs / 2,
+  },
+  queuedMessageChipsLabel: {
+    ...theme.typography.caption,
+    color: theme.colors.textMuted,
+    fontWeight: '600',
+    marginBottom: theme.spacing.xs / 2,
+  },
+  queuedMessageChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs + 2,
+    paddingRight: theme.spacing.lg,
+  },
+  queuedMessageChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.bgElevated,
+    minHeight: 28,
+    maxWidth: 220,
+    paddingLeft: theme.spacing.sm,
+    paddingRight: 6,
+    paddingVertical: 4,
+    flexShrink: 0,
+  },
+  queuedMessageChipReadonly: {
+    paddingRight: theme.spacing.sm,
+  },
+  queuedMessageChipIndex: {
+    ...theme.typography.caption,
+    color: theme.colors.textMuted,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  queuedMessageChipText: {
+    ...theme.typography.caption,
+    color: theme.colors.textPrimary,
+    fontWeight: '600',
+    fontSize: 11,
+    lineHeight: 14,
+    flexShrink: 1,
+  },
+  queuedMessageChipCancel: {
+    width: 18,
+    height: 18,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.inlineCodeBg,
+    flexShrink: 0,
+  },
+  queuedMessageChipCancelPressed: {
+    backgroundColor: theme.colors.errorBg,
+  },
+  queuedMessageChipDisabled: {
+    opacity: 0.55,
   },
   planCardHeader: {
     flexDirection: 'row',
@@ -1064,6 +1178,21 @@ export const createStyles = (theme: AppTheme) => {
   },
   chatMessageBlock: {
     gap: theme.spacing.sm,
+  },
+  // In-chat search: tint matched message blocks; the active match is stronger.
+  // Negative horizontal margin lets the tint bleed to the edges of the row
+  // without nudging the message content inward.
+  searchMatchBlock: {
+    marginHorizontal: -theme.spacing.sm,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.warningBg,
+  },
+  searchMatchBlockActive: {
+    backgroundColor: theme.colors.warningBg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.warningBorder,
   },
   inlineChoiceOptions: {
     marginLeft: theme.spacing.sm,
