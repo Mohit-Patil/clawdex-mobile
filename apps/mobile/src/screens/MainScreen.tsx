@@ -78,6 +78,7 @@ import { ComposerUsageLimits } from '../components/ComposerUsageLimits';
 import { BrandMark } from '../components/BrandMark';
 import { PromptLibrarySheet } from '../components/PromptLibrarySheet';
 import { SelectionSheet, type SelectionSheetOption } from '../components/SelectionSheet';
+import { ChatEngineIcon } from '../components/ChatEngineIcon';
 import { WorkspacePickerModal } from '../components/WorkspacePickerModal';
 import {
   buildComposerUsageLimitAlert,
@@ -4000,12 +4001,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
               : engine === 'cursor'
                 ? 'Use the Cursor SDK harness and Cursor model catalog.'
                 : 'Use the Codex backend and its model catalog.',
-          icon:
-            engine === 'opencode'
-              ? ('layers-outline' as const)
-              : engine === 'cursor'
-                ? ('code-slash-outline' as const)
-              : ('sparkles-outline' as const),
+          leading: <ChatEngineIcon engine={engine} size={18} />,
           selected: activeChatEngine === engine,
           onPress: () => selectPendingChatEngine(engine),
         })),
@@ -9011,6 +9007,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 <ComposeView
                   startWorkspaceLabel={defaultStartWorkspaceLabel}
                   showEnginePicker={availableNewChatEngines.length > 1}
+                  engine={activeChatEngine}
                   engineLabel={activeChatEngineLabel}
                   modelReasoningLabel={modelReasoningLabel}
                   collaborationModeLabel={collaborationModeLabel}
@@ -9063,6 +9060,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
               <ComposeView
                 startWorkspaceLabel={defaultStartWorkspaceLabel}
                 showEnginePicker={availableNewChatEngines.length > 1}
+                engine={activeChatEngine}
                 engineLabel={activeChatEngineLabel}
                 modelReasoningLabel={modelReasoningLabel}
                 collaborationModeLabel={collaborationModeLabel}
@@ -9636,6 +9634,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
 function ComposeView({
   startWorkspaceLabel,
   showEnginePicker,
+  engine,
   engineLabel,
   modelReasoningLabel,
   collaborationModeLabel,
@@ -9652,6 +9651,7 @@ function ComposeView({
 }: {
   startWorkspaceLabel: string;
   showEnginePicker: boolean;
+  engine: ChatEngine;
   engineLabel: string;
   modelReasoningLabel: string;
   collaborationModeLabel: string;
@@ -9714,7 +9714,7 @@ function ComposeView({
           ]}
           onPress={onOpenEnginePicker}
         >
-          <Ionicons name="layers-outline" size={16} color={theme.colors.textMuted} />
+          <ChatEngineIcon engine={engine} size={16} />
           <Text style={styles.workspaceSelectLabel} numberOfLines={1}>
             {engineLabel}
           </Text>
