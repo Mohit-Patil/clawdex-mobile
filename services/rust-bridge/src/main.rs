@@ -912,6 +912,365 @@ async fn git_path_is_untracked(
     Ok(untracked)
 }
 
+/// Parse `owner` / `repo` out of a github.com remote URL. Handles the SSH
+/// (`git@github.com:owner/repo.git`), HTTPS (`https://github.com/owner/repo.git`,
+/// with or without `x-access-token@`), `ssh://`, and `git://` forms, with or
+/// without a trailing `.git`. Returns `None` for non-github remotes.
+fn parse_github_owner_repo(remote_url: &str) -> Option<(String, String)> {
+    let trimmed = remote_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Strip the scheme / userinfo and isolate "host/owner/repo..." so that both
+    // `git@github.com:owner/repo` (scp-like) and `https://github.com/owner/repo`
+    // collapse to the same `host_and_path` shape.
+    let without_scheme = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    // Drop any `user[:pass]@` userinfo segment before the host.
+    let host_and_path = without_scheme
+        .rsplit_once('@')
+        .map(|(_, rest)| rest)
+        .unwrap_or(without_scheme);
+
+    // scp-like remotes use `host:owner/repo`; normalize the first ':' to '/'.
+    let normalized = host_and_path.replacen(':', "/", 1);
+    let mut segments = normalized.split('/').filter(|segment| !segment.is_empty());
+
+    let host = segments.next()?;
+    if !host.eq_ignore_ascii_case(GITHUB_HOST) {
+        return None;
+    }
+
+    let owner = segments.next()?.to_string();
+    let repo_raw = segments.next()?;
+    let repo = repo_raw
+        .strip_suffix(".git")
+        .unwrap_or(repo_raw)
+        .to_string();
+
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+
+    Some((owner, repo))
+}
+
+/// Retrieve the stored GitHub token usable for `owner/repo` from the credential
+/// store the credential helper reads from. We reuse the exact file
+/// `write_github_credentials_file` populates: each line is
+/// `https://x-access-token:<TOKEN>@github.com/<owner>/<repo>[.git]`. We match the
+/// requested repo case-insensitively and fall back to any github.com token if no
+/// repo-specific entry exists (single-grant installs are the common case).
+async fn read_github_token_for_repo(owner: &str, repo: &str) -> Result<String, BridgeError> {
+    let credentials_file = resolve_github_credentials_file_path()?;
+    let contents = match fs::read_to_string(&credentials_file).await {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(BridgeError::forbidden(
+                "github_token_missing",
+                "No GitHub credentials are installed on this bridge. Sign in from the app to connect GitHub.",
+            ));
+        }
+        Err(error) => {
+            return Err(BridgeError::server(&format!(
+                "failed to read GitHub credentials: {error}"
+            )));
+        }
+    };
+
+    let want = format!(
+        "{}/{}",
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase()
+    );
+    let mut fallback_token: Option<String> = None;
+
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((token, repo_path)) = parse_github_credential_line(line) else {
+            continue;
+        };
+        let normalized_repo = repo_path
+            .strip_suffix(".git")
+            .unwrap_or(&repo_path)
+            .to_ascii_lowercase();
+        if normalized_repo == want {
+            return Ok(token);
+        }
+        fallback_token.get_or_insert(token);
+    }
+
+    fallback_token.ok_or_else(|| {
+        BridgeError::forbidden(
+            "github_token_missing",
+            "No GitHub token is installed for this repository. Sign in from the app and approve access to this repository.",
+        )
+    })
+}
+
+/// Parse one credential-store line into `(token, "owner/repo")`. Lines look like
+/// `https://x-access-token:<TOKEN>@github.com/<owner>/<repo>`; anything that
+/// isn't an `x-access-token` github.com entry is ignored.
+fn parse_github_credential_line(line: &str) -> Option<(String, String)> {
+    let without_scheme = line.split_once("://").map(|(_, rest)| rest)?;
+    let (userinfo, host_and_path) = without_scheme.rsplit_once('@')?;
+    let token = userinfo.strip_prefix("x-access-token:")?.to_string();
+    if token.is_empty() {
+        return None;
+    }
+    let (host, repo_path) = host_and_path.split_once('/')?;
+    if !host.eq_ignore_ascii_case(GITHUB_HOST) || repo_path.is_empty() {
+        return None;
+    }
+    Some((token, repo_path.to_string()))
+}
+
+/// `git -C <repo> rev-parse --abbrev-ref HEAD` -> the current branch name (the
+/// PR head). Errors if HEAD is detached.
+async fn git_current_branch(
+    state: &Arc<AppState>,
+    repo_path: &Path,
+) -> Result<String, BridgeError> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "rev-parse".to_string(),
+        "--abbrev-ref".to_string(),
+        "HEAD".to_string(),
+    ];
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await?;
+    if result.code != Some(0) {
+        return Err(BridgeError::server(&format!(
+            "failed to resolve current branch: {}",
+            if result.stderr.is_empty() {
+                "git rev-parse failed"
+            } else {
+                result.stderr.as_str()
+            }
+        )));
+    }
+    let branch = result.stdout.trim().to_string();
+    if branch.is_empty() || branch == "HEAD" {
+        return Err(BridgeError::invalid_params(
+            "HEAD is detached; check out a branch before opening a pull request",
+        ));
+    }
+    Ok(branch)
+}
+
+/// Resolve the repo's default branch for the PR base: prefer `origin/HEAD`
+/// (`git symbolic-ref refs/remotes/origin/HEAD` -> `origin/main`), falling back
+/// to `main` when the symbolic ref isn't set.
+async fn git_default_base_branch(state: &Arc<AppState>, repo_path: &Path) -> String {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "symbolic-ref".to_string(),
+        "--short".to_string(),
+        "refs/remotes/origin/HEAD".to_string(),
+    ];
+    if let Ok(result) = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await
+    {
+        if result.code == Some(0) {
+            let value = result.stdout.trim();
+            if let Some(branch) = value.strip_prefix("origin/") {
+                if !branch.is_empty() {
+                    return branch.to_string();
+                }
+            }
+        }
+    }
+    "main".to_string()
+}
+
+/// `git -C <repo> remote get-url origin` -> the origin remote URL.
+async fn git_origin_remote_url(
+    state: &Arc<AppState>,
+    repo_path: &Path,
+) -> Result<String, BridgeError> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "remote".to_string(),
+        "get-url".to_string(),
+        "origin".to_string(),
+    ];
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await?;
+    if result.code != Some(0) {
+        return Err(BridgeError::invalid_params(
+            "this repository has no 'origin' remote configured",
+        ));
+    }
+    let url = result.stdout.trim().to_string();
+    if url.is_empty() {
+        return Err(BridgeError::invalid_params(
+            "this repository has no 'origin' remote configured",
+        ));
+    }
+    Ok(url)
+}
+
+/// `git -C <repo> log -1 --pretty=%s <branch>` -> the head branch's last commit
+/// subject, used as the PR title fallback when no explicit title is supplied.
+async fn git_last_commit_subject(state: &Arc<AppState>, repo_path: &Path) -> Option<String> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "log".to_string(),
+        "-1".to_string(),
+        "--pretty=%s".to_string(),
+    ];
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await
+        .ok()?;
+    if result.code != Some(0) {
+        return None;
+    }
+    let subject = result.stdout.trim().to_string();
+    if subject.is_empty() {
+        None
+    } else {
+        Some(subject)
+    }
+}
+
+/// Open a GitHub pull request for the repo at `request.cwd`. Resolves owner/repo
+/// from the `origin` remote, the head from the current branch, and the base from
+/// `origin/HEAD` (overridable). The PR is created via the GitHub REST API using
+/// the same stored token the git credential helper uses, so no `gh` binary is
+/// required and behavior is deterministic.
+async fn open_github_pull_request(
+    state: &Arc<AppState>,
+    request: GitPullRequestRequest,
+) -> Result<GitPullRequestResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, request.cwd.as_deref())?;
+
+    let remote_url = git_origin_remote_url(state, &repo_path).await?;
+    let (owner, repo) = parse_github_owner_repo(&remote_url).ok_or_else(|| {
+        BridgeError::invalid_params(&format!(
+            "origin remote is not a github.com repository: {remote_url}"
+        ))
+    })?;
+
+    let head = git_current_branch(state, &repo_path).await?;
+    let base = match request.base.as_deref().map(str::trim) {
+        Some(base) if !base.is_empty() => base.to_string(),
+        _ => git_default_base_branch(state, &repo_path).await,
+    };
+
+    if head == base {
+        return Err(BridgeError::invalid_params(&format!(
+            "head branch '{head}' is the same as the base branch; check out a feature branch first"
+        )));
+    }
+
+    let title = match request.title.as_deref().map(str::trim) {
+        Some(title) if !title.is_empty() => title.to_string(),
+        _ => git_last_commit_subject(state, &repo_path)
+            .await
+            .unwrap_or_else(|| head.clone()),
+    };
+
+    let token = read_github_token_for_repo(&owner, &repo).await?;
+
+    let mut payload = json!({
+        "title": title,
+        "head": head,
+        "base": base,
+        "draft": request.draft.unwrap_or(false),
+    });
+    if let Some(body) = request.body.as_deref() {
+        if !body.is_empty() {
+            payload["body"] = Value::String(body.to_string());
+        }
+    }
+
+    let http = HttpClient::builder()
+        .user_agent("clawdex-rust-bridge")
+        .build()
+        .map_err(|error| BridgeError::server(&format!("failed to build GitHub client: {error}")))?;
+    let response = http
+        .post(format!("{GITHUB_API_URL}/repos/{owner}/{repo}/pulls"))
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", GITHUB_API_VERSION)
+        .bearer_auth(&token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|error| BridgeError::server(&format!("GitHub pull request failed: {error}")))?;
+
+    let status = response.status();
+    let body_text = response.text().await.unwrap_or_default();
+    let body_json = serde_json::from_str::<Value>(&body_text).ok();
+
+    if !status.is_success() {
+        // Surface GitHub's own message (e.g. "A pull request already exists"
+        // or "No commits between base and head") so the app can show it.
+        let message = body_json
+            .as_ref()
+            .and_then(|value| read_string(value.get("message")))
+            .unwrap_or_else(|| format!("GitHub pull request failed ({status})"));
+        let detail = body_json
+            .as_ref()
+            .and_then(|value| value.get("errors"))
+            .and_then(|errors| errors.as_array())
+            .and_then(|errors| errors.first())
+            .and_then(|error| read_string(error.get("message")));
+        let full_message = match detail {
+            Some(detail) if !detail.is_empty() && detail != message => {
+                format!("{message}: {detail}")
+            }
+            _ => message,
+        };
+        return Err(BridgeError::server(&full_message));
+    }
+
+    let body = body_json.ok_or_else(|| {
+        BridgeError::server("GitHub returned an invalid pull request response payload")
+    })?;
+    let url = read_string(body.get("html_url"))
+        .ok_or_else(|| BridgeError::server("GitHub pull request response is missing a URL"))?;
+    let number = body
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| BridgeError::server("GitHub pull request response is missing a number"))?;
+    let state_value = read_string(body.get("state")).unwrap_or_else(|| "open".to_string());
+    let draft = body
+        .get("draft")
+        .and_then(Value::as_bool)
+        .unwrap_or(request.draft.unwrap_or(false));
+
+    Ok(GitPullRequestResponse {
+        url,
+        number,
+        title,
+        state: state_value,
+        draft,
+        head,
+        base,
+        owner,
+        repo,
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
 // ---- Push notifications ----------------------------------------------------
 //
 // The mobile app can only run JavaScript (and therefore keep its WebSocket
@@ -2950,6 +3309,7 @@ enum RuntimeBackendRef<'a> {
 struct ClientHub {
     next_client_id: AtomicU64,
     next_event_id: AtomicU64,
+    next_terminal_exec_seq: AtomicU64,
     replay_capacity: usize,
     clients: RwLock<HashMap<u64, mpsc::Sender<Message>>>,
     client_infos: RwLock<HashMap<u64, BridgeDeviceConnection>>,
@@ -3029,6 +3389,7 @@ impl ClientHub {
         Self {
             next_client_id: AtomicU64::new(1),
             next_event_id: AtomicU64::new(1),
+            next_terminal_exec_seq: AtomicU64::new(1),
             replay_capacity,
             clients: RwLock::new(HashMap::new()),
             client_infos: RwLock::new(HashMap::new()),
@@ -3039,6 +3400,12 @@ impl ClientHub {
 
     fn subscribe_notifications(&self) -> broadcast::Receiver<HubNotification> {
         self.notification_tx.subscribe()
+    }
+
+    /// Monotonic counter used to mint terminal exec correlation ids when the
+    /// caller does not supply one.
+    fn next_terminal_exec_seq(&self) -> u64 {
+        self.next_terminal_exec_seq.fetch_add(1, Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -11702,6 +12069,31 @@ struct TerminalExecResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TerminalExecStreamRequest {
+    command: String,
+    cwd: Option<String>,
+    timeout_ms: Option<u64>,
+    /// Optional caller-supplied id used to correlate the
+    /// `bridge/terminal/output` / `bridge/terminal/exit` notifications with this
+    /// request. A unique id is generated when omitted (also echoed in the RPC
+    /// result so the caller can subscribe before the first chunk).
+    exec_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalExecStreamResponse {
+    exec_id: String,
+    command: String,
+    cwd: String,
+    code: Option<i32>,
+    timed_out: bool,
+    truncated: bool,
+    duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BridgeUpdateStartRequest {
     version: Option<String>,
 }
@@ -11908,6 +12300,31 @@ struct GitHubAuthInstallResponse {
     scopes: Vec<String>,
     credential_file: String,
     grants_installed: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitPullRequestRequest {
+    cwd: Option<String>,
+    title: Option<String>,
+    body: Option<String>,
+    base: Option<String>,
+    draft: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitPullRequestResponse {
+    url: String,
+    number: u64,
+    title: String,
+    state: String,
+    draft: bool,
+    head: String,
+    base: String,
+    owner: String,
+    repo: String,
+    cwd: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -13587,6 +14004,71 @@ async fn handle_bridge_method(
 
             Ok(result_value)
         }
+        "bridge/terminal/exec/stream" => {
+            let request: TerminalExecStreamRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            // Correlation id: use the caller's if supplied, otherwise mint a
+            // unique one from the hub's monotonic event counter so every chunk /
+            // exit notification can be matched back to this exec.
+            let exec_id = match request.exec_id.as_deref().map(str::trim) {
+                Some(value) if !value.is_empty() => value.to_string(),
+                _ => format!("term-{}", state.hub.next_terminal_exec_seq()),
+            };
+
+            let exec_request = TerminalExecRequest {
+                command: request.command,
+                cwd: request.cwd,
+                timeout_ms: request.timeout_ms,
+            };
+
+            let hub = state.hub.clone();
+            let chunk_exec_id = exec_id.clone();
+            let result = state
+                .terminal
+                .execute_shell_streaming(exec_request, move |chunk| {
+                    let hub = hub.clone();
+                    let exec_id = chunk_exec_id.clone();
+                    async move {
+                        hub.broadcast_notification(
+                            "bridge/terminal/output",
+                            json!({
+                                "execId": exec_id,
+                                "stream": chunk.stream,
+                                "chunk": chunk.chunk,
+                            }),
+                        )
+                        .await;
+                    }
+                })
+                .await?;
+
+            state
+                .hub
+                .broadcast_notification(
+                    "bridge/terminal/exit",
+                    json!({
+                        "execId": exec_id,
+                        "code": result.code,
+                        "timedOut": result.timed_out,
+                        "truncated": result.truncated,
+                        "durationMs": result.duration_ms,
+                    }),
+                )
+                .await;
+
+            let response = TerminalExecStreamResponse {
+                exec_id,
+                command: result.command,
+                cwd: result.cwd,
+                code: result.code,
+                timed_out: result.timed_out,
+                truncated: result.truncated,
+                duration_ms: result.duration_ms,
+            };
+            serde_json::to_value(response).map_err(|error| BridgeError::server(&error.to_string()))
+        }
         "bridge/github/auth/install" => {
             let request: GitHubAuthInstallRequest =
                 serde_json::from_value(params.unwrap_or_else(|| json!({})))
@@ -13828,6 +14310,15 @@ async fn handle_bridge_method(
             }
 
             Ok(push_value)
+        }
+        "bridge/git/pr" => {
+            let request: GitPullRequestRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let pull_request = open_github_pull_request(state, request).await?;
+            serde_json::to_value(pull_request)
+                .map_err(|error| BridgeError::server(&error.to_string()))
         }
         "bridge/git/pull" => {
             let request: GitQueryRequest =
@@ -23167,6 +23658,96 @@ mod tests {
             "workflow".to_string(),
             "read:user".to_string()
         ]));
+    }
+
+    #[test]
+    fn parse_github_owner_repo_handles_https_ssh_and_scp_forms() {
+        let expected = Some(("octocat".to_string(), "hello-world".to_string()));
+
+        // HTTPS, with and without a trailing .git
+        assert_eq!(
+            parse_github_owner_repo("https://github.com/octocat/hello-world.git"),
+            expected
+        );
+        assert_eq!(
+            parse_github_owner_repo("https://github.com/octocat/hello-world"),
+            expected
+        );
+        // HTTPS with embedded x-access-token userinfo (matches the credential store form)
+        assert_eq!(
+            parse_github_owner_repo(
+                "https://x-access-token:ghs_abc@github.com/octocat/hello-world.git"
+            ),
+            expected
+        );
+        // scp-like SSH
+        assert_eq!(
+            parse_github_owner_repo("git@github.com:octocat/hello-world.git"),
+            expected
+        );
+        // ssh:// URL
+        assert_eq!(
+            parse_github_owner_repo("ssh://git@github.com/octocat/hello-world.git"),
+            expected
+        );
+        // git:// URL
+        assert_eq!(
+            parse_github_owner_repo("git://github.com/octocat/hello-world.git"),
+            expected
+        );
+        // host casing is ignored
+        assert_eq!(
+            parse_github_owner_repo("https://GitHub.com/octocat/hello-world"),
+            expected
+        );
+
+        // Non-github hosts are rejected.
+        assert_eq!(
+            parse_github_owner_repo("https://gitlab.com/octocat/hello-world.git"),
+            None
+        );
+        assert_eq!(
+            parse_github_owner_repo("git@bitbucket.org:octocat/hello-world.git"),
+            None
+        );
+        // Missing repo / empty input are rejected.
+        assert_eq!(parse_github_owner_repo("https://github.com/octocat"), None);
+        assert_eq!(parse_github_owner_repo(""), None);
+    }
+
+    #[test]
+    fn parse_github_credential_line_extracts_token_and_repo() {
+        assert_eq!(
+            parse_github_credential_line(
+                "https://x-access-token:ghs_token123@github.com/octocat/hello-world.git"
+            ),
+            Some((
+                "ghs_token123".to_string(),
+                "octocat/hello-world.git".to_string()
+            ))
+        );
+        assert_eq!(
+            parse_github_credential_line(
+                "https://x-access-token:ghs_token123@github.com/octocat/hello-world"
+            ),
+            Some((
+                "ghs_token123".to_string(),
+                "octocat/hello-world".to_string()
+            ))
+        );
+        // Non-github host, missing token, or wrong username -> None.
+        assert_eq!(
+            parse_github_credential_line("https://x-access-token:t@gitlab.com/a/b"),
+            None
+        );
+        assert_eq!(
+            parse_github_credential_line("https://x-access-token:@github.com/a/b"),
+            None
+        );
+        assert_eq!(
+            parse_github_credential_line("https://other:pw@github.com/a/b"),
+            None
+        );
     }
 
     #[test]

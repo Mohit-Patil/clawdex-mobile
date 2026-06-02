@@ -77,6 +77,7 @@ import {
 } from './src/screens/OnboardingScreen';
 import { PrivacyScreen } from './src/screens/PrivacyScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { TerminalScreen } from './src/screens/TerminalScreen';
 import {
   AUTO_STORE_REVIEW_THRESHOLD_MS,
   createDefaultAutoStoreReviewState,
@@ -104,7 +105,7 @@ import {
   type DarkUiPalette,
 } from './src/theme';
 
-type AppScreen = 'Main' | 'ChatGit' | 'Browser' | 'Settings' | 'Privacy' | 'Terms';
+type AppScreen = 'Main' | 'ChatGit' | 'Browser' | 'Terminal' | 'Settings' | 'Privacy' | 'Terms';
 type Screen = AppScreen | 'Onboarding';
 
 const DRAWER_MIN_WIDTH = 260;
@@ -1807,6 +1808,7 @@ export default function App() {
         }
         setCurrentScreen(browserReturnScreen);
         return true;
+      case 'Terminal':
       case 'Settings':
         setCurrentScreen('Main');
         return true;
@@ -1996,6 +1998,15 @@ export default function App() {
             onRecentTargetUrlsChange={handleRecentBrowserTargetUrlsChange}
             pendingTargetUrl={pendingBrowserTargetUrl}
             onPendingTargetHandled={() => setPendingBrowserTargetUrl(null)}
+          />
+        );
+      case 'Terminal':
+        return (
+          <TerminalScreen
+            api={activeApi}
+            ws={activeWs}
+            defaultCwd={defaultStartCwd}
+            onOpenDrawer={handleNavigationToggle}
           />
         );
       case 'Privacy':

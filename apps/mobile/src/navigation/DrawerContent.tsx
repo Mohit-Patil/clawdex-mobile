@@ -47,7 +47,7 @@ import {
 } from './drawerRuntimeIndicators';
 import { useAppTheme, type AppTheme } from '../theme';
 
-type Screen = 'Main' | 'Browser' | 'Settings' | 'Privacy' | 'Terms';
+type Screen = 'Main' | 'Browser' | 'Terminal' | 'Settings' | 'Privacy' | 'Terms';
 
 interface DrawerContentProps {
   api: HostBridgeApiClient;
@@ -1406,17 +1406,32 @@ export const DrawerContent = memo(function DrawerContentComponent({
         </View>
 
         <View style={styles.footer}>
-          <Pressable
-            accessibilityLabel="Open settings"
-            style={({ pressed }) => [
-              styles.footerSettingsButton,
-              pressed && styles.footerSettingsButtonPressed,
-            ]}
-            onPress={() => handleNavigate('Settings')}
-          >
-            <Ionicons name="settings-outline" size={15} color={theme.colors.textPrimary} />
-            <Text style={styles.footerSettingsText}>Settings</Text>
-          </Pressable>
+          <View style={styles.footerRow}>
+            <Pressable
+              accessibilityLabel="Open terminal"
+              style={({ pressed }) => [
+                styles.footerSettingsButton,
+                styles.footerRowButton,
+                pressed && styles.footerSettingsButtonPressed,
+              ]}
+              onPress={() => handleNavigate('Terminal')}
+            >
+              <Ionicons name="terminal-outline" size={15} color={theme.colors.textPrimary} />
+              <Text style={styles.footerSettingsText}>Terminal</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Open settings"
+              style={({ pressed }) => [
+                styles.footerSettingsButton,
+                styles.footerRowButton,
+                pressed && styles.footerSettingsButtonPressed,
+              ]}
+              onPress={() => handleNavigate('Settings')}
+            >
+              <Ionicons name="settings-outline" size={15} color={theme.colors.textPrimary} />
+              <Text style={styles.footerSettingsText}>Settings</Text>
+            </Pressable>
+          </View>
         </View>
 
       </SafeAreaView>
@@ -2318,6 +2333,13 @@ const createStyles = (theme: AppTheme) => {
     paddingHorizontal: theme.spacing.md,
     paddingTop: theme.spacing.xs,
     paddingBottom: 0,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.xs + 2,
+  },
+  footerRowButton: {
+    flex: 1,
   },
   footerSettingsButton: {
     height: DRAWER_FOOTER_ACTION_HEIGHT,

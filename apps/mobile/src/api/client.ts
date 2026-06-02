@@ -203,6 +203,83 @@ interface GitRestoreResponse {
 }
 
 /**
+ * Request/response for the `bridge/git/pr` RPC (main.rs:14314) which opens a
+ * GitHub pull request for the current branch via the GitHub REST API. All
+ * fields are optional: the bridge defaults the title to the last commit
+ * subject, the base to the repo's default branch, and draft to false.
+ */
+interface GitPullRequestOpenRequest {
+  cwd?: string;
+  title?: string;
+  body?: string;
+  base?: string;
+  draft?: boolean;
+}
+
+interface GitPullRequestResponse {
+  url: string;
+  number: number;
+  title: string;
+  state: string;
+  draft: boolean;
+  head: string;
+  base: string;
+  owner: string;
+  repo: string;
+  cwd: string;
+}
+
+/**
+ * Request for the streaming terminal exec RPC (`bridge/terminal/exec/stream`,
+ * main.rs:14007). Mirrors {@link TerminalExecRequest} plus an optional caller
+ * `execId` used to correlate the `bridge/terminal/output` / `bridge/terminal/exit`
+ * notifications. When omitted the bridge mints one and echoes it in the result.
+ */
+interface TerminalExecStreamRequest {
+  command: string;
+  cwd?: string;
+  timeoutMs?: number;
+  execId?: string;
+}
+
+/**
+ * Result of `bridge/terminal/exec/stream` (TerminalExecStreamResponse in
+ * main.rs:12085), returned once the process exits and every chunk has been
+ * broadcast. The streamed text itself arrives via {@link onTerminalOutput}.
+ */
+interface TerminalExecStreamResponse {
+  execId: string;
+  command: string;
+  cwd: string;
+  code: number | null;
+  timedOut: boolean;
+  truncated: boolean;
+  durationMs: number;
+}
+
+/**
+ * A single `bridge/terminal/output` notification chunk (main.rs:14034). `stream`
+ * is `'stdout'` or `'stderr'`; `chunk` is the decoded text fragment.
+ */
+interface TerminalOutputEvent {
+  execId: string;
+  stream: 'stdout' | 'stderr';
+  chunk: string;
+}
+
+/**
+ * The terminating `bridge/terminal/exit` notification (main.rs:14050),
+ * broadcast once per streaming exec after all output chunks.
+ */
+interface TerminalExitEvent {
+  execId: string;
+  code: number | null;
+  timedOut: boolean;
+  truncated: boolean;
+  durationMs: number;
+}
+
+/**
  * A push device as returned by `bridge/push/list` (main.rs:862-879). The bridge
  * deliberately withholds the full Expo token, exposing only a short
  * `tokenSuffix` for display/identification.
@@ -1669,6 +1746,77 @@ export class HostBridgeApiClient {
     return this.ws.request<TerminalExecResponse>('bridge/terminal/exec', body);
   }
 
+  /**
+   * Start a streaming terminal exec via `bridge/terminal/exec/stream`
+   * (main.rs:14007). Output is delivered out-of-band as `bridge/terminal/output`
+   * notifications (subscribe with {@link onTerminalOutput}) and a terminating
+   * `bridge/terminal/exit` notification ({@link onTerminalExit}); the returned
+   * result carries the final metadata plus the `execId` used to correlate them.
+   * Subscribe before awaiting so no chunks are missed. Unlike {@link execTerminal},
+   * the bridge does not buffer stdout/stderr in the result.
+   */
+  runTerminalStream(body: TerminalExecStreamRequest): Promise<TerminalExecStreamResponse> {
+    const execId = body.execId?.trim();
+    return this.ws.request<TerminalExecStreamResponse>('bridge/terminal/exec/stream', {
+      command: body.command,
+      cwd: normalizeCwd(body.cwd) ?? null,
+      timeoutMs: body.timeoutMs ?? null,
+      execId: execId && execId.length > 0 ? execId : null,
+    });
+  }
+
+  /**
+   * Subscribe to `bridge/terminal/output` notifications emitted while a
+   * streaming exec runs (main.rs:14034). Filter on `execId` to match a specific
+   * {@link runTerminalStream} call. Returns an unsubscribe function.
+   */
+  onTerminalOutput(listener: (event: TerminalOutputEvent) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'bridge/terminal/output') {
+        return;
+      }
+      const params = toRecord(event.params);
+      const execId = readString(params?.execId);
+      const stream = readString(params?.stream);
+      const chunk = readString(params?.chunk);
+      if (!params || execId === null || chunk === null) {
+        return;
+      }
+      listener({
+        execId,
+        stream: stream === 'stderr' ? 'stderr' : 'stdout',
+        chunk,
+      });
+    });
+  }
+
+  /**
+   * Subscribe to the terminating `bridge/terminal/exit` notification broadcast
+   * once a streaming exec finishes (main.rs:14050). Filter on `execId` to match
+   * a specific {@link runTerminalStream} call. Returns an unsubscribe function.
+   */
+  onTerminalExit(listener: (event: TerminalExitEvent) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'bridge/terminal/exit') {
+        return;
+      }
+      const params = toRecord(event.params);
+      const execId = readString(params?.execId);
+      if (!params || execId === null) {
+        return;
+      }
+      const code = params.code;
+      const durationMs = params.durationMs;
+      listener({
+        execId,
+        code: typeof code === 'number' && Number.isFinite(code) ? code : null,
+        timedOut: params.timedOut === true,
+        truncated: params.truncated === true,
+        durationMs: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : 0,
+      });
+    });
+  }
+
   installGitHubAuth(
     body:
       | {
@@ -1859,6 +2007,25 @@ export class HostBridgeApiClient {
     return this.ws.request<GitRestoreResponse>('bridge/git/restore', {
       path,
       cwd: normalizeCwd(body.cwd) ?? null,
+    });
+  }
+
+  /**
+   * Open a GitHub pull request for the current branch via `bridge/git/pr`
+   * (main.rs:14314). Every field is optional: the bridge defaults the title to
+   * the last commit subject, the base to the repo's default branch, and draft
+   * to false. Surfaces GitHub's own error message (e.g. "A pull request already
+   * exists") as a rejected promise.
+   */
+  gitOpenPr(body: GitPullRequestOpenRequest = {}): Promise<GitPullRequestResponse> {
+    const title = body.title?.trim();
+    const base = body.base?.trim();
+    return this.ws.request<GitPullRequestResponse>('bridge/git/pr', {
+      cwd: normalizeCwd(body.cwd) ?? null,
+      title: title && title.length > 0 ? title : null,
+      body: body.body ?? null,
+      base: base && base.length > 0 ? base : null,
+      draft: body.draft ?? null,
     });
   }
 
