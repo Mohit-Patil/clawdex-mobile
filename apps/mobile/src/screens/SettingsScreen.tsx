@@ -26,7 +26,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { HostBridgeApiClient } from '../api/client';
+import type { HostBridgeApiClient, PushDeviceInfo } from '../api/client';
 import { toRecord } from '../api/chatMapping';
 import { readAccountRateLimitSnapshot } from '../api/rateLimits';
 import type {
@@ -253,6 +253,10 @@ export function SettingsScreen({
   const [bridgeUpdateModalVisible, setBridgeUpdateModalVisible] = useState(false);
   const [bridgeUpdateActionError, setBridgeUpdateActionError] = useState<string | null>(null);
   const [bridgeUpdateStarting, setBridgeUpdateStarting] = useState(false);
+  const [codexRestartModalVisible, setCodexRestartModalVisible] = useState(false);
+  const [codexRestartActionError, setCodexRestartActionError] = useState<string | null>(null);
+  const [codexRestartActionMessage, setCodexRestartActionMessage] = useState<string | null>(null);
+  const [codexRestartInProgress, setCodexRestartInProgress] = useState(false);
   const [tipOffering, setTipOffering] = useState<PurchasesOffering | null>(null);
   const [tipPackages, setTipPackages] = useState<PurchasesPackage[]>([]);
   const [tipsLoading, setTipsLoading] = useState(false);
@@ -264,6 +268,10 @@ export function SettingsScreen({
   const [pushSettings, setPushSettings] = useState<PushSettings>(createDefaultPushSettings);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
+  const [pushDevices, setPushDevices] = useState<PushDeviceInfo[]>([]);
+  const [pushDevicesLoading, setPushDevicesLoading] = useState(false);
+  const [pushDevicesError, setPushDevicesError] = useState<string | null>(null);
+  const [pushDeviceRemovingSuffix, setPushDeviceRemovingSuffix] = useState<string | null>(null);
   const [route, setRoute] = useState<SettingsRoute>('home');
   const [routeTransitionDirection, setRouteTransitionDirection] =
     useState<SettingsRouteTransitionDirection>('forward');
@@ -329,6 +337,57 @@ export function SettingsScreen({
       await refreshPushSettings();
     },
     [api, pushSettings.events, refreshPushSettings]
+  );
+
+  const loadPushDevices = useCallback(async () => {
+    setPushDevicesLoading(true);
+    setPushDevicesError(null);
+    try {
+      const { devices } = await api.listPushDevices();
+      setPushDevices(devices);
+    } catch (error) {
+      setPushDevicesError(
+        error instanceof Error ? error.message : 'Could not load registered devices.'
+      );
+    } finally {
+      setPushDevicesLoading(false);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void loadPushDevices();
+  }, [loadPushDevices]);
+
+  const handleRemovePushDevice = useCallback(
+    async (device: PushDeviceInfo) => {
+      if (pushDeviceRemovingSuffix) {
+        return;
+      }
+      setPushDevicesError(null);
+      setPushDeviceRemovingSuffix(device.tokenSuffix);
+      try {
+        // The bridge withholds full tokens, so the only device we can fully
+        // unregister is this one — its token lives in PushSettings. For it we
+        // route through disablePush so the local opt-out stays consistent;
+        // foreign devices can only be pruned from the bridge host directly.
+        const isThisDevice =
+          !!pushSettings.token && pushSettings.token.endsWith(device.tokenSuffix);
+        if (isThisDevice) {
+          await disablePush(api);
+          await refreshPushSettings();
+        } else {
+          await api.unregisterPushDevice(device.tokenSuffix);
+        }
+      } catch (error) {
+        setPushDevicesError(
+          error instanceof Error ? error.message : 'Could not remove the device.'
+        );
+      } finally {
+        setPushDeviceRemovingSuffix(null);
+        await loadPushDevices();
+      }
+    },
+    [api, loadPushDevices, pushDeviceRemovingSuffix, pushSettings.token, refreshPushSettings]
   );
 
   const handleReturnToSettingsHome = useCallback(() => {
@@ -1254,6 +1313,38 @@ export function SettingsScreen({
     [bridgeLatestVersion, bridgeMaintenanceActive, bridgeMaintenanceBusy, bridgeUpdateStarting, startBridgeUpdate]
   );
 
+  const restartCodexAppServer = useCallback(async () => {
+    setCodexRestartInProgress(true);
+    setCodexRestartActionError(null);
+    setCodexRestartActionMessage(null);
+    try {
+      const response = await api.restartCodexAppServer();
+      setCodexRestartModalVisible(false);
+      setCodexRestartActionMessage(response.message);
+    } catch (err) {
+      setCodexRestartActionError((err as Error).message);
+    } finally {
+      setCodexRestartInProgress(false);
+    }
+  }, [api]);
+
+  const codexRestartOptions = useMemo<SelectionSheetOption[]>(
+    () => [
+      {
+        key: 'restart-codex-app-server',
+        title: codexRestartInProgress ? 'Restarting Codex…' : 'Restart Codex engine',
+        description:
+          'This restarts only the Codex app-server. In-progress Codex turns are dropped, but pi and Claude Code threads keep running.',
+        icon: 'refresh-outline',
+        disabled: codexRestartInProgress,
+        onPress: () => {
+          void restartCodexAppServer();
+        },
+      },
+    ],
+    [codexRestartInProgress, restartCodexAppServer]
+  );
+
   const handleConnectEngine = useCallback(
     (engine: Exclude<ChatEngine, 'codex'>) => {
       const command = `clawdex init --engines codex,${engine}`;
@@ -1626,6 +1717,78 @@ export function SettingsScreen({
       </Text>
       {pushError ? <Text style={styles.errorText}>{pushError}</Text> : null}
 
+      <Text style={[styles.sectionLabel, styles.sectionLabelGap]}>
+        Devices receiving notifications
+      </Text>
+      <BlurView intensity={50} tint={theme.blurTint} style={styles.card}>
+        {pushDevicesLoading && pushDevices.length === 0 ? (
+          <View style={styles.accountLoadingState}>
+            <ActivityIndicator color={colors.textPrimary} />
+            <Text style={styles.settingValue}>Loading registered devices…</Text>
+          </View>
+        ) : pushDevices.length === 0 ? (
+          <View style={styles.settingRow}>
+            <View style={styles.settingRowLeft}>
+              <Text style={styles.rowLabel}>No devices registered</Text>
+              <Text style={styles.settingValue} numberOfLines={2}>
+                Turn on notifications above to register this device with the bridge.
+              </Text>
+            </View>
+          </View>
+        ) : (
+          pushDevices.map((device, index) => {
+            const isThisDevice =
+              !!pushSettings.token && pushSettings.token.endsWith(device.tokenSuffix);
+            const lastSeen = formatPushDeviceLastSeen(device.updatedAt);
+            const removing = pushDeviceRemovingSuffix === device.tokenSuffix;
+            const meta = [
+              formatPushDevicePlatform(device.platform),
+              lastSeen ? `Last seen ${lastSeen}` : null,
+              `…${device.tokenSuffix}`,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <View
+                key={device.tokenSuffix || String(index)}
+                style={[
+                  styles.settingRow,
+                  index === pushDevices.length - 1 && styles.settingRowLast,
+                ]}
+              >
+                <View style={styles.settingRowLeft}>
+                  <Text style={styles.rowLabel}>
+                    {device.deviceName || 'Unknown device'}
+                    {isThisDevice ? ' (this device)' : ''}
+                  </Text>
+                  <Text style={styles.settingValue} numberOfLines={2}>
+                    {meta}
+                  </Text>
+                </View>
+                {removing ? (
+                  <ActivityIndicator color={colors.error} />
+                ) : (
+                  <Pressable
+                    accessibilityLabel={`Remove ${device.deviceName || 'device'}`}
+                    disabled={!!pushDeviceRemovingSuffix}
+                    onPress={() => void handleRemovePushDevice(device)}
+                    hitSlop={8}
+                    style={({ pressed }) => [pressed && styles.linkRowPressed]}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={colors.error} />
+                  </Pressable>
+                )}
+              </View>
+            );
+          })
+        )}
+      </BlurView>
+      <Text style={styles.subtleHintText}>
+        Removing this device turns off notifications here and unregisters its token. Other
+        devices can only be fully pruned from the bridge host.
+      </Text>
+      {pushDevicesError ? <Text style={styles.errorText}>{pushDevicesError}</Text> : null}
+
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </>
   );
@@ -1892,6 +2055,20 @@ export function SettingsScreen({
                 {bridgeUpdateStarting ? 'Starting update…' : 'Update service'}
               </Text>
             </Pressable>
+            <Pressable
+              disabled={codexRestartInProgress}
+              onPress={() => setCodexRestartModalVisible(true)}
+              style={({ pressed }) => [
+                styles.bridgeEditBtn,
+                codexRestartInProgress && styles.settingRowDisabled,
+                pressed && !codexRestartInProgress && styles.bridgeEditBtnPressed,
+              ]}
+            >
+              <Ionicons name="refresh-outline" size={15} color={colors.textPrimary} />
+              <Text style={styles.bridgeEditBtnText}>
+                {codexRestartInProgress ? 'Restarting Codex…' : 'Restart Codex engine'}
+              </Text>
+            </Pressable>
 
             <Pressable
               onPress={() => {
@@ -1915,6 +2092,10 @@ export function SettingsScreen({
       </Text>
       {bridgeRestartActionError ? <Text style={styles.errorText}>{bridgeRestartActionError}</Text> : null}
       {bridgeUpdateActionError ? <Text style={styles.errorText}>{bridgeUpdateActionError}</Text> : null}
+      {codexRestartActionError ? <Text style={styles.errorText}>{codexRestartActionError}</Text> : null}
+      {codexRestartActionMessage ? (
+        <Text style={styles.successText}>{codexRestartActionMessage}</Text>
+      ) : null}
       {bridgeRuntimeError ? <Text style={styles.errorText}>{bridgeRuntimeError}</Text> : null}
     </>
   );
@@ -2370,6 +2551,17 @@ export function SettingsScreen({
       />
 
       <SelectionSheet
+        visible={codexRestartModalVisible}
+        eyebrow="Bridge Maintenance"
+        title="Restart Codex engine"
+        subtitle="This restarts only the Codex app-server to recover a wedged Codex. pi and Claude Code threads keep running."
+        options={codexRestartOptions}
+        loading={codexRestartInProgress}
+        loadingLabel="Restarting Codex engine…"
+        onClose={() => setCodexRestartModalVisible(false)}
+      />
+
+      <SelectionSheet
         visible={approvalModeModalVisible}
         eyebrow="Approvals"
         title="Execution approval mode"
@@ -2619,6 +2811,38 @@ function formatInstallKind(kind: BridgeRuntimeInfo['installKind']): string {
     default:
       return 'Unknown';
   }
+}
+
+function formatPushDevicePlatform(platform: string): string {
+  switch (platform.toLowerCase()) {
+    case 'ios':
+      return 'iOS';
+    case 'android':
+      return 'Android';
+    case 'web':
+      return 'Web';
+    case '':
+    case 'unknown':
+      return 'Unknown platform';
+    default:
+      return platform;
+  }
+}
+
+function formatPushDeviceLastSeen(updatedAt: string): string | null {
+  const trimmed = updatedAt.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return parsed.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 function readOptionalDisplayString(value: unknown): string | null {

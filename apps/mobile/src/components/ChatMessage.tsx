@@ -30,6 +30,7 @@ import {
   isComputerUseTraceEntry,
   parseComputerUseTraceEntry,
 } from './computerUseTrace';
+import { CollapsibleDiffBlock, extractUnifiedDiffFromDetails } from './ToolBlock';
 
 interface ChatMessageProps {
   message: ApiChatMessage;
@@ -481,7 +482,14 @@ function ChatMessageComponent({
               bridgeToken
             );
             const hasImages = detailPreview.images.length > 0;
-            const textDetails = detailPreview.textDetails;
+            const isFileChange = isFileChangeEntry(entry.title);
+            // Inline diff viewer is gated on an actual patch being on the wire.
+            const inlineDiff = isFileChange
+              ? extractUnifiedDiffFromDetails(detailPreview.textDetails)
+              : null;
+            // When a real patch is rendered inline, drop the raw diff lines from
+            // the tap-to-expand details so the hunks are not shown twice.
+            const textDetails = inlineDiff ? [] : detailPreview.textDetails;
             const timelineKey = `${message.id}-timeline-${String(index)}`;
             const hasDetails = textDetails.length > 0;
             const expanded = expandedTimelineEntries[timelineKey] === true;
@@ -531,6 +539,16 @@ function ChatMessageComponent({
                   >
                     {entry.title}
                   </Text>
+                  {isFileChange && !inlineDiff ? (
+                    <View style={styles.fileChangeBadge}>
+                      <Ionicons
+                        name="git-branch-outline"
+                        size={11}
+                        color={theme.colors.textMuted}
+                      />
+                      <Text style={styles.fileChangeBadgeText}>Diff</Text>
+                    </View>
+                  ) : null}
                   {hasDetails ? (
                     <Ionicons
                       name={expanded ? 'chevron-up' : 'chevron-down'}
@@ -541,6 +559,9 @@ function ChatMessageComponent({
                 </View>
                 {hasDetails ? (
                   <Text style={styles.timelineToggleText}>{toggleLabel}</Text>
+                ) : null}
+                {inlineDiff ? (
+                  <CollapsibleDiffBlock diff={inlineDiff} />
                 ) : null}
                 {detailPreview.images.map((image, imageIndex) => (
                   <MarkdownImage
@@ -2142,6 +2163,25 @@ const createStyles = (theme: AppTheme) => {
     lineHeight: 16,
     color: theme.colors.textSecondary,
   },
+  fileChangeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: theme.spacing.xs + 1,
+    paddingVertical: 1,
+    borderRadius: theme.radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderHighlight,
+    backgroundColor: theme.colors.bgInput,
+  },
+  fileChangeBadgeText: {
+    ...theme.typography.caption,
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0,
+    color: theme.colors.textMuted,
+    textTransform: 'uppercase',
+  },
 });
 };
 
@@ -2990,6 +3030,19 @@ function toCursorActivityKind(
     return 'git';
   }
   return 'tool';
+}
+
+/**
+ * A timeline entry describes a file edit when its title is the bridge's
+ * "Applied file changes"/"File changes failed" phrasing (see chatMapping.ts).
+ * Used to gate the inline diff viewer and the file-change row accent.
+ */
+function isFileChangeEntry(title: string): boolean {
+  const normalized = stripLeadingTimelineBullet(title).toLowerCase();
+  return (
+    normalized.startsWith('applied file change') ||
+    normalized.startsWith('file changes failed')
+  );
 }
 
 function toTimelineVisual(title: string): {

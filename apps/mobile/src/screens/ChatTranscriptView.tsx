@@ -56,7 +56,13 @@ export interface ChatTranscriptViewProps {
   onScrollInteractionStart: () => void;
   autoScrollStateRef: React.MutableRefObject<AutoScrollState>;
   bottomInset: number;
+  // Live, in-flight assistant reply for the CURRENTLY selected thread. Rendered
+  // as a trailing bubble only while the turn is running and before the persisted
+  // agentMessage lands.
+  streamingText: string | null;
 }
+
+const STREAMING_TAIL_KEY = 'streaming-tail';
 
 export const ChatTranscriptView = memo(function ChatTranscriptView({
   chat,
@@ -74,6 +80,7 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
   onScrollInteractionStart,
   autoScrollStateRef,
   bottomInset,
+  streamingText,
 }: ChatTranscriptViewProps) {
   const theme = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -230,6 +237,54 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
     [bottomInset, styles.messageListContent]
   );
   const liveTurnActive = chat.status === 'running';
+  // The most recent persisted assistant reply, used to suppress the live bubble
+  // the instant the real agentMessage lands (avoids a duplicate-text flash).
+  const lastAssistantText = useMemo(() => {
+    for (let index = visibleMessages.length - 1; index >= 0; index -= 1) {
+      const candidate = visibleMessages[index];
+      if (candidate.role === 'assistant') {
+        return candidate.content.trim();
+      }
+    }
+    return '';
+  }, [visibleMessages]);
+  const streamingTail = streamingText?.trim() ?? '';
+  // Only show the streaming bubble for a running turn, when there is streamed
+  // text, and while that text isn't already the latest persisted assistant
+  // message (the persisted reply renders through the normal path).
+  const showStreamingTail =
+    liveTurnActive && streamingTail.length > 0 && streamingTail !== lastAssistantText;
+  // Build a stable synthetic assistant item so the inverted list can render it as
+  // the trailing (newest) bubble. The synthetic ChatMessage is never persisted to
+  // chat.messages; it only lives in the rendered list with a stable renderKey so
+  // FlatList updates it in place instead of remounting on every token.
+  const streamingTailItem = useMemo<TranscriptDisplayItem | null>(
+    () =>
+      showStreamingTail
+        ? {
+            kind: 'message',
+            renderKey: STREAMING_TAIL_KEY,
+            message: {
+              id: STREAMING_TAIL_KEY,
+              role: 'assistant',
+              content: streamingTail,
+              createdAt: '',
+            },
+          }
+        : null,
+    [showStreamingTail, streamingTail]
+  );
+  // Prepend (inverted list → newest first) without mutating displayMessages.
+  const renderedDisplayMessages = useMemo(
+    () => (streamingTailItem ? [streamingTailItem, ...displayMessages] : displayMessages),
+    [displayMessages, streamingTailItem]
+  );
+  // Re-render the list (and the in-place streaming cell) on status changes and on
+  // every streamed token, without changing the identity of any other cell.
+  const listExtraData = useMemo(
+    () => ({ status: chat.status, streamingTail: showStreamingTail ? streamingTail : null }),
+    [chat.status, showStreamingTail, streamingTail]
+  );
   const isLargeChat = visibleMessages.length >= LARGE_CHAT_MESSAGE_COUNT_THRESHOLD;
   const keyExtractor = useCallback(
     (item: TranscriptDisplayItem) => (item.kind === 'message' ? item.renderKey : item.id),
@@ -252,6 +307,16 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
       }
 
       const msg = item.message;
+      if (item.renderKey === STREAMING_TAIL_KEY) {
+        // Lightweight live bubble: a plain Text styled like assistant body copy.
+        // Deliberately not routed through ChatMessage (no markdown remount churn
+        // on every token, and ChatMessage.tsx is out of scope to edit).
+        return (
+          <View style={styles.chatMessageBlock}>
+            <Text style={styles.streamingAssistantText}>{msg.content}</Text>
+          </View>
+        );
+      }
       const showInlineChoices = inlineChoiceSet?.messageId === msg.id;
       return (
         <View style={styles.chatMessageBlock}>
@@ -309,8 +374,8 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
       <FlatList
         key={chat.id}
         ref={scrollRef}
-        data={displayMessages}
-        extraData={chat.status}
+        data={renderedDisplayMessages}
+        extraData={listExtraData}
         keyExtractor={keyExtractor}
         renderItem={renderMessageItem}
         style={styles.messageList}
@@ -350,8 +415,8 @@ export const ChatTranscriptView = memo(function ChatTranscriptView({
           onPinnedAutoScroll(false);
           maybeAutoLoadOlderMessages(true);
         }}
-        initialNumToRender={Math.min(displayMessages.length, isLargeChat ? 18 : 16)}
-        maxToRenderPerBatch={Math.min(displayMessages.length, isLargeChat ? 12 : 10)}
+        initialNumToRender={Math.min(renderedDisplayMessages.length, isLargeChat ? 18 : 16)}
+        maxToRenderPerBatch={Math.min(renderedDisplayMessages.length, isLargeChat ? 12 : 10)}
         updateCellsBatchingPeriod={isLargeChat ? 32 : undefined}
         windowSize={isLargeChat ? 13 : 11}
         removeClippedSubviews={false}
@@ -399,7 +464,8 @@ function areChatTranscriptViewPropsEqual(previous: ChatTranscriptViewProps, next
     previous.onJumpToLatest === next.onJumpToLatest &&
     previous.onScrollInteractionStart === next.onScrollInteractionStart &&
     previous.autoScrollStateRef === next.autoScrollStateRef &&
-    previous.bottomInset === next.bottomInset
+    previous.bottomInset === next.bottomInset &&
+    previous.streamingText === next.streamingText
   );
 }
 

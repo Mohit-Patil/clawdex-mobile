@@ -172,6 +172,20 @@ interface CursorCredentialStatusResponse {
 
 type AppServerThreadSetNameResponse = Record<string, never>;
 
+/**
+ * A push device as returned by `bridge/push/list` (main.rs:862-879). The bridge
+ * deliberately withholds the full Expo token, exposing only a short
+ * `tokenSuffix` for display/identification.
+ */
+export interface PushDeviceInfo {
+  platform: string;
+  deviceName: string;
+  events: { turnCompleted: boolean; approvalRequested: boolean };
+  createdAt: string;
+  updatedAt: string;
+  tokenSuffix: string;
+}
+
 const CHAT_LIST_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'unknown'] as const;
 const CHAT_LIST_SOURCE_KINDS_WITH_SUBAGENTS = [
   ...CHAT_LIST_SOURCE_KINDS,
@@ -372,6 +386,12 @@ export class HostBridgeApiClient {
     return this.ws.request<{ ok: boolean; removed: boolean }>('bridge/push/unregister', {
       token,
     });
+  }
+
+  // The bridge never echoes full push tokens back to clients; each listed device
+  // exposes only a 6-char `tokenSuffix` for identification (main.rs:862-879).
+  listPushDevices(): Promise<{ devices: PushDeviceInfo[] }> {
+    return this.ws.request<{ devices: PushDeviceInfo[] }>('bridge/push/list');
   }
 
   async readCursorCredentials(): Promise<CursorCredentialStatus> {

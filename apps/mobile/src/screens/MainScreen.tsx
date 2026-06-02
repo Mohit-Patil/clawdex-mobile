@@ -421,6 +421,11 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
     const [activeBridgeUiSurfaces, setActiveBridgeUiSurfaces] = useState<BridgeUiSurface[]>([]);
     const streamingTextRef = useRef<string | null>(null);
+    // Mirror of streamingTextRef in React state so the transcript can render the
+    // in-flight assistant reply live. The ref is kept as the source of truth for
+    // the merge logic (and to avoid stale closures); the state only drives
+    // re-renders of the streaming bubble for the CURRENTLY selected thread.
+    const [streamingText, setStreamingTextState] = useState<string | null>(null);
     const setStreamingText = useCallback(
       (
         next:
@@ -428,12 +433,14 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           | null
           | ((previous: string | null) => string | null)
       ) => {
-        streamingTextRef.current =
+        const resolved =
           typeof next === 'function'
             ? (
                 next as (previous: string | null) => string | null
               )(streamingTextRef.current)
             : next;
+        streamingTextRef.current = resolved;
+        setStreamingTextState(resolved);
       },
       []
     );
@@ -7239,6 +7246,12 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           if (itemType === 'toolCall') {
             upsertLiveCursorToolMessage(threadId, item);
           }
+          if (itemType === 'agentMessage') {
+            // The persisted assistant message has landed (loadChat / message sync
+            // will render it). Clear the live streaming bubble immediately so the
+            // streamed text doesn't briefly duplicate the real reply.
+            setStreamingText(null);
+          }
           return;
         }
 
@@ -9199,6 +9212,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                   onScrollInteractionStart={clearPendingScrollRetries}
                   autoScrollStateRef={autoScrollStateRef}
                   bottomInset={androidComposerReservedInset}
+                  streamingText={streamingText}
                 />
               ) : isOpeningChat ? (
                 <ChatOpeningView />
@@ -9253,6 +9267,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 onScrollInteractionStart={clearPendingScrollRetries}
                 autoScrollStateRef={autoScrollStateRef}
                 bottomInset={chatBottomInset}
+                streamingText={streamingText}
               />
             ) : isOpeningChat ? (
               <ChatOpeningView />

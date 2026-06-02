@@ -1147,12 +1147,12 @@ export const createStyles = (theme: AppTheme) => {
     backgroundColor: theme.colors.bgInput,
   },
 
-  // Streaming thinking text
-  streamingText: {
+  // Live, in-flight assistant reply (trailing streaming bubble). Mirrors the
+  // assistant markdown body copy so the bubble reads like a normal reply until
+  // the persisted agentMessage lands and replaces it.
+  streamingAssistantText: {
     ...theme.typography.body,
-    fontStyle: 'italic',
-    color: theme.colors.textMuted,
-    lineHeight: 20,
+    color: theme.colors.textPrimary,
   },
 
   // Error
