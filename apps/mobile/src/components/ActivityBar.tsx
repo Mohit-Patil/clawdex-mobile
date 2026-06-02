@@ -37,12 +37,26 @@ export function ActivityBar({ title, detail, tone }: ActivityBarProps) {
   const titleText = normalizedTitle || title;
   const singleLineText = titleText;
 
+  const statusByTone: Record<ActivityTone, string> = {
+    running: 'Working',
+    complete: 'Turn completed',
+    error: 'Turn failed',
+    idle: 'Idle',
+  };
+  const statusLabel = statusByTone[tone];
+  const accessibilityLabel = hasDetail
+    ? `${statusLabel}: ${normalizedDetail}`
+    : `${statusLabel}: ${titleText}`;
+
   return (
     <BlurView
       intensity={42}
       tint={theme.activityBarTint}
       blurMethod="dimezisBlurViewSdk31Plus"
       style={styles.container}
+      accessibilityRole="text"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityLiveRegion="polite"
     >
       <View
         style={[
@@ -67,12 +81,18 @@ export function ActivityBar({ title, detail, tone }: ActivityBarProps) {
             <Text style={styles.titleText} numberOfLines={1}>
               {titleText}
             </Text>
-            <Text style={styles.detailText} numberOfLines={1}>
+            <Text
+              style={styles.detailText}
+              numberOfLines={tone === 'error' ? 4 : 1}
+            >
               {normalizedDetail}
             </Text>
           </View>
         ) : hasDetail ? (
-          <Text style={styles.summaryText} numberOfLines={1}>
+          <Text
+            style={styles.summaryText}
+            numberOfLines={tone === 'error' ? 4 : 1}
+          >
             {normalizedDetail}
           </Text>
         ) : (

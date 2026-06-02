@@ -988,17 +988,30 @@ impl PushService {
         if targets.is_empty() {
             return;
         }
+        // The thread id is engine-qualified (`claude:<id>`, `pi:<id>`, …), so the
+        // push copy can name the engine the event is actually for instead of
+        // hardcoding "Codex". Fall back to Codex when the prefix is absent/unknown.
+        let engine_label = thread_id
+            .as_deref()
+            .and_then(parse_engine_qualified_id)
+            .map(|(engine, _)| engine)
+            .unwrap_or(BridgeRuntimeEngine::Codex)
+            .display_label();
         let (title, body) = match event {
             PushEvent::TurnCompleted => (
                 "Turn finished".to_string(),
-                reply_preview
-                    .unwrap_or_else(|| format!("Codex finished working in {}", self.project_label)),
+                reply_preview.unwrap_or_else(|| {
+                    format!(
+                        "{} finished working in {}",
+                        engine_label, self.project_label
+                    )
+                }),
             ),
             PushEvent::ApprovalRequested => (
                 "Approval needed".to_string(),
                 format!(
-                    "Codex is waiting for your approval in {}",
-                    self.project_label
+                    "{} is waiting for your approval in {}",
+                    engine_label, self.project_label
                 ),
             ),
         };
@@ -16578,6 +16591,17 @@ impl BridgeRuntimeEngine {
             Self::Cursor => "cursor",
             Self::Pi => "pi",
             Self::ClaudeCode => "claude",
+        }
+    }
+
+    /// Human-facing engine name, used in user-visible copy such as push bodies.
+    fn display_label(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Opencode => "OpenCode",
+            Self::Cursor => "Cursor",
+            Self::Pi => "pi",
+            Self::ClaudeCode => "Claude Code",
         }
     }
 }

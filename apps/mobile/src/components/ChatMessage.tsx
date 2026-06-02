@@ -1,10 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { Fragment, memo, useCallback, useMemo, useState, type ReactElement } from 'react';
 import {
+  ActionSheetIOS,
+  Alert,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  Share,
   type ImageSourcePropType,
   Linking,
   StyleSheet,
@@ -109,12 +114,33 @@ function ChatMessageComponent({
     [message.content, message.role]
   );
 
+  const copyableText = useMemo(
+    () => extractCopyableText(messageBlocks, message.content),
+    [message.content, messageBlocks]
+  );
+  const codeBlocks = useMemo(
+    () => extractFencedCodeBlocks(copyableText),
+    [copyableText]
+  );
+  const presentMessageActions = useCallback(() => {
+    if (!copyableText.trim()) {
+      return;
+    }
+    void presentMessageActionsSheet(copyableText, codeBlocks);
+  }, [codeBlocks, copyableText]);
+
   const renderedMessage = isUser ? (
     <View style={[styles.messageWrapper, styles.messageWrapperUser]}>
-      <View
-        style={[
+      <Pressable
+        onLongPress={presentMessageActions}
+        delayLongPress={300}
+        accessibilityRole="button"
+        accessibilityLabel="Message actions"
+        accessibilityHint="Long press to copy or share this message"
+        style={({ pressed }) => [
           styles.userBubble,
           messageBlocks.length > 1 && styles.userBubbleWithAttachments,
+          pressed && styles.messageBubblePressed,
         ]}
       >
         <View style={styles.userBubbleContent}>
@@ -153,7 +179,7 @@ function ChatMessageComponent({
             );
           })}
         </View>
-      </View>
+      </Pressable>
     </View>
   ) : null;
 
@@ -164,7 +190,17 @@ function ChatMessageComponent({
   if (message.role === 'assistant') {
     return (
       <View style={[styles.messageWrapper, styles.messageWrapperAssistant]}>
-        <View style={styles.assistantContent}>
+        <Pressable
+          onLongPress={presentMessageActions}
+          delayLongPress={300}
+          accessibilityRole="button"
+          accessibilityLabel="Message actions"
+          accessibilityHint="Long press to copy or share this message"
+          style={({ pressed }) => [
+            styles.assistantContent,
+            pressed && styles.messageBubblePressed,
+          ]}
+        >
           {messageBlocks.map((block, index) => {
             if (block.kind === 'image') {
               return (
@@ -204,7 +240,7 @@ function ChatMessageComponent({
               </Markdown>
             );
           })}
-        </View>
+        </Pressable>
         {localPreviewUrls.length > 0 && onOpenLocalPreview ? (
           <View style={styles.localPreviewLinkList}>
             {localPreviewUrls.map((targetUrl) => (
@@ -535,9 +571,18 @@ function ChatMessageComponent({
 
   return (
     <View style={[styles.messageWrapper, styles.messageWrapperAssistant]}>
-      <Markdown style={markdownStyles} rules={markdownRules}>
-        {message.content || '\u258D'}
-      </Markdown>
+      <Pressable
+        onLongPress={presentMessageActions}
+        delayLongPress={300}
+        accessibilityRole="button"
+        accessibilityLabel="Message actions"
+        accessibilityHint="Long press to copy or share this message"
+        style={({ pressed }) => [pressed && styles.messageBubblePressed]}
+      >
+        <Markdown style={markdownStyles} rules={markdownRules}>
+          {message.content || '\u258D'}
+        </Markdown>
+      </Pressable>
       {localPreviewUrls.length > 0 && onOpenLocalPreview ? (
         <View style={styles.localPreviewLinkList}>
           {localPreviewUrls.map((targetUrl) => (
@@ -1476,6 +1521,9 @@ const createStyles = (theme: AppTheme) => {
   assistantContent: {
     gap: theme.spacing.xs,
   },
+  messageBubblePressed: {
+    opacity: 0.78,
+  },
   userMessageText: {
     fontFamily: theme.fonts.monoRegular,
     fontSize: 14,
@@ -2099,6 +2147,86 @@ const createStyles = (theme: AppTheme) => {
 
 function readMarkdownAttr(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+/** Join the human-readable text blocks of a message for copy/share, falling back to raw content. */
+function extractCopyableText(blocks: MessageBlock[], content: string): string {
+  const textBlocks = blocks
+    .filter((block): block is Extract<MessageBlock, { kind: 'text' }> => block.kind === 'text')
+    .map((block) => block.value.trim())
+    .filter((value) => value.length > 0);
+  if (textBlocks.length === 0) {
+    return content.trim();
+  }
+  return textBlocks.join('\n\n');
+}
+
+/** Pull the bodies of fenced ``` code blocks out of message text. */
+function extractFencedCodeBlocks(text: string): string[] {
+  const pattern = /```[^\n`]*\n([\s\S]*?)```/g;
+  const blocks: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const body = (match[1] ?? '').replace(/\n$/, '');
+    if (body.trim().length > 0) {
+      blocks.push(body);
+    }
+  }
+  return blocks;
+}
+
+/** Present the long-press action menu for a chat message (copy / copy code / share). */
+async function presentMessageActionsSheet(
+  fullText: string,
+  codeBlocks: string[]
+): Promise<void> {
+  const copyFull = () => {
+    void Clipboard.setStringAsync(fullText);
+  };
+  const copyCode = () => {
+    void Clipboard.setStringAsync(codeBlocks.join('\n\n'));
+  };
+  const share = () => {
+    void Share.share({ message: fullText }).catch(() => {});
+  };
+  const hasCode = codeBlocks.length > 0;
+  const codeLabel = codeBlocks.length > 1 ? 'Copy code blocks' : 'Copy code block';
+
+  if (Platform.OS === 'ios') {
+    const options = hasCode
+      ? ['Copy', codeLabel, 'Share', 'Cancel']
+      : ['Copy', 'Share', 'Cancel'];
+    const cancelButtonIndex = options.length - 1;
+    ActionSheetIOS.showActionSheetWithOptions(
+      { options, cancelButtonIndex },
+      (buttonIndex) => {
+        if (hasCode) {
+          if (buttonIndex === 0) {
+            copyFull();
+          } else if (buttonIndex === 1) {
+            copyCode();
+          } else if (buttonIndex === 2) {
+            share();
+          }
+          return;
+        }
+        if (buttonIndex === 0) {
+          copyFull();
+        } else if (buttonIndex === 1) {
+          share();
+        }
+      }
+    );
+    return;
+  }
+
+  const buttons: Parameters<typeof Alert.alert>[2] = [
+    { text: 'Copy', onPress: copyFull },
+    ...(hasCode ? [{ text: codeLabel, onPress: copyCode }] : []),
+    { text: 'Share', onPress: share },
+    { text: 'Cancel', style: 'cancel' as const },
+  ];
+  Alert.alert('Message', undefined, buttons);
 }
 
 function SelectableMessageText({ children, ...props }: TextProps): ReactElement {

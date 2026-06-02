@@ -190,6 +190,7 @@ export default function App() {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [activeChat, setActiveChat] = useState<Chat | null>(null);
   const [gitChat, setGitChat] = useState<Chat | null>(null);
+  const [gitFocusPath, setGitFocusPath] = useState<string | undefined>(undefined);
   const [chatTransitionChatId, setChatTransitionChatId] = useState<string | null>(null);
   const [mainOpeningChatId, setMainOpeningChatId] = useState<string | null>(null);
   const [pendingMainChatId, setPendingMainChatId] = useState<string | null>(null);
@@ -1738,14 +1739,18 @@ export default function App() {
     setCurrentScreen(onboardingReturnScreen);
   }, [onboardingReturnScreen]);
 
-  const handleOpenChatGit = useCallback((chat: Chat) => {
-    chatTransitionRequestIdRef.current += 1;
-    setChatTransitionChatId(null);
-    setMainOpeningChatId(null);
-    setGitChat(chat);
-    setSelectedChatId(chat.id);
-    setCurrentScreen('ChatGit');
-  }, []);
+  const handleOpenChatGit = useCallback(
+    (chat: Chat, options?: { focusPath?: string }) => {
+      chatTransitionRequestIdRef.current += 1;
+      setChatTransitionChatId(null);
+      setMainOpeningChatId(null);
+      setGitChat(chat);
+      setGitFocusPath(options?.focusPath);
+      setSelectedChatId(chat.id);
+      setCurrentScreen('ChatGit');
+    },
+    []
+  );
 
   const handleChatContextChange = useCallback((chat: Chat | null) => {
     setActiveChat(chat);
@@ -1913,6 +1918,7 @@ export default function App() {
           <GitScreen
             api={activeApi}
             chat={gitChat}
+            focusPath={gitFocusPath}
             onBack={handleCloseGit}
             onChatUpdated={handleGitChatUpdated}
           />

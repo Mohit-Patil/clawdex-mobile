@@ -32,9 +32,14 @@ interface GitScreenProps {
   chat: Chat;
   onBack: () => void;
   onChatUpdated?: (chat: Chat) => void;
+  /**
+   * Optional React Navigation route param: when present, the matching file's
+   * diff is selected, highlighted, and scrolled into view on focus.
+   */
+  focusPath?: string;
 }
 
-export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) {
+export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitScreenProps) {
   const theme = useAppTheme();
   const [activeChat, setActiveChat] = useState(chat);
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
@@ -59,8 +64,13 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
   const [pendingDiffFileId, setPendingDiffFileId] = useState<string | null>(null);
   const [switchingDiffFile, setSwitchingDiffFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [highlightedDiffFileId, setHighlightedDiffFileId] = useState<string | null>(null);
   const diffSelectionRequestRef = useRef(0);
   const diffSelectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bodyScrollRef = useRef<ScrollView | null>(null);
+  const diffSectionOffsetRef = useRef<number | null>(null);
+  const handledFocusPathRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { height: windowHeight } = useWindowDimensions();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
@@ -112,6 +122,23 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
     setLoading(true);
     void refresh();
   }, [refresh]);
+
+  // Live refresh: the bridge broadcasts the full fresh git status after
+  // commit/stage/unstage/switch/push (from any client, including agent edits
+  // and Terminal ops), so adopt the payload directly instead of waiting for a
+  // mount/mutation-triggered refetch. Only adopt status for this screen's
+  // workspace so a mutation in another workspace can't overwrite our state.
+  useEffect(() => {
+    const unsubscribe = api.onGitUpdated((nextStatus) => {
+      const payloadCwd = nextStatus.cwd?.trim() ?? '';
+      const screenCwd = requestedCwd?.trim() ?? '';
+      if (screenCwd && payloadCwd && payloadCwd !== screenCwd) {
+        return;
+      }
+      setStatus(nextStatus);
+    });
+    return unsubscribe;
+  }, [api, requestedCwd]);
 
   const saveWorkspace = useCallback(async () => {
     const nextWorkspace = workspaceDraft.trim();
@@ -544,8 +571,51 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
       if (diffSelectionTimerRef.current) {
         clearTimeout(diffSelectionTimerRef.current);
       }
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
     };
   }, []);
+
+  // A new focusPath should always re-run the focus handler below.
+  useEffect(() => {
+    handledFocusPathRef.current = null;
+  }, [focusPath]);
+
+  // Focus-path: when navigated here with a focusPath param, select that file's
+  // diff, highlight its tab, and scroll the diff into view once the diff list
+  // has parsed. Guarded by handledFocusPathRef so it runs once per focusPath
+  // (later status broadcasts re-parse the diff but must not re-scroll).
+  useEffect(() => {
+    const target = focusPath?.trim();
+    if (!target || loading || parsedDiff.files.length === 0) {
+      return;
+    }
+    if (handledFocusPathRef.current === target) {
+      return;
+    }
+
+    const fileId = findDiffFileIdForPath(target, parsedDiff.files);
+    if (!fileId) {
+      return;
+    }
+
+    handledFocusPathRef.current = target;
+    selectDiffFile(fileId);
+    setHighlightedDiffFileId(fileId);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedDiffFileId((current) => (current === fileId ? null : current));
+      highlightTimerRef.current = null;
+    }, 2400);
+
+    const offset = diffSectionOffsetRef.current;
+    if (offset != null) {
+      bodyScrollRef.current?.scrollTo({ y: Math.max(0, offset - 16), animated: true });
+    }
+  }, [focusPath, loading, parsedDiff.files, selectDiffFile]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -574,6 +644,7 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
       </View>
 
       <ScrollView
+        ref={bodyScrollRef}
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         scrollEnabled={bodyScrollEnabled}
@@ -1165,7 +1236,12 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
                 ) : null}
 
                 <Text style={styles.sectionLabel}>Unified diff</Text>
-                <View style={styles.diffCard}>
+                <View
+                  style={styles.diffCard}
+                  onLayout={(event) => {
+                    diffSectionOffsetRef.current = event.nativeEvent.layout.y;
+                  }}
+                >
                   {parsedDiff.files.length === 0 ? (
                     <Text style={styles.emptyFilesText}>
                       No patch output for current changes yet (likely untracked files only).
@@ -1185,6 +1261,7 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
                       >
                         {parsedDiff.files.map((file) => {
                           const selected = file.id === activeDiffTabId;
+                          const highlighted = file.id === highlightedDiffFileId;
                           return (
                             <Pressable
                               key={file.id}
@@ -1192,6 +1269,7 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
                               style={({ pressed }) => [
                                 styles.diffTab,
                                 selected && styles.diffTabActive,
+                                highlighted && styles.diffTabHighlighted,
                                 pressed && styles.diffTabPressed,
                               ]}
                             >
@@ -1990,6 +2068,10 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
     borderColor: theme.colors.borderHighlight,
     backgroundColor: theme.colors.bgItem,
   },
+  diffTabHighlighted: {
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.bgCanvasAccent,
+  },
   diffTabPressed: {
     opacity: 0.85,
   },
@@ -2344,6 +2426,34 @@ function findDiffFileIdForEntry(
   for (const file of files) {
     const keys = getDiffFileLookupKeys(file);
     if (keys.some((key) => lookupCandidates.has(key))) {
+      return file.id;
+    }
+  }
+
+  return null;
+}
+
+function findDiffFileIdForPath(
+  path: string,
+  files: UnifiedDiffFile[]
+): string | null {
+  const target = path.trim();
+  if (!target || files.length === 0) {
+    return null;
+  }
+
+  // Exact match against the diff's known path keys (display/old/new).
+  for (const file of files) {
+    if (getDiffFileLookupKeys(file).includes(target)) {
+      return file.id;
+    }
+  }
+
+  // Fall back to a suffix match so an absolute or differently-rooted focusPath
+  // still resolves to its repo-relative diff entry.
+  for (const file of files) {
+    const keys = getDiffFileLookupKeys(file);
+    if (keys.some((key) => target.endsWith(key) || key.endsWith(target))) {
       return file.id;
     }
   }

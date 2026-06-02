@@ -1657,6 +1657,25 @@ export class HostBridgeApiClient {
     });
   }
 
+  /**
+   * Subscribe to the bridge's `bridge/git/updated` notification. The bridge
+   * broadcasts the full, freshly-read git status (same shape as `gitStatus`)
+   * after commit/stage/unstage/switch/push so screens can update their state
+   * without an extra round-trip. Returns an unsubscribe function.
+   */
+  onGitUpdated(listener: (status: GitStatusResponse) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'bridge/git/updated') {
+        return;
+      }
+      const params = toRecord(event.params);
+      if (!params) {
+        return;
+      }
+      listener(params as unknown as GitStatusResponse);
+    });
+  }
+
   gitStatus(cwd?: string): Promise<GitStatusResponse> {
     const normalizedCwd = normalizeCwd(cwd);
     return this.ws.request<GitStatusResponse>('bridge/git/status', {

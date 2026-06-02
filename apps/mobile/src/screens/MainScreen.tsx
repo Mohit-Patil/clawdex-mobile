@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
@@ -244,6 +245,8 @@ import {
   describeStartedToolEvent,
   describeCompletedToolEvent,
   describeWebSearchToolEvent,
+  readCompletedFileChangePaths,
+  toFileChangeTargetLabel,
   appendRunEventHistory,
   normalizeCodexEventType,
   extractCodexFailureMessage,
@@ -276,7 +279,7 @@ interface MainScreenProps {
   bridgeUrl: string;
   bridgeToken?: string | null;
   onOpenDrawer: () => void;
-  onOpenGit: (chat: Chat) => void;
+  onOpenGit: (chat: Chat, options?: { focusPath?: string }) => void;
   onOpenLocalPreview?: (targetUrl: string) => void;
   onOpenBridgeRecoveryGuide?: () => void;
   defaultStartCwd?: string | null;
@@ -406,6 +409,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const [creating, setCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [, setActiveCommands] = useState<RunEvent[]>([]);
+    // Most recent changed file path for the active chat — powers a tap-to-diff
+    // affordance that opens the Git screen focused on that path.
+    const [lastFileChangePath, setLastFileChangePath] = useState<string | null>(null);
     const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
     const [pendingUserInputRequest, setPendingUserInputRequest] =
       useState<PendingUserInputRequest | null>(null);
@@ -812,6 +818,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const chatModelPreferencesRef = useRef<Record<string, ChatModelPreference>>({});
     const [chatModelPreferencesLoaded, setChatModelPreferencesLoaded] = useState(false);
     const chatPlanSnapshotsRef = useRef<Record<string, ActivePlanState>>({});
+    // Last user prompt submitted per thread, used to power the error card's
+    // Retry affordance (re-send the prompt that triggered the failed turn).
+    const lastSentPromptByThreadRef = useRef<Record<string, string>>({});
     const bridgeUiSurfaceSnapshotsRef = useRef<Record<string, BridgeUiSurface[]>>({});
     const [, setChatPlanSnapshotsLoaded] = useState(false);
     const bridgeUiSurfacePersistenceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -833,6 +842,21 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       ? resolveChatEngine(selectedChat.engine)
       : preferredNewChatEngine;
     const activeChatEngineLabel = getChatEngineLabel(activeChatEngine);
+    // Bridge capability gating. Prefer the bridge's `supports.*` flags (mirrors
+    // BrowserScreen/SettingsScreen reads) and only fall back to per-engine
+    // defaults when a flag is missing for the active engine.
+    const bridgeSupports = bridgeCapabilities?.supports;
+    const supportsTurnSteer = bridgeSupports
+      ? bridgeSupports.turnSteer === true
+      : activeChatEngine === 'codex';
+    const supportsReview = bridgeSupports
+      ? bridgeSupports.reviewStart === true
+      : activeChatEngine !== 'opencode';
+    // The bridge has no dedicated compaction flag yet, so derive it from the
+    // active engine (Claude Code rejects thread/compact/start).
+    const supportsCompaction = activeChatEngine !== 'claude';
+    // Fast mode / service tier is a Codex-only (ChatGPT-auth) concept.
+    const supportsFastMode = activeChatEngine === 'codex';
     const modelOptions = modelOptionsByEngine[activeChatEngine] ?? EMPTY_MODEL_OPTIONS;
     const pendingEngineDefaults = defaultEngineSettings?.[preferredNewChatEngine] ?? null;
     const preferredDefaultModelId = normalizeModelId(pendingEngineDefaults?.modelId);
@@ -843,7 +867,15 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const slashQuery = parseSlashQuery(draft);
     const slashSuggestions =
       slashQuery !== null
-        ? filterSlashCommands(slashQuery)
+        ? filterSlashCommands(slashQuery).filter((command) => {
+            if (command.name === 'review' && !supportsReview) {
+              return false;
+            }
+            if (command.name === 'compact' && !supportsCompaction) {
+              return false;
+            }
+            return true;
+          })
         : [];
     const mentionQuery = parseMentionQuery(draft);
     const mentionPathSuggestions = useMemo(
@@ -2619,6 +2651,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       setError(null);
       setSelectedServiceTier(undefined);
       setActiveCommands([]);
+      setLastFileChangePath(null);
       setThreadContextUsage(null);
       setPendingApproval(null);
       setPendingUserInputRequest(null);
@@ -3960,20 +3993,24 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             setCollaborationModeMenuVisible(true);
           },
         },
-        {
-          key: 'fast-mode',
-          title: fastModeEnabled ? 'Disable fast mode' : 'Enable fast mode',
-          description:
-            selectedChatId !== null
-              ? 'Applies to the next message in this chat.'
-              : 'Applies to the next new chat.',
-          icon: 'flash-outline',
-          meta: fastModeEnabled ? 'On' : 'Off',
-          onPress: () => {
-            setModelSettingsMenuVisible(false);
-            void toggleFastMode();
-          },
-        },
+        ...(supportsFastMode
+          ? [
+              {
+                key: 'fast-mode',
+                title: fastModeEnabled ? 'Disable fast mode' : 'Enable fast mode',
+                description:
+                  selectedChatId !== null
+                    ? 'Applies to the next message in this chat.'
+                    : 'Applies to the next new chat.',
+                icon: 'flash-outline' as const,
+                meta: fastModeEnabled ? 'On' : 'Off',
+                onPress: () => {
+                  setModelSettingsMenuVisible(false);
+                  void toggleFastMode();
+                },
+              },
+            ]
+          : []),
       ],
       [
         activeEffortLabel,
@@ -3983,6 +4020,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         openEffortModal,
         openModelModal,
         selectedChatId,
+        supportsFastMode,
         toggleFastMode,
         activeChatEngineLabel,
         availableNewChatEngines.length,
@@ -4940,7 +4978,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           // Claude Code has no compaction command, so the bridge would reject
           // thread/compact/start with an error. Surface a friendly message
           // instead (mirrors the review gate for OpenCode below).
-          if (selectedChat?.engine === 'claude') {
+          if (!supportsCompaction) {
             const detail = 'Compaction is not supported for Claude Code chats yet.';
             setError(detail);
             setActivity({
@@ -4976,7 +5014,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             return true;
           }
 
-          if (selectedChat?.engine === 'opencode') {
+          if (!supportsReview) {
             const detail = 'Review is not supported for OpenCode chats yet.';
             setError(detail);
             setActivity({
@@ -5095,6 +5133,8 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         selectedChat,
         selectedChatId,
         selectedCollaborationMode,
+        supportsCompaction,
+        supportsReview,
         handleTurnFailure,
         rememberChatModelPreference,
         scrollToBottomReliable,
@@ -5712,6 +5752,8 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           }
           return true;
         }
+        // Remember the prompt so a failed turn can be retried from the error card.
+        lastSentPromptByThreadRef.current[targetChatId] = content;
         const resolvedCollaborationMode =
           options?.collaborationMode ?? selectedCollaborationMode;
         const turnMentions =
@@ -6020,6 +6062,35 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       sendMessageContentRef.current = sendMessageContent;
     }, [sendMessageContent]);
 
+    const handleDismissError = useCallback(() => {
+      setError(null);
+    }, []);
+
+    const handleCopyError = useCallback((message: string) => {
+      void Clipboard.setStringAsync(message);
+    }, []);
+
+    const handleRetryLastPrompt = useCallback(() => {
+      const threadId = selectedChatId?.trim();
+      if (!threadId) {
+        return;
+      }
+      const prompt = lastSentPromptByThreadRef.current[threadId]?.trim();
+      if (!prompt) {
+        return;
+      }
+      setError(null);
+      void sendMessageContentRef.current(prompt, { allowSlashCommands: false });
+    }, [selectedChatId]);
+
+    const handleRetryConnection = useCallback(() => {
+      setError(null);
+      // Force an immediate reconnect instead of waiting on the passive backoff:
+      // disconnect tears down any pending socket/timers, connect opens a fresh one.
+      ws.disconnect();
+      ws.connect();
+    }, [ws]);
+
     const sendMessage = useCallback(async () => {
       const content = draft.trim();
       if (!content) {
@@ -6053,6 +6124,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       const canSteer =
         Boolean(threadId) &&
         Boolean(nextQueuedMessage) &&
+        supportsTurnSteer &&
         !pendingApproval?.id &&
         !pendingUserInputRequest?.id;
 
@@ -6089,6 +6161,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       pendingUserInputRequest?.id,
       scrollToBottomReliable,
       selectedChatId,
+      supportsTurnSteer,
     ]);
 
     const handleCancelQueuedMessage = useCallback(async (messageId: string) => {
@@ -6651,6 +6724,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             streamingText: null,
           }));
           setActiveCommands([]);
+          setLastFileChangePath(null);
           setStreamingText(null);
           bumpRunWatchdog();
           setActivity({
@@ -7154,6 +7228,13 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
               tone: failed ? 'error' : 'running',
               title: failed ? 'Turn failed' : 'Working',
             });
+          }
+          if (itemType === 'fileChange') {
+            const changedPaths = readCompletedFileChangePaths(item);
+            const focusPath = changedPaths[changedPaths.length - 1] ?? null;
+            if (focusPath) {
+              setLastFileChangePath(focusPath);
+            }
           }
           if (itemType === 'toolCall') {
             upsertLiveCursorToolMessage(threadId, item);
@@ -7903,6 +7984,17 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       onOpenGit(selectedChat);
     }, [onOpenGit, selectedChat]);
 
+    const handleOpenGitFocusPath = useCallback(
+      (focusPath: string) => {
+        if (!selectedChat) {
+          return;
+        }
+        const normalized = focusPath.trim();
+        onOpenGit(selectedChat, normalized ? { focusPath: normalized } : undefined);
+      },
+      [onOpenGit, selectedChat]
+    );
+
     const handleComposerFocus = useCallback(() => {
       requestAnimationFrame(() => {
         scrollToBottomReliable(true);
@@ -8049,18 +8141,27 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         } satisfies ActivityState;
       }
 
-      if (!isLoading && !isTurnLikelyRunning && selectedChat?.status === 'complete') {
-        return {
-          tone: 'complete',
-          title: 'Turn completed',
-        } satisfies ActivityState;
-      }
-
-      if (activity.tone === 'error' && activity.title === 'Turn failed') {
+      // Surface turn failures before the "complete" branch — a failed turn may
+      // still report status==='complete' while an error card / lastError is
+      // present, which otherwise shows a misleading green "Turn completed" strip.
+      const hasTurnFailure =
+        !isLoading &&
+        !isTurnLikelyRunning &&
+        (selectedChat?.status === 'error' ||
+          (activity.tone === 'error' && activity.title === 'Turn failed') ||
+          Boolean(turnFailureDetail));
+      if (hasTurnFailure) {
         return {
           tone: 'error',
           title: 'Turn failed',
           detail: turnFailureDetail ?? undefined,
+        } satisfies ActivityState;
+      }
+
+      if (!isLoading && !isTurnLikelyRunning && selectedChat?.status === 'complete') {
+        return {
+          tone: 'complete',
+          title: 'Turn completed',
         } satisfies ActivityState;
       }
 
@@ -8316,6 +8417,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const canSteerQueuedMessage =
       Boolean(oldestQueuedMessage) &&
       Boolean(selectedChatId) &&
+      supportsTurnSteer &&
       !showingOptimisticQueuedMessage &&
       !pendingApproval &&
       !pendingUserInputRequest &&
@@ -8326,6 +8428,8 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       ? 'Sending the queued message to the bridge.'
       : selectedQueueError?.message
       ? selectedQueueError.message
+      : !supportsTurnSteer
+      ? 'Steering is not supported for this engine.'
       : queueActionKind === 'steer'
         ? 'Sending the queued message to the current turn.'
         : queueActionKind === 'cancel'
@@ -8368,6 +8472,13 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       !isOpeningChat &&
       !showBridgeRecoveryBanner &&
       !showUsageLimitBanner;
+    // A changed file from the active turn becomes a tap-to-diff affordance that
+    // opens the Git screen focused on that path.
+    const fileChangeDiffPath =
+      Boolean(selectedChat) && lastFileChangePath ? lastFileChangePath : null;
+    const fileChangeDiffLabel = fileChangeDiffPath
+      ? toFileChangeTargetLabel(fileChangeDiffPath)
+      : null;
     const chatBottomInset = shouldShowComposer
       ? theme.spacing.lg
       : Math.max(theme.spacing.xxl, safeAreaInsets.bottom + theme.spacing.lg);
@@ -8380,6 +8491,11 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         : usageLimitAlert && isRateLimitReachedMessage(error)
           ? null
           : error;
+    const canRetryLastPrompt = Boolean(
+      selectedChatId &&
+        ws.isConnected &&
+        (lastSentPromptByThreadRef.current[selectedChatId]?.trim() ?? '').length > 0
+    );
     const androidComposerReservedInset = shouldShowComposer
       ? Math.max(
           theme.spacing.lg,
@@ -8405,7 +8521,54 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           !overlay && !keyboardVisible ? styles.composerContainerResting : null,
         ]}
       >
-        {visibleError ? <Text style={styles.errorText}>{visibleError}</Text> : null}
+        {visibleError ? (
+          <View style={styles.errorCard}>
+            <View style={styles.errorCardTopRow}>
+              <View style={styles.errorCardIconWrap}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={16}
+                  color={theme.colors.error}
+                />
+              </View>
+              <Text style={styles.errorCardBody}>{visibleError}</Text>
+              <Pressable
+                onPress={handleDismissError}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.errorCardDismiss,
+                  pressed && styles.errorCardDismissPressed,
+                ]}
+              >
+                <Ionicons name="close" size={16} color={theme.colors.textMuted} />
+              </Pressable>
+            </View>
+            <View style={styles.errorCardActions}>
+              <Pressable
+                onPress={() => handleCopyError(visibleError)}
+                style={({ pressed }) => [
+                  styles.errorCardButton,
+                  pressed && styles.errorCardButtonPressed,
+                ]}
+              >
+                <Ionicons name="copy-outline" size={13} color={theme.colors.textSecondary} />
+                <Text style={styles.errorCardButtonText}>Copy</Text>
+              </Pressable>
+              {canRetryLastPrompt ? (
+                <Pressable
+                  onPress={handleRetryLastPrompt}
+                  style={({ pressed }) => [
+                    styles.errorCardButton,
+                    pressed && styles.errorCardButtonPressed,
+                  ]}
+                >
+                  <Ionicons name="refresh" size={13} color={theme.colors.textSecondary} />
+                  <Text style={styles.errorCardButtonText}>Retry</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
         {showBridgeRecoveryBanner ? (
           <View style={styles.bridgeRecoveryBanner}>
             <View style={styles.bridgeRecoveryBannerTopRow}>
@@ -8425,19 +8588,33 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 </Text>
               </View>
             </View>
-            {onOpenBridgeRecoveryGuide ? (
+            <View style={styles.bridgeRecoveryBannerActions}>
               <Pressable
-                onPress={onOpenBridgeRecoveryGuide}
+                onPress={handleRetryConnection}
                 style={({ pressed }) => [
                   styles.bridgeRecoveryBannerButton,
                   pressed && styles.bridgeRecoveryBannerButtonPressed,
                 ]}
               >
+                <Ionicons name="refresh" size={13} color={theme.colors.accentText} />
                 <Text style={styles.bridgeRecoveryBannerButtonText}>
-                  How to start bridge
+                  Retry connection now
                 </Text>
               </Pressable>
-            ) : null}
+              {onOpenBridgeRecoveryGuide ? (
+                <Pressable
+                  onPress={onOpenBridgeRecoveryGuide}
+                  style={({ pressed }) => [
+                    styles.bridgeRecoveryBannerSecondaryButton,
+                    pressed && styles.bridgeRecoveryBannerSecondaryButtonPressed,
+                  ]}
+                >
+                  <Text style={styles.bridgeRecoveryBannerSecondaryButtonText}>
+                    How to start bridge
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         ) : null}
         {!showBridgeRecoveryBanner && showUsageLimitBanner && usageLimitAlert ? (
@@ -8577,12 +8754,32 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           ) : null
         ) : null}
         {overlay && showFloatingActivity ? (
-          <View pointerEvents="none" style={styles.activityDock}>
-            <ActivityBar
-              title={displayedActivity.title}
-              detail={activityDetail}
-              tone={displayedActivity.tone}
-            />
+          <View pointerEvents="box-none" style={styles.activityDock}>
+            <View pointerEvents="none">
+              <ActivityBar
+                title={displayedActivity.title}
+                detail={activityDetail}
+                tone={displayedActivity.tone}
+              />
+            </View>
+            {fileChangeDiffPath && fileChangeDiffLabel ? (
+              <Pressable
+                onPress={() => handleOpenGitFocusPath(fileChangeDiffPath)}
+                style={({ pressed }) => [
+                  styles.fileChangeDiffChip,
+                  pressed && styles.fileChangeDiffChipPressed,
+                ]}
+              >
+                <Ionicons
+                  name="git-branch-outline"
+                  size={12}
+                  color={theme.colors.textSecondary}
+                />
+                <Text style={styles.fileChangeDiffChipText} numberOfLines={1}>
+                  {`View diff · ${fileChangeDiffLabel}`}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
         <ChatInput
@@ -8895,33 +9092,35 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                   </Text>
                 </Pressable>
               ) : null}
-              <Pressable
-                style={({ pressed }) => [
-                  styles.fastChip,
-                  fastModeEnabled && styles.fastChipEnabled,
-                  pressed && styles.modelChipPressed,
-                  fastModeControlDisabled && styles.sessionMetaChipDisabled,
-                ]}
-                onPress={() => {
-                  void toggleFastMode();
-                }}
-                disabled={fastModeControlDisabled}
-              >
-                <Ionicons
-                  name={fastModeEnabled ? 'flash' : 'flash-outline'}
-                  size={12}
-                  color={fastModeEnabled ? theme.colors.textPrimary : theme.colors.textMuted}
-                />
-                <Text
-                  style={[
-                    styles.modelChipText,
-                    fastModeEnabled && styles.fastChipTextEnabled,
+              {supportsFastMode ? (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.fastChip,
+                    fastModeEnabled && styles.fastChipEnabled,
+                    pressed && styles.modelChipPressed,
+                    fastModeControlDisabled && styles.sessionMetaChipDisabled,
                   ]}
-                  numberOfLines={1}
+                  onPress={() => {
+                    void toggleFastMode();
+                  }}
+                  disabled={fastModeControlDisabled}
                 >
-                  Fast
-                </Text>
-              </Pressable>
+                  <Ionicons
+                    name={fastModeEnabled ? 'flash' : 'flash-outline'}
+                    size={12}
+                    color={fastModeEnabled ? theme.colors.textPrimary : theme.colors.textMuted}
+                  />
+                  <Text
+                    style={[
+                      styles.modelChipText,
+                      fastModeEnabled && styles.fastChipTextEnabled,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Fast
+                  </Text>
+                </Pressable>
+              ) : null}
             </ScrollView>
           </View>
         ) : null}
@@ -9011,6 +9210,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                   engineLabel={activeChatEngineLabel}
                   modelReasoningLabel={modelReasoningLabel}
                   collaborationModeLabel={collaborationModeLabel}
+                  showFastMode={supportsFastMode}
                   fastModeEnabled={fastModeEnabled}
                   fastModeLabel={fastModeLabel}
                   keyboardVisible={keyboardVisible}
@@ -9064,6 +9264,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 engineLabel={activeChatEngineLabel}
                 modelReasoningLabel={modelReasoningLabel}
                 collaborationModeLabel={collaborationModeLabel}
+                showFastMode={supportsFastMode}
                 fastModeEnabled={fastModeEnabled}
                 fastModeLabel={fastModeLabel}
                 keyboardVisible={false}
@@ -9080,12 +9281,32 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             )}
 
             {showFloatingActivity ? (
-              <View pointerEvents="none" style={styles.activityDock}>
-                <ActivityBar
-                  title={displayedActivity.title}
-                  detail={activityDetail}
-                  tone={displayedActivity.tone}
-                />
+              <View pointerEvents="box-none" style={styles.activityDock}>
+                <View pointerEvents="none">
+                  <ActivityBar
+                    title={displayedActivity.title}
+                    detail={activityDetail}
+                    tone={displayedActivity.tone}
+                  />
+                </View>
+                {fileChangeDiffPath && fileChangeDiffLabel ? (
+                  <Pressable
+                    onPress={() => handleOpenGitFocusPath(fileChangeDiffPath)}
+                    style={({ pressed }) => [
+                      styles.fileChangeDiffChip,
+                      pressed && styles.fileChangeDiffChipPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name="git-branch-outline"
+                      size={12}
+                      color={theme.colors.textSecondary}
+                    />
+                    <Text style={styles.fileChangeDiffChipText} numberOfLines={1}>
+                      {`View diff · ${fileChangeDiffLabel}`}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
 
@@ -9638,6 +9859,7 @@ function ComposeView({
   engineLabel,
   modelReasoningLabel,
   collaborationModeLabel,
+  showFastMode,
   fastModeEnabled,
   fastModeLabel,
   keyboardVisible,
@@ -9655,6 +9877,7 @@ function ComposeView({
   engineLabel: string;
   modelReasoningLabel: string;
   collaborationModeLabel: string;
+  showFastMode: boolean;
   fastModeEnabled: boolean;
   fastModeLabel: string;
   keyboardVisible: boolean;
@@ -9747,23 +9970,25 @@ function ComposeView({
         </Text>
         <Ionicons name="chevron-forward" size={14} color={theme.colors.textMuted} />
       </Pressable>
-      <Pressable
-        style={({ pressed }) => [
-          styles.workspaceSelectBtn,
-          pressed && styles.workspaceSelectBtnPressed,
-        ]}
-        onPress={onToggleFastMode}
-      >
-        <Ionicons name="flash-outline" size={16} color={theme.colors.textMuted} />
-        <Text style={styles.workspaceSelectLabel} numberOfLines={1}>
-          {fastModeLabel}
-        </Text>
-        <Ionicons
-          name={fastModeEnabled ? 'checkmark-circle' : 'ellipse-outline'}
-          size={14}
-          color={theme.colors.textMuted}
-        />
-      </Pressable>
+      {showFastMode ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.workspaceSelectBtn,
+            pressed && styles.workspaceSelectBtnPressed,
+          ]}
+          onPress={onToggleFastMode}
+        >
+          <Ionicons name="flash-outline" size={16} color={theme.colors.textMuted} />
+          <Text style={styles.workspaceSelectLabel} numberOfLines={1}>
+            {fastModeLabel}
+          </Text>
+          <Ionicons
+            name={fastModeEnabled ? 'checkmark-circle' : 'ellipse-outline'}
+            size={14}
+            color={theme.colors.textMuted}
+          />
+        </Pressable>
+      ) : null}
       <View style={styles.suggestions}>
         {SUGGESTIONS.map((s, index) => (
           <Pressable
