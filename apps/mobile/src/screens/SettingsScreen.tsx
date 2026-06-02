@@ -26,7 +26,13 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { HostBridgeApiClient, PushDeviceInfo } from '../api/client';
+import type {
+  EngineConfig,
+  HostBridgeApiClient,
+  McpServerInfo,
+  PushDeviceInfo,
+  SkillInfo,
+} from '../api/client';
 import { toRecord } from '../api/chatMapping';
 import { readAccountRateLimitSnapshot } from '../api/rateLimits';
 import type {
@@ -247,6 +253,11 @@ export function SettingsScreen({
   const [cursorCredentialsLoading, setCursorCredentialsLoading] = useState(false);
   const [cursorCredentialsError, setCursorCredentialsError] = useState<string | null>(null);
   const [engineActionMessage, setEngineActionMessage] = useState<string | null>(null);
+  const [engineConfig, setEngineConfig] = useState<EngineConfig | null>(null);
+  const [mcpServers, setMcpServers] = useState<McpServerInfo[]>([]);
+  const [engineSkills, setEngineSkills] = useState<SkillInfo[]>([]);
+  const [skillsMcpLoading, setSkillsMcpLoading] = useState(false);
+  const [skillsMcpError, setSkillsMcpError] = useState<string | null>(null);
   const [bridgeRestartModalVisible, setBridgeRestartModalVisible] = useState(false);
   const [bridgeRestartActionError, setBridgeRestartActionError] = useState<string | null>(null);
   const [bridgeRestartStarting, setBridgeRestartStarting] = useState(false);
@@ -658,6 +669,28 @@ export function SettingsScreen({
     }
   }, [api]);
 
+  const loadSkillsAndMcp = useCallback(async () => {
+    setSkillsMcpLoading(true);
+    try {
+      const [config, servers, skills] = await Promise.all([
+        api.readEngineConfig(),
+        api.listMcpServers(),
+        api.listSkills(),
+      ]);
+      setEngineConfig(config);
+      setMcpServers(servers);
+      setEngineSkills(skills);
+      setSkillsMcpError(null);
+    } catch (err) {
+      setEngineConfig(null);
+      setMcpServers([]);
+      setEngineSkills([]);
+      setSkillsMcpError((err as Error).message);
+    } finally {
+      setSkillsMcpLoading(false);
+    }
+  }, [api]);
+
   const refreshModelOptions = useCallback(async () => {
     setLoadingModels(true);
     try {
@@ -747,6 +780,7 @@ export function SettingsScreen({
       if (shouldLoadEngineSettings) {
         void loadBridgeCapabilities();
         void loadCursorCredentials();
+        void loadSkillsAndMcp();
       }
       if (shouldLoadChatSettings) {
         void loadBridgeCapabilities();
@@ -767,6 +801,7 @@ export function SettingsScreen({
     loadBridgeRuntime,
     loadCursorCredentials,
     loadRateLimits,
+    loadSkillsAndMcp,
     refreshModelOptions,
     shouldLoadAccountSettings,
     shouldLoadBridgeSettings,
@@ -788,6 +823,7 @@ export function SettingsScreen({
           if (shouldLoadEngineSettings) {
             void loadBridgeCapabilities();
             void loadCursorCredentials();
+            void loadSkillsAndMcp();
           }
           if (shouldLoadChatSettings) {
             void loadBridgeCapabilities();
@@ -808,6 +844,7 @@ export function SettingsScreen({
       loadBridgeRuntime,
       loadCursorCredentials,
       loadRateLimits,
+      loadSkillsAndMcp,
       refreshModelOptions,
       shouldLoadAccountSettings,
       shouldLoadBridgeSettings,
@@ -843,6 +880,7 @@ export function SettingsScreen({
           void loadBridgeCapabilities();
           if (shouldLoadEngineSettings) {
             void loadCursorCredentials();
+            void loadSkillsAndMcp();
           }
         }
       }),
@@ -852,6 +890,7 @@ export function SettingsScreen({
       loadBridgeCapabilities,
       loadCursorCredentials,
       loadRateLimits,
+      loadSkillsAndMcp,
       shouldLoadAccountSettings,
       shouldLoadEngineSettings,
       shouldLoadLimitsSettings,
@@ -2207,6 +2246,154 @@ export function SettingsScreen({
         {cursorCredentials?.error ? (
           <Text style={styles.errorText}>{cursorCredentials.error}</Text>
         ) : null}
+
+        {renderSkillsMcpSection()}
+      </>
+    );
+  };
+
+  const renderSkillsMcpSection = () => {
+    const activeEngineLabel = activeEngine ? getChatEngineLabel(activeEngine) : 'Active engine';
+    const loadingInitial = skillsMcpLoading && !engineConfig && !skillsMcpError;
+    const hasMcpServers = mcpServers.length > 0;
+    const hasSkills = engineSkills.length > 0;
+    const isEmpty = !loadingInitial && !skillsMcpError && !hasMcpServers && !hasSkills;
+
+    return (
+      <>
+        <Text style={[styles.sectionLabel, styles.sectionLabelGap]}>Skills & MCP</Text>
+        {loadingInitial ? (
+          <BlurView intensity={50} tint={theme.blurTint} style={styles.card}>
+            <View style={styles.accountLoadingState}>
+              <ActivityIndicator color={colors.textPrimary} />
+              <Text style={styles.settingValue}>Loading skills and MCP servers…</Text>
+            </View>
+          </BlurView>
+        ) : isEmpty ? (
+          <BlurView intensity={50} tint={theme.blurTint} style={styles.card}>
+            <View style={styles.settingRow}>
+              <View style={styles.settingRowLeft}>
+                <Text style={styles.rowLabel}>No skills or MCP for this engine</Text>
+                <Text style={styles.settingValue} numberOfLines={3}>
+                  {activeEngineLabel} doesn’t expose skills or MCP servers. Claude Code surfaces
+                  user and project skills plus configured MCP servers here.
+                </Text>
+              </View>
+            </View>
+          </BlurView>
+        ) : (
+          <>
+            <BlurView intensity={50} tint={theme.blurTint} style={styles.card}>
+              <View style={[styles.settingRow, !hasMcpServers && styles.settingRowLast]}>
+                <View style={styles.settingRowLeft}>
+                  <Text style={styles.rowLabel}>MCP servers</Text>
+                  <Text style={styles.settingValue} numberOfLines={2}>
+                    {hasMcpServers
+                      ? `${mcpServers.length} configured for ${activeEngineLabel}`
+                      : `No MCP servers configured for ${activeEngineLabel}.`}
+                  </Text>
+                </View>
+              </View>
+              {mcpServers.map((server, index) => {
+                const scopeLabel = formatScopeLabel(server.scope);
+                return (
+                  <View
+                    key={`${server.scope}:${server.name}`}
+                    style={[
+                      styles.engineRow,
+                      index === mcpServers.length - 1 && styles.engineRowLast,
+                    ]}
+                  >
+                    <View style={styles.menuIconWrap}>
+                      <Ionicons name="server-outline" size={16} color={colors.textPrimary} />
+                    </View>
+                    <View style={styles.engineTextWrap}>
+                      <View style={styles.engineTitleLine}>
+                        <Text style={styles.menuTitle}>{server.name}</Text>
+                        {scopeLabel ? (
+                          <View
+                            style={[styles.engineStatusPill, { borderColor: colors.textMuted }]}
+                          >
+                            <Text
+                              style={[styles.engineStatusText, { color: colors.textMuted }]}
+                              numberOfLines={1}
+                            >
+                              {scopeLabel}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text style={styles.menuDescription} numberOfLines={2}>
+                        {formatMcpServerStatus(server)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </BlurView>
+
+            <Text style={[styles.sectionLabel, styles.sectionLabelGap]}>Skills</Text>
+            <BlurView intensity={50} tint={theme.blurTint} style={styles.card}>
+              {hasSkills ? (
+                engineSkills.map((skill, index) => {
+                  const scopeLabel = formatScopeLabel(skill.scope);
+                  return (
+                    <View
+                      key={`${skill.scope}:${skill.name}`}
+                      style={[
+                        styles.engineRow,
+                        index === engineSkills.length - 1 && styles.engineRowLast,
+                      ]}
+                    >
+                      <View style={styles.menuIconWrap}>
+                        <Ionicons
+                          name="extension-puzzle-outline"
+                          size={16}
+                          color={colors.textPrimary}
+                        />
+                      </View>
+                      <View style={styles.engineTextWrap}>
+                        <View style={styles.engineTitleLine}>
+                          <Text style={styles.menuTitle}>{skill.name}</Text>
+                          {scopeLabel ? (
+                            <View
+                              style={[styles.engineStatusPill, { borderColor: colors.textMuted }]}
+                            >
+                              <Text
+                                style={[styles.engineStatusText, { color: colors.textMuted }]}
+                                numberOfLines={1}
+                              >
+                                {scopeLabel}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.menuDescription} numberOfLines={3}>
+                          {skill.description?.trim() || 'No description provided.'}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })
+              ) : (
+                <View style={[styles.settingRow, styles.settingRowLast]}>
+                  <View style={styles.settingRowLeft}>
+                    <Text style={styles.rowLabel}>No skills</Text>
+                    <Text style={styles.settingValue} numberOfLines={2}>
+                      No user or project skills found for {activeEngineLabel}.
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </BlurView>
+          </>
+        )}
+
+        <Text style={styles.subtleHintText}>
+          Read-only view of the active engine’s MCP servers and skills. Manage them on the bridge
+          host; changes appear here after reconnecting.
+        </Text>
+        {skillsMcpError ? <Text style={styles.errorText}>{skillsMcpError}</Text> : null}
       </>
     );
   };
@@ -2800,6 +2987,27 @@ function TipTierEntry({
       </View>
     </Pressable>
   );
+}
+
+function formatScopeLabel(scope: string): string | null {
+  switch (scope.trim().toLowerCase()) {
+    case 'user':
+      return 'User';
+    case 'project':
+      return 'Project';
+    case '':
+      return null;
+    default:
+      return scope.trim();
+  }
+}
+
+function formatMcpServerStatus(server: McpServerInfo): string {
+  const transport = server.transport.trim().toLowerCase();
+  if (transport === 'http' || transport === 'sse') {
+    return server.url?.trim() || `Remote (${transport.toUpperCase()})`;
+  }
+  return server.command?.trim() || (transport ? transport.toUpperCase() : 'Configured');
 }
 
 function formatInstallKind(kind: BridgeRuntimeInfo['installKind']): string {

@@ -47,7 +47,7 @@ import {
 } from './drawerRuntimeIndicators';
 import { useAppTheme, type AppTheme } from '../theme';
 
-type Screen = 'Main' | 'Browser' | 'Terminal' | 'Settings' | 'Privacy' | 'Terms';
+type Screen = 'Main' | 'Browser' | 'Terminal' | 'Schedules' | 'Settings' | 'Privacy' | 'Terms';
 
 interface DrawerContentProps {
   api: HostBridgeApiClient;
@@ -1420,6 +1420,20 @@ export const DrawerContent = memo(function DrawerContentComponent({
               <Text style={styles.footerSettingsText}>Terminal</Text>
             </Pressable>
             <Pressable
+              accessibilityLabel="Open schedules"
+              style={({ pressed }) => [
+                styles.footerSettingsButton,
+                styles.footerRowButton,
+                pressed && styles.footerSettingsButtonPressed,
+              ]}
+              onPress={() => handleNavigate('Schedules')}
+            >
+              <Ionicons name="time-outline" size={15} color={theme.colors.textPrimary} />
+              <Text style={styles.footerSettingsText}>Schedules</Text>
+            </Pressable>
+          </View>
+          <View style={[styles.footerRow, styles.footerRowSpaced]}>
+            <Pressable
               accessibilityLabel="Open settings"
               style={({ pressed }) => [
                 styles.footerSettingsButton,
@@ -2337,6 +2351,9 @@ const createStyles = (theme: AppTheme) => {
   footerRow: {
     flexDirection: 'row',
     gap: theme.spacing.xs + 2,
+  },
+  footerRowSpaced: {
+    marginTop: theme.spacing.xs + 2,
   },
   footerRowButton: {
     flex: 1,

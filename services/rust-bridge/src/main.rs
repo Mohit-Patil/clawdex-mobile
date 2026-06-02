@@ -32,7 +32,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose, Engine as _};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use futures_util::{stream, SinkExt, StreamExt};
 use reqwest::{Client as HttpClient, Method as HttpMethod, Url};
 use serde::{Deserialize, Serialize};
@@ -1830,6 +1830,480 @@ fn parse_push_event_preferences(value: Option<&Value>) -> PushEventPreferences {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Scheduled / recurring agent runs
+// ---------------------------------------------------------------------------
+//
+// The bridge is the only component that stays alive after the phone disconnects,
+// so it is also the only place that can autonomously start agent turns on a
+// recurring cadence (a "routine"). SAFETY is paramount here: this machinery can
+// fire real agent turns on the user's machine without anyone watching, so it is
+// deliberately conservative:
+//   * Schedules are opt-in and user-defined; each must be individually `enabled`.
+//   * State is persisted to a JSON file next to the push registry, so a restart
+//     does not silently re-fire everything (we honor the persisted nextRunAt).
+//   * The trigger loop NEVER double-fires: a schedule is marked fired (lastRunAt
+//     + recomputed nextRunAt) the moment we decide to run it, before we await the
+//     turn-start RPC.
+//   * Runaway guard: before firing we read the thread and skip if it already has
+//     a running turn (`thread_has_running_turn`). One slow/erroring schedule can
+//     never wedge or kill the loop — every schedule is processed independently
+//     and failures are logged, not propagated.
+
+const SCHEDULE_STORE_FILE_NAME: &str = ".clawdex-schedules.json";
+// How often the trigger loop wakes up to look for due schedules. Cadences are
+// coarse (>= minutes), so a ~30s tick is plenty precise without busy-looping.
+const SCHEDULE_TICK_INTERVAL_SECS: u64 = 30;
+// Floor for interval cadences so a fat-fingered "every 1 second" can't turn into
+// a turn-firing hot loop.
+const SCHEDULE_MIN_INTERVAL_SECS: u64 = 60;
+
+/// How a schedule recurs. Serialized as a tagged object so the wire shape is
+/// self-describing and forward-compatible, e.g.
+///   { "type": "interval", "intervalSecs": 3600 }
+///   { "type": "dailyAt",  "hour": 9, "minute": 30 }   // UTC
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum ScheduleCadence {
+    /// Fire every N seconds (clamped to SCHEDULE_MIN_INTERVAL_SECS).
+    #[serde(rename_all = "camelCase")]
+    Interval { interval_secs: u64 },
+    /// Fire once per day at the given UTC wall-clock time.
+    #[serde(rename_all = "camelCase")]
+    DailyAt { hour: u32, minute: u32 },
+}
+
+impl ScheduleCadence {
+    /// Reject nonsensical cadences up front so a bad value can never be persisted
+    /// or used to compute a runaway nextRunAt.
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            ScheduleCadence::Interval { interval_secs } => {
+                if *interval_secs == 0 {
+                    return Err("intervalSecs must be greater than zero".to_string());
+                }
+                Ok(())
+            }
+            ScheduleCadence::DailyAt { hour, minute } => {
+                if *hour > 23 {
+                    return Err("hour must be in 0..=23".to_string());
+                }
+                if *minute > 59 {
+                    return Err("minute must be in 0..=59".to_string());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Compute the next epoch-seconds instant at which this cadence should fire,
+    /// strictly after `now_secs`. Pure (no clock reads) so it is unit-testable.
+    fn next_run_after(&self, now_secs: u64) -> u64 {
+        match self {
+            ScheduleCadence::Interval { interval_secs } => {
+                let step = (*interval_secs).max(SCHEDULE_MIN_INTERVAL_SECS);
+                now_secs.saturating_add(step)
+            }
+            ScheduleCadence::DailyAt { hour, minute } => {
+                let target_secs_of_day = (*hour as u64) * 3600 + (*minute as u64) * 60;
+                let now =
+                    DateTime::<Utc>::from_timestamp(now_secs as i64, 0).unwrap_or_else(Utc::now);
+                let secs_of_day =
+                    (now.hour() as u64) * 3600 + (now.minute() as u64) * 60 + now.second() as u64;
+                let start_of_day = now_secs - secs_of_day;
+                let candidate = start_of_day + target_secs_of_day;
+                if candidate > now_secs {
+                    candidate
+                } else {
+                    candidate + 86_400
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Schedule {
+    id: String,
+    name: String,
+    /// Opt-in: a schedule never fires unless this is explicitly true.
+    enabled: bool,
+    /// Target an existing thread (engine-qualified id) ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    /// ... or describe a fresh thread to mint lazily on first fire. `engine` is a
+    /// bridge engine key ("codex" | "claude" | "pi" | "opencode" | "cursor").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
+    /// The user prompt to send as the turn input each time this fires.
+    prompt: String,
+    cadence: ScheduleCadence,
+    /// RFC3339; None until the first successful fire.
+    #[serde(default)]
+    last_run_at: Option<String>,
+    /// Epoch seconds of the next intended fire. The trigger loop compares this
+    /// against the wall clock; persisting it across restarts prevents a missed
+    /// tick from re-firing everything at boot.
+    next_run_at: u64,
+    created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleStore {
+    #[serde(default)]
+    schedules: Vec<Schedule>,
+}
+
+/// Decide which enabled schedules are due at `now_secs`. Pure + testable; the
+/// trigger loop translates the returned ids into fires. A disabled schedule is
+/// never due, and `next_run_at == 0` is treated as "fire on next tick" (used when
+/// a schedule is created already-enabled with no explicit nextRunAt).
+fn due_schedule_ids(store: &ScheduleStore, now_secs: u64) -> Vec<String> {
+    store
+        .schedules
+        .iter()
+        .filter(|schedule| schedule.enabled && schedule.next_run_at <= now_secs)
+        .map(|schedule| schedule.id.clone())
+        .collect()
+}
+
+struct ScheduleService {
+    store: RwLock<ScheduleStore>,
+    store_path: PathBuf,
+    backend: Arc<RuntimeBackend>,
+    hub: Arc<ClientHub>,
+    default_cwd: PathBuf,
+}
+
+impl ScheduleService {
+    async fn load(workdir: &Path, backend: Arc<RuntimeBackend>, hub: Arc<ClientHub>) -> Arc<Self> {
+        let store_path = workdir.join(SCHEDULE_STORE_FILE_NAME);
+        let store = match tokio::fs::read_to_string(&store_path).await {
+            Ok(contents) => serde_json::from_str::<ScheduleStore>(&contents).unwrap_or_default(),
+            Err(_) => ScheduleStore::default(),
+        };
+        Arc::new(Self {
+            store: RwLock::new(store),
+            store_path,
+            backend,
+            hub,
+            default_cwd: workdir.to_path_buf(),
+        })
+    }
+
+    async fn persist(&self) {
+        let snapshot = { self.store.read().await.clone() };
+        match serde_json::to_string_pretty(&snapshot) {
+            Ok(contents) => {
+                if let Err(error) = tokio::fs::write(&self.store_path, contents).await {
+                    eprintln!("failed to persist schedule store: {error}");
+                }
+            }
+            Err(error) => eprintln!("failed to serialize schedule store: {error}"),
+        }
+    }
+
+    async fn list(&self) -> Vec<Schedule> {
+        self.store.read().await.schedules.clone()
+    }
+
+    async fn create(
+        &self,
+        name: String,
+        enabled: bool,
+        thread_id: Option<String>,
+        engine: Option<String>,
+        cwd: Option<String>,
+        prompt: String,
+        cadence: ScheduleCadence,
+    ) -> Result<Schedule, String> {
+        cadence.validate()?;
+        if prompt.trim().is_empty() {
+            return Err("prompt must not be empty".to_string());
+        }
+        if thread_id.is_none() && engine.is_none() {
+            return Err("schedule requires either threadId or engine".to_string());
+        }
+        let now_secs = now_unix_sec();
+        let schedule = Schedule {
+            id: format!("sched-{}", generate_uuid_v4()),
+            name: name.trim().to_string(),
+            enabled,
+            thread_id,
+            engine,
+            cwd,
+            prompt,
+            // First fire lands one cadence-step out, so creating an enabled
+            // schedule never instantly fires on the same tick it was created.
+            next_run_at: cadence.next_run_after(now_secs),
+            cadence,
+            last_run_at: None,
+            created_at: now_iso(),
+        };
+        {
+            let mut store = self.store.write().await;
+            store.schedules.push(schedule.clone());
+        }
+        self.persist().await;
+        Ok(schedule)
+    }
+
+    async fn update(&self, id: &str, patch: &Value) -> Result<Schedule, String> {
+        let updated = {
+            let mut store = self.store.write().await;
+            let schedule = store
+                .schedules
+                .iter_mut()
+                .find(|schedule| schedule.id == id)
+                .ok_or_else(|| format!("schedule not found: {id}"))?;
+
+            if let Some(name) = read_string(patch.get("name")) {
+                schedule.name = name.trim().to_string();
+            }
+            if let Some(enabled) = patch.get("enabled").and_then(Value::as_bool) {
+                schedule.enabled = enabled;
+            }
+            if let Some(prompt) = read_string(patch.get("prompt")) {
+                if prompt.trim().is_empty() {
+                    return Err("prompt must not be empty".to_string());
+                }
+                schedule.prompt = prompt;
+            }
+            if patch.get("threadId").is_some() {
+                schedule.thread_id =
+                    read_string(patch.get("threadId")).filter(|value| !value.trim().is_empty());
+            }
+            if patch.get("engine").is_some() {
+                schedule.engine =
+                    read_string(patch.get("engine")).filter(|value| !value.trim().is_empty());
+            }
+            if patch.get("cwd").is_some() {
+                schedule.cwd =
+                    read_string(patch.get("cwd")).filter(|value| !value.trim().is_empty());
+            }
+            if let Some(cadence_value) = patch.get("cadence") {
+                let cadence: ScheduleCadence = serde_json::from_value(cadence_value.clone())
+                    .map_err(|error| format!("invalid cadence: {error}"))?;
+                cadence.validate()?;
+                // Recompute the next fire from the new cadence so a cadence edit
+                // takes effect immediately (but still one step out, never "now").
+                schedule.next_run_at = cadence.next_run_after(now_unix_sec());
+                schedule.cadence = cadence;
+            }
+            if schedule.thread_id.is_none() && schedule.engine.is_none() {
+                return Err("schedule requires either threadId or engine".to_string());
+            }
+            schedule.clone()
+        };
+        self.persist().await;
+        Ok(updated)
+    }
+
+    async fn delete(&self, id: &str) -> bool {
+        let removed = {
+            let mut store = self.store.write().await;
+            let before = store.schedules.len();
+            store.schedules.retain(|schedule| schedule.id != id);
+            store.schedules.len() != before
+        };
+        if removed {
+            self.persist().await;
+        }
+        removed
+    }
+
+    /// Spawn the background trigger loop. Mirrors the other startup spawns
+    /// (`spawn_event_loop` / `spawn_rollout_live_sync`): detached, resilient, and
+    /// never awaited by `main`, so it cannot block startup.
+    fn spawn_trigger_loop(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut ticker =
+                tokio::time::interval(Duration::from_secs(SCHEDULE_TICK_INTERVAL_SECS));
+            // Skip the immediate first tick `interval` would otherwise emit, so we
+            // don't fire anything the instant the bridge boots.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                this.run_due_schedules().await;
+            }
+        });
+    }
+
+    /// One trigger pass: find due schedules, claim each (advance lastRunAt +
+    /// nextRunAt under the lock BEFORE firing, so a slow turn-start can't cause a
+    /// double-fire on the next tick), then fire outside the lock.
+    async fn run_due_schedules(&self) {
+        let now_secs = now_unix_sec();
+        let due_ids = {
+            let store = self.store.read().await;
+            due_schedule_ids(&store, now_secs)
+        };
+        if due_ids.is_empty() {
+            return;
+        }
+
+        for id in due_ids {
+            // Claim: re-check under the write lock (state may have changed) and
+            // advance the schedule's clocks immediately. We persist the advance so
+            // a crash mid-fire does not replay it.
+            let claimed = {
+                let mut store = self.store.write().await;
+                match store.schedules.iter_mut().find(|s| s.id == id) {
+                    Some(schedule) if schedule.enabled && schedule.next_run_at <= now_secs => {
+                        schedule.last_run_at = Some(now_iso());
+                        schedule.next_run_at = schedule.cadence.next_run_after(now_secs);
+                        Some(schedule.clone())
+                    }
+                    _ => None,
+                }
+            };
+            let Some(schedule) = claimed else { continue };
+            self.persist().await;
+
+            // Fire independently; one failure must not stop the others. Any panic
+            // would be confined to this spawned task, but we also just log errors.
+            if let Err(error) = self.fire_schedule(&schedule).await {
+                eprintln!(
+                    "schedule {} ({}) failed to fire: {error}",
+                    schedule.id, schedule.name
+                );
+            }
+        }
+    }
+
+    /// Resolve the target thread (existing or freshly minted), skip if a turn is
+    /// already running there, otherwise start a turn with the schedule's prompt
+    /// via the SAME internal turn-start path the queue uses, and notify clients.
+    async fn fire_schedule(&self, schedule: &Schedule) -> Result<(), String> {
+        let thread_id = self.resolve_thread_id(schedule).await?;
+
+        // Runaway guard: never stack a second turn onto a thread that is already
+        // working. We simply skip this fire; the next cadence tick will retry.
+        let thread_result = self
+            .backend
+            .request_internal("thread/read", Some(json!({ "threadId": thread_id })))
+            .await?;
+        if let Some(thread) = thread_result.get("thread") {
+            if thread_has_running_turn(thread) {
+                eprintln!(
+                    "schedule {} skipped: thread {thread_id} already has a running turn",
+                    schedule.id
+                );
+                return Ok(());
+            }
+        }
+
+        // Build the canonical turn/start input shape every engine understands
+        // (an array of text items), then reuse the exact dispatch the queue uses.
+        let turn_start = json!({
+            "input": [{ "type": "text", "text": schedule.prompt }],
+        });
+        let turn_id = BridgeQueueService::dispatch_turn_start_with_backend(
+            &self.backend,
+            &thread_id,
+            &turn_start,
+        )
+        .await?;
+
+        self.hub
+            .broadcast_notification(
+                "schedule/fired",
+                json!({
+                    "id": schedule.id,
+                    "threadId": thread_id,
+                    "turnId": turn_id,
+                    "firedAt": now_iso(),
+                }),
+            )
+            .await;
+        Ok(())
+    }
+
+    /// Return the thread id to fire on. If the schedule targets an existing
+    /// thread, use it. Otherwise mint a fresh thread via `thread/start` (using the
+    /// schedule's engine + cwd) and persist the new id back onto the schedule so
+    /// subsequent fires reuse the same thread.
+    async fn resolve_thread_id(&self, schedule: &Schedule) -> Result<String, String> {
+        if let Some(thread_id) = schedule
+            .thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Ok(thread_id.to_string());
+        }
+
+        let engine = schedule
+            .engine
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "schedule has neither threadId nor engine".to_string())?;
+        let cwd = schedule
+            .cwd
+            .clone()
+            .unwrap_or_else(|| self.default_cwd.to_string_lossy().to_string());
+
+        let start_result = self
+            .backend
+            .request_internal(
+                "thread/start",
+                Some(json!({
+                    "engine": engine,
+                    "cwd": cwd,
+                    "threadName": schedule.name,
+                })),
+            )
+            .await?;
+        let thread_id = read_string(
+            start_result
+                .get("thread")
+                .and_then(Value::as_object)
+                .and_then(|thread| thread.get("id")),
+        )
+        .ok_or_else(|| "thread/start did not return a thread id".to_string())?;
+
+        // Persist the minted id so the schedule keeps using the same thread.
+        {
+            let mut store = self.store.write().await;
+            if let Some(stored) = store.schedules.iter_mut().find(|s| s.id == schedule.id) {
+                stored.thread_id = Some(thread_id.clone());
+            }
+        }
+        self.persist().await;
+        Ok(thread_id)
+    }
+
+    /// Force a schedule to fire immediately (out of band of the cadence), without
+    /// disturbing its cadence clocks beyond stamping lastRunAt. Used by
+    /// 'schedule/runNow'.
+    async fn run_now(&self, id: &str) -> Result<Value, String> {
+        let schedule = {
+            let store = self.store.read().await;
+            store
+                .schedules
+                .iter()
+                .find(|schedule| schedule.id == id)
+                .cloned()
+                .ok_or_else(|| format!("schedule not found: {id}"))?
+        };
+        self.fire_schedule(&schedule).await?;
+        {
+            let mut store = self.store.write().await;
+            if let Some(stored) = store.schedules.iter_mut().find(|s| s.id == id) {
+                stored.last_run_at = Some(now_iso());
+            }
+        }
+        self.persist().await;
+        Ok(json!({ "ok": true, "id": id }))
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     config: Arc<BridgeConfig>,
@@ -1843,6 +2317,7 @@ struct AppState {
     updater: Arc<UpdateService>,
     preview: Arc<BrowserPreviewService>,
     push: Arc<PushService>,
+    schedule: Arc<ScheduleService>,
 }
 
 #[allow(dead_code)]
@@ -6097,6 +6572,11 @@ impl OpencodeBackend {
                 "requiresOpenaiAuth": false,
             })),
             "config/read" => Ok(json!({ "config": {} })),
+            // opencode has no MCP/skills surface the bridge can enumerate; return
+            // empty (rather than an "unsupported method" error) so the app's
+            // per-engine MCP/skills views render gracefully. Shapes match claude.
+            "mcpServerStatus/list" => Ok(json!({ "servers": [] })),
+            "skills/list" => Ok(json!({ "skills": [] })),
             "thread/list" => self.list_threads(params).await,
             "thread/loaded/list" => self.list_loaded_threads().await,
             "thread/read" => self.read_thread(params).await,
@@ -7436,6 +7916,11 @@ impl PiBackend {
                 "requiresOpenaiAuth": false,
             })),
             "config/read" => Ok(json!({ "config": {} })),
+            // pi has no MCP/skills surface the bridge can enumerate; return empty
+            // (rather than an "unsupported method" error) so the app's per-engine
+            // MCP/skills views render gracefully. Shapes match the claude backend.
+            "mcpServerStatus/list" => Ok(json!({ "servers": [] })),
+            "skills/list" => Ok(json!({ "skills": [] })),
             "thread/list" => self.list_threads(params).await,
             "thread/loaded/list" => self.list_loaded_threads().await,
             "thread/read" => self.read_thread(params).await,
@@ -9408,7 +9893,16 @@ impl ClaudeCodeBackend {
                 "account": Value::Null,
                 "requiresOpenaiAuth": false,
             })),
-            "config/read" => Ok(json!({ "config": {} })),
+            // Read-only config surfacing for claude: instead of the empty `{}` the
+            // other non-codex backends return, derive a useful config snapshot
+            // (model, permission mode, cwd, mcp server count) from the live session
+            // and claude's on-disk config. See `read_config`.
+            "config/read" => self.read_config(params).await,
+            // Read-only MCP/skills surfacing for claude. The method names mirror
+            // codex's app-server (`mcpServerStatus/list`, `skills/list`) so the
+            // mobile app can call them uniformly across engines.
+            "mcpServerStatus/list" => self.list_mcp_servers(params).await,
+            "skills/list" => self.list_skills(params).await,
             "thread/list" => self.list_threads(params).await,
             "thread/loaded/list" => self.list_loaded_threads().await,
             "thread/read" => self.read_thread(params).await,
@@ -9711,6 +10205,92 @@ impl ClaudeCodeBackend {
                 },
             ]
         }))
+    }
+
+    // ---- read-only config / MCP / skills surfacing --------------------
+
+    /// Resolve the cwd a read-only config/MCP/skills request applies to. Prefers
+    /// an explicit `cwd` param (the app passes one for codex's `config/read`);
+    /// otherwise falls back to the backend's own workdir. The returned path is
+    /// canonicalized best-effort so it matches the per-cwd keys claude stores in
+    /// `~/.claude.json#projects` and the `.claude` dir layout.
+    fn resolve_request_cwd(&self, params: Option<&Value>) -> PathBuf {
+        let raw = params
+            .and_then(Value::as_object)
+            .and_then(|object| read_string(object.get("cwd")))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.workdir.clone());
+        std::fs::canonicalize(&raw).unwrap_or(raw)
+    }
+
+    /// Read-only `config/read` for claude. Returns the `{ config: {...} }`
+    /// container the mobile app already consumes (it reads `service_tier` from
+    /// it), enriched with claude-specific fields the app can surface: the model
+    /// (from the live session's most-recent `system/init`, else the configured
+    /// default), the permission mode the live session was spawned with, the cwd,
+    /// and the count of MCP servers configured for that cwd. Everything is
+    /// derived from data the bridge already holds plus claude's on-disk config
+    /// (`~/.claude.json`, `~/.claude/settings.json`, project `.mcp.json` /
+    /// `.claude/settings.json`); no process is spawned and nothing is mutated.
+    async fn read_config(&self, params: Option<Value>) -> Result<Value, String> {
+        let cwd = self.resolve_request_cwd(params.as_ref());
+
+        // Prefer the model/permission-mode the live session is actually running
+        // with; if no session is live for this cwd, fall back to the configured
+        // default model and claude's default permission mode.
+        let (live_model, live_permission_mode) = {
+            let sessions = self.sessions.read().await;
+            let mut model = None;
+            let mut permission_mode = None;
+            // Any live session reflects the current claude config for this bridge
+            // (sessions are per-cwd since the bridge runs in a single workdir).
+            if let Some(session) = sessions.values().next() {
+                model = session.model.lock().ok().and_then(|slot| slot.clone());
+                permission_mode = Some(session.permission_mode.clone());
+            }
+            (model, permission_mode)
+        };
+
+        let model = live_model.or_else(|| self.default_model.clone());
+        let permission_mode =
+            live_permission_mode.unwrap_or_else(|| claude_permission_mode_for_collaboration(None));
+
+        let servers = claude_collect_mcp_servers(&cwd).await;
+
+        let mut config = serde_json::Map::new();
+        config.insert("engine".to_string(), json!("claude"));
+        config.insert(
+            "model".to_string(),
+            model.map(Value::String).unwrap_or(Value::Null),
+        );
+        config.insert("permissionMode".to_string(), json!(permission_mode));
+        config.insert("cwd".to_string(), json!(cwd.to_string_lossy()));
+        config.insert("mcpServerCount".to_string(), json!(servers.len()));
+
+        Ok(json!({ "config": Value::Object(config) }))
+    }
+
+    /// Read-only `mcpServerStatus/list` for claude. Enumerates the MCP servers
+    /// configured for the request cwd by parsing claude's JSON config files (no
+    /// `claude mcp list` subprocess — reading the config is deterministic). See
+    /// `claude_collect_mcp_servers` for the precise source precedence. Returns
+    /// `{ servers: [{ name, scope, transport, command?, url? }] }`; an absent or
+    /// empty config yields an empty array (never an error).
+    async fn list_mcp_servers(&self, params: Option<Value>) -> Result<Value, String> {
+        let cwd = self.resolve_request_cwd(params.as_ref());
+        let servers = claude_collect_mcp_servers(&cwd).await;
+        Ok(json!({ "servers": servers }))
+    }
+
+    /// Read-only `skills/list` for claude. Enumerates skills from the user dir
+    /// (`~/.claude/skills/`) and the project dir (`<cwd>/.claude/skills/`), each a
+    /// directory containing a `SKILL.md` whose YAML frontmatter carries `name` /
+    /// `description`. Returns `{ skills: [{ name, description, path, scope }] }`
+    /// with `scope` "user" | "project". Missing dirs yield an empty array.
+    async fn list_skills(&self, params: Option<Value>) -> Result<Value, String> {
+        let cwd = self.resolve_request_cwd(params.as_ref());
+        let skills = claude_collect_skills(&cwd).await;
+        Ok(json!({ "skills": skills }))
     }
 
     async fn start_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
@@ -10095,6 +10675,273 @@ impl ClaudeCodeBackend {
     }
 }
 
+/// Resolve `$HOME` (or `$USERPROFILE`) as a `PathBuf` for locating claude's
+/// per-user config under `~/.claude`. Returns `None` when neither is set, so
+/// callers degrade to project-scoped config only (never erroring).
+fn claude_home_dir() -> Option<PathBuf> {
+    read_non_empty_env("HOME")
+        .or_else(|| read_non_empty_env("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// Best-effort read+parse of a JSON file into a `Value`. Returns `None` when the
+/// file is absent, unreadable, or not valid JSON — every config source the
+/// read-only surfacing reads is optional, so a missing/corrupt file simply
+/// contributes nothing rather than failing the RPC.
+async fn claude_read_json_file(path: &Path) -> Option<Value> {
+    let contents = fs::read_to_string(path).await.ok()?;
+    serde_json::from_str::<Value>(&contents).ok()
+}
+
+/// Normalize one entry from a claude `mcpServers` map into the bridge's
+/// MCP-server response shape. claude/`.mcp.json` entries are either stdio
+/// (`{ type?: "stdio", command, args?, env? }`, `type` optional + defaulting to
+/// stdio) or remote (`{ type: "sse"|"http", url, headers? }`). Returns
+/// `{ name, scope, transport, command?, url? }`. `command` joins `command` +
+/// `args` for display; `url` is set for remote transports. Read-only: secrets
+/// like `env`/`headers` are intentionally NOT surfaced.
+fn claude_mcp_server_entry(name: &str, scope: &str, value: &Value) -> Value {
+    let object = value.as_object();
+    let transport = object
+        .and_then(|entry| read_string(entry.get("type")))
+        .map(|raw| raw.trim().to_lowercase())
+        .filter(|raw| !raw.is_empty())
+        .unwrap_or_else(|| {
+            // No explicit type: a `url` implies a remote server (claude treats a
+            // bare `url` as http), otherwise it is a stdio command server.
+            if object.and_then(|entry| entry.get("url")).is_some() {
+                "http".to_string()
+            } else {
+                "stdio".to_string()
+            }
+        });
+
+    let url = object.and_then(|entry| read_string(entry.get("url")));
+
+    let command = object
+        .and_then(|entry| read_string(entry.get("command")))
+        .map(
+            |base| match object.and_then(|entry| read_string_array(entry.get("args"))) {
+                Some(args) if !args.is_empty() => format!("{base} {}", args.join(" ")),
+                _ => base,
+            },
+        );
+
+    json!({
+        "name": name,
+        "scope": scope,
+        "transport": transport,
+        "command": command.map(Value::String).unwrap_or(Value::Null),
+        "url": url.map(Value::String).unwrap_or(Value::Null),
+    })
+}
+
+/// Extract `mcpServers` entries from a config `Value` (e.g. `~/.claude.json`, a
+/// per-project block, `.mcp.json`, or `.claude/settings.json`), tagging each
+/// with `scope`. Accepts both a top-level `mcpServers` object and a bare object
+/// (used for the `projects[<cwd>]` block, which is itself the per-project
+/// config). Names already seen (in `seen`) are skipped so higher-precedence
+/// sources win. Appends normalized entries to `out`.
+fn claude_extract_mcp_servers(
+    source: &Value,
+    scope: &str,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) {
+    let Some(servers) = source
+        .as_object()
+        .and_then(|object| object.get("mcpServers"))
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    // Deterministic ordering: sort server names so the list is stable across
+    // calls (serde_json preserves insertion order, which JSON object iteration
+    // does not otherwise guarantee semantically).
+    let mut names: Vec<&String> = servers.keys().collect();
+    names.sort();
+    for name in names {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if let Some(value) = servers.get(name) {
+            out.push(claude_mcp_server_entry(name, scope, value));
+        }
+    }
+}
+
+/// Enumerate the MCP servers configured for `cwd` by parsing claude's JSON
+/// config (deterministic — no `claude mcp list` subprocess). Source precedence
+/// (first wins on duplicate names):
+///   1. project `<cwd>/.mcp.json#mcpServers`            (scope "project")
+///   2. project `<cwd>/.claude/settings.json#mcpServers` (scope "project")
+///   3. `~/.claude.json#projects[<cwd>].mcpServers`      (scope "local")
+///   4. `~/.claude.json#mcpServers` (top-level/global)   (scope "user")
+///   5. `~/.claude/settings.json#mcpServers`             (scope "user")
+/// Every source is optional; absent files contribute nothing and an empty
+/// result is returned (never an error).
+async fn claude_collect_mcp_servers(cwd: &Path) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut servers = Vec::new();
+
+    // 1. project .mcp.json
+    if let Some(value) = claude_read_json_file(&cwd.join(".mcp.json")).await {
+        claude_extract_mcp_servers(&value, "project", &mut seen, &mut servers);
+    }
+    // 2. project .claude/settings.json
+    if let Some(value) = claude_read_json_file(&cwd.join(".claude").join("settings.json")).await {
+        claude_extract_mcp_servers(&value, "project", &mut seen, &mut servers);
+    }
+
+    if let Some(home) = claude_home_dir() {
+        let claude_json = claude_read_json_file(&home.join(".claude.json")).await;
+        if let Some(value) = claude_json.as_ref() {
+            // 3. per-project block keyed by the cwd string claude stores.
+            if let Some(project_block) = value
+                .get("projects")
+                .and_then(Value::as_object)
+                .and_then(|projects| projects.get(&cwd.to_string_lossy().to_string()))
+            {
+                claude_extract_mcp_servers(project_block, "local", &mut seen, &mut servers);
+            }
+            // 4. top-level (global) mcpServers.
+            claude_extract_mcp_servers(value, "user", &mut seen, &mut servers);
+        }
+        // 5. ~/.claude/settings.json
+        if let Some(value) =
+            claude_read_json_file(&home.join(".claude").join("settings.json")).await
+        {
+            claude_extract_mcp_servers(&value, "user", &mut seen, &mut servers);
+        }
+    }
+
+    servers
+}
+
+/// Parse `name` / `description` from a `SKILL.md`'s leading YAML frontmatter
+/// (the `--- ... ---` block at the top of the file). This is a deliberately
+/// minimal scalar-only reader (claude skill frontmatter uses flat `key: value`
+/// pairs for these fields); it does not pull in a YAML dependency. Strips
+/// surrounding single/double quotes from values. Returns `(name, description)`,
+/// either of which may be `None` if absent.
+fn claude_parse_skill_frontmatter(contents: &str) -> (Option<String>, Option<String>) {
+    let trimmed = contents.trim_start_matches('\u{feff}');
+    let mut lines = trimmed.lines();
+    // Frontmatter must open with a `---` fence on the first non-empty line.
+    if lines.next().map(str::trim) != Some("---") {
+        return (None, None);
+    }
+
+    let mut name = None;
+    let mut description = None;
+    for line in lines {
+        let line_trimmed = line.trim_end();
+        if line_trimmed.trim() == "---" {
+            break;
+        }
+        let Some((key, value)) = line_trimmed.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().to_lowercase();
+        let value = value
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .to_string();
+        if value.is_empty() {
+            continue;
+        }
+        match key.as_str() {
+            "name" => name = Some(value),
+            "description" => description = Some(value),
+            _ => {}
+        }
+    }
+    (name, description)
+}
+
+/// Enumerate skills from a single `<base>/skills` directory, tagging each with
+/// `scope`. Each immediate subdirectory containing a `SKILL.md` is one skill;
+/// `name` defaults to the directory name when frontmatter omits it. Names
+/// already in `seen` are skipped (project shadows user, matching claude's own
+/// precedence). Missing/empty dirs contribute nothing. Appends to `out`.
+async fn claude_collect_skills_from(
+    skills_dir: &Path,
+    scope: &str,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) {
+    let Ok(mut entries) = fs::read_dir(skills_dir).await else {
+        return;
+    };
+    // Collect directory names first so the listing is deterministically ordered.
+    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        let is_dir = entry
+            .file_type()
+            .await
+            .map(|file_type| file_type.is_dir())
+            .unwrap_or(false);
+        if !is_dir {
+            continue;
+        }
+        if let Some(dir_name) = path.file_name().and_then(|name| name.to_str()) {
+            dirs.push((dir_name.to_string(), path));
+        }
+    }
+    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (dir_name, path) in dirs {
+        let skill_md = path.join("SKILL.md");
+        let Ok(contents) = fs::read_to_string(&skill_md).await else {
+            // No SKILL.md -> not a skill directory; skip.
+            continue;
+        };
+        let (fm_name, description) = claude_parse_skill_frontmatter(&contents);
+        let name = fm_name.unwrap_or(dir_name);
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        out.push(json!({
+            "name": name,
+            "description": description.map(Value::String).unwrap_or(Value::Null),
+            "path": path.to_string_lossy(),
+            "scope": scope,
+        }));
+    }
+}
+
+/// Enumerate claude skills for `cwd` from the project dir
+/// (`<cwd>/.claude/skills/`, scope "project") and the user dir
+/// (`~/.claude/skills/`, scope "user"). Project skills take precedence on a
+/// name clash (matching claude). Missing dirs yield an empty list (never an
+/// error).
+async fn claude_collect_skills(cwd: &Path) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut skills = Vec::new();
+
+    claude_collect_skills_from(
+        &cwd.join(".claude").join("skills"),
+        "project",
+        &mut seen,
+        &mut skills,
+    )
+    .await;
+
+    if let Some(home) = claude_home_dir() {
+        claude_collect_skills_from(
+            &home.join(".claude").join("skills"),
+            "user",
+            &mut seen,
+            &mut skills,
+        )
+        .await;
+    }
+
+    skills
+}
+
 /// Resolve the projects subdir for this bridge's workdir under
 /// `<projects_root>/<encoded-cwd>`, where encoded-cwd is the canonicalized
 /// absolute cwd with BOTH `/` and `.` replaced by `-` (no wrapper). Distinct
@@ -10160,6 +11007,156 @@ mod claude_cwd_encoding_tests {
         assert_eq!(parts[2].chars().next(), Some('4'));
         let variant = parts[3].chars().next().unwrap();
         assert!(matches!(variant, '8' | '9' | 'a' | 'b'));
+    }
+}
+
+#[cfg(test)]
+mod claude_config_surface_tests {
+    use super::{
+        claude_collect_mcp_servers, claude_collect_skills, claude_mcp_server_entry,
+        claude_parse_skill_frontmatter,
+    };
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "clawdex-claude-surface-{label}-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn mcp_entry_normalizes_stdio_and_remote() {
+        // stdio with explicit type + args -> command joins args; url null.
+        let stdio = claude_mcp_server_entry(
+            "fs",
+            "project",
+            &json!({ "type": "stdio", "command": "npx", "args": ["-y", "server"] }),
+        );
+        assert_eq!(stdio["name"], "fs");
+        assert_eq!(stdio["scope"], "project");
+        assert_eq!(stdio["transport"], "stdio");
+        assert_eq!(stdio["command"], "npx -y server");
+        assert!(stdio["url"].is_null());
+
+        // No explicit type but a command present -> defaults to stdio.
+        let implicit_stdio =
+            claude_mcp_server_entry("bare", "user", &json!({ "command": "/bin/srv" }));
+        assert_eq!(implicit_stdio["transport"], "stdio");
+        assert_eq!(implicit_stdio["command"], "/bin/srv");
+
+        // Remote sse -> transport sse, url surfaced, command null. Secrets
+        // (headers) are intentionally not surfaced.
+        let remote = claude_mcp_server_entry(
+            "api",
+            "user",
+            &json!({ "type": "sse", "url": "https://x/sse", "headers": { "k": "secret" } }),
+        );
+        assert_eq!(remote["transport"], "sse");
+        assert_eq!(remote["url"], "https://x/sse");
+        assert!(remote["command"].is_null());
+        assert!(remote.get("headers").is_none());
+
+        // Bare url, no type -> inferred http.
+        let inferred = claude_mcp_server_entry("h", "user", &json!({ "url": "https://x" }));
+        assert_eq!(inferred["transport"], "http");
+    }
+
+    #[tokio::test]
+    async fn collects_project_mcp_servers_from_dot_mcp_json() {
+        let cwd = scratch_dir("mcp");
+        std::fs::write(
+            cwd.join(".mcp.json"),
+            json!({
+                "mcpServers": {
+                    "beta": { "command": "b" },
+                    "alpha": { "type": "http", "url": "https://a" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let servers = claude_collect_mcp_servers(&cwd).await;
+        assert_eq!(servers.len(), 2);
+        // Deterministic sort by name -> alpha before beta.
+        assert_eq!(servers[0]["name"], "alpha");
+        assert_eq!(servers[0]["scope"], "project");
+        assert_eq!(servers[0]["transport"], "http");
+        assert_eq!(servers[1]["name"], "beta");
+        assert_eq!(servers[1]["transport"], "stdio");
+
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[tokio::test]
+    async fn missing_config_yields_empty_mcp_servers() {
+        // A cwd with no config files contributes nothing and never errors.
+        let cwd = scratch_dir("mcp-empty");
+        let servers = claude_collect_mcp_servers(&cwd).await;
+        assert!(servers.is_empty());
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn parses_skill_frontmatter() {
+        let md = "---\nname: My Skill\ndescription: \"Does a thing\"\nother: ignored\n---\nbody\n";
+        let (name, description) = claude_parse_skill_frontmatter(md);
+        assert_eq!(name.as_deref(), Some("My Skill"));
+        assert_eq!(description.as_deref(), Some("Does a thing"));
+
+        // No frontmatter fence -> nothing parsed.
+        let (none_name, none_desc) = claude_parse_skill_frontmatter("no frontmatter here");
+        assert!(none_name.is_none());
+        assert!(none_desc.is_none());
+    }
+
+    #[tokio::test]
+    async fn collects_project_skills_with_frontmatter_and_dirname_fallback() {
+        let cwd = scratch_dir("skills");
+        let skills_root = cwd.join(".claude").join("skills");
+
+        // Skill with frontmatter name/description.
+        let documented = skills_root.join("documented");
+        std::fs::create_dir_all(&documented).unwrap();
+        std::fs::write(
+            documented.join("SKILL.md"),
+            "---\nname: Documented\ndescription: A documented skill\n---\n",
+        )
+        .unwrap();
+
+        // Skill without a name in frontmatter -> falls back to dir name.
+        let bare = skills_root.join("bare-skill");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(bare.join("SKILL.md"), "no frontmatter").unwrap();
+
+        // Directory without SKILL.md -> ignored.
+        std::fs::create_dir_all(skills_root.join("not-a-skill")).unwrap();
+
+        let skills = claude_collect_skills(&cwd).await;
+        let names: Vec<&str> = skills
+            .iter()
+            .map(|skill| skill["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"bare-skill"));
+        assert!(names.contains(&"Documented"));
+        assert!(!names.contains(&"not-a-skill"));
+
+        let documented_entry = skills
+            .iter()
+            .find(|skill| skill["name"] == "Documented")
+            .unwrap();
+        assert_eq!(documented_entry["scope"], "project");
+        assert_eq!(documented_entry["description"], "A documented skill");
+
+        let _ = std::fs::remove_dir_all(&cwd);
     }
 }
 
@@ -12831,6 +13828,12 @@ async fn main() {
     let push = PushService::load(&config.workdir, project_label).await;
     push.spawn_event_loop(&hub);
 
+    // Recurring agent runs (routines): load persisted schedules and start the
+    // resilient trigger loop. Loading never blocks startup (missing/corrupt file
+    // falls back to an empty store) and the loop is detached.
+    let schedule = ScheduleService::load(&config.workdir, backend.clone(), hub.clone()).await;
+    schedule.spawn_trigger_loop();
+
     let state = Arc::new(AppState {
         config: config.clone(),
         started_at: Instant::now(),
@@ -12843,6 +13846,7 @@ async fn main() {
         updater,
         preview,
         push,
+        schedule,
     });
 
     let app = Router::new()
@@ -13688,6 +14692,21 @@ async fn handle_client_message(client_id: u64, text: String, state: &Arc<AppStat
         return;
     }
 
+    if method.starts_with("schedule/") {
+        match handle_schedule_method(method, params, state).await {
+            Ok(result) => {
+                state
+                    .hub
+                    .send_json(client_id, json!({ "id": id, "result": result }))
+                    .await;
+            }
+            Err(error) => {
+                send_rpc_error(state, client_id, id, error.code, &error.message, error.data).await;
+            }
+        }
+        return;
+    }
+
     if !is_forwarded_method(method) {
         send_rpc_error(
             state,
@@ -14469,6 +15488,87 @@ async fn handle_bridge_method(
         }
         _ => Err(BridgeError::method_not_found(&format!(
             "Unknown bridge method: {method}"
+        ))),
+    }
+}
+
+/// CRUD + run-now RPCs for recurring agent runs. Mirrors the `bridge/*` handler
+/// shape: serde camelCase in/out, `BridgeError` for failures. Firing happens in
+/// the background trigger loop, not here.
+async fn handle_schedule_method(
+    method: &str,
+    params: Option<Value>,
+    state: &Arc<AppState>,
+) -> Result<Value, BridgeError> {
+    match method {
+        "schedule/list" => Ok(json!({ "schedules": state.schedule.list().await })),
+        "schedule/create" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let name = read_string(params.get("name")).unwrap_or_default();
+            // Conservative default: a schedule created without an explicit
+            // `enabled` flag is OFF, so it never fires until the user turns it on.
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let thread_id =
+                read_string(params.get("threadId")).filter(|value| !value.trim().is_empty());
+            let engine = read_string(params.get("engine")).filter(|value| !value.trim().is_empty());
+            let cwd = read_string(params.get("cwd")).filter(|value| !value.trim().is_empty());
+            let prompt = read_string(params.get("prompt"))
+                .ok_or_else(|| BridgeError::invalid_params("prompt is required"))?;
+            let cadence: ScheduleCadence = serde_json::from_value(
+                params
+                    .get("cadence")
+                    .cloned()
+                    .ok_or_else(|| BridgeError::invalid_params("cadence is required"))?,
+            )
+            .map_err(|error| BridgeError::invalid_params(&format!("invalid cadence: {error}")))?;
+            let schedule = state
+                .schedule
+                .create(name, enabled, thread_id, engine, cwd, prompt, cadence)
+                .await
+                .map_err(|error| BridgeError::invalid_params(&error))?;
+            serde_json::to_value(json!({ "schedule": schedule }))
+                .map_err(|error| BridgeError::server(&error.to_string()))
+        }
+        "schedule/update" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = read_string(params.get("id"))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| BridgeError::invalid_params("id is required"))?;
+            let schedule = state
+                .schedule
+                .update(&id, &params)
+                .await
+                .map_err(|error| BridgeError::invalid_params(&error))?;
+            serde_json::to_value(json!({ "schedule": schedule }))
+                .map_err(|error| BridgeError::server(&error.to_string()))
+        }
+        "schedule/delete" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = read_string(params.get("id"))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| BridgeError::invalid_params("id is required"))?;
+            let removed = state.schedule.delete(&id).await;
+            Ok(json!({ "ok": true, "removed": removed }))
+        }
+        "schedule/runNow" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = read_string(params.get("id"))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| BridgeError::invalid_params("id is required"))?;
+            state
+                .schedule
+                .run_now(&id)
+                .await
+                .map_err(|error| BridgeError::server(&error))
+        }
+        _ => Err(BridgeError::method_not_found(&format!(
+            "Unknown schedule method: {method}"
         ))),
     }
 }
@@ -20219,6 +21319,138 @@ mod tests {
         assert_eq!(token_suffix(""), "");
     }
 
+    fn test_schedule(id: &str, enabled: bool, next_run_at: u64) -> Schedule {
+        Schedule {
+            id: id.to_string(),
+            name: id.to_string(),
+            enabled,
+            thread_id: Some("codex:thr_1".to_string()),
+            engine: None,
+            cwd: None,
+            prompt: "do the thing".to_string(),
+            cadence: ScheduleCadence::Interval {
+                interval_secs: 3600,
+            },
+            last_run_at: None,
+            next_run_at,
+            created_at: "2026-06-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn interval_cadence_next_run_steps_forward_and_clamps_to_minimum() {
+        let cadence = ScheduleCadence::Interval {
+            interval_secs: 3600,
+        };
+        assert_eq!(cadence.next_run_after(1_000), 1_000 + 3600);
+
+        // Sub-minimum intervals are floored so they cannot become a hot loop.
+        let tiny = ScheduleCadence::Interval { interval_secs: 1 };
+        assert_eq!(
+            tiny.next_run_after(1_000),
+            1_000 + SCHEDULE_MIN_INTERVAL_SECS
+        );
+    }
+
+    #[test]
+    fn daily_cadence_next_run_lands_on_next_occurrence_of_utc_time() {
+        // 2026-06-01T00:00:00Z is a clean UTC midnight => epoch 1_780_272_000.
+        let midnight: u64 = DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")
+            .unwrap()
+            .timestamp() as u64;
+
+        // Target 09:30 UTC. From midnight, the next fire is the same day at 09:30.
+        let cadence = ScheduleCadence::DailyAt {
+            hour: 9,
+            minute: 30,
+        };
+        let expected_same_day = midnight + 9 * 3600 + 30 * 60;
+        assert_eq!(cadence.next_run_after(midnight), expected_same_day);
+
+        // From 10:00 UTC (after the target), it must roll to the next day's 09:30.
+        let after_target = midnight + 10 * 3600;
+        assert_eq!(
+            cadence.next_run_after(after_target),
+            expected_same_day + 86_400
+        );
+
+        // Exactly at the target time counts as "already passed" => next day.
+        assert_eq!(
+            cadence.next_run_after(expected_same_day),
+            expected_same_day + 86_400
+        );
+    }
+
+    #[test]
+    fn cadence_validation_rejects_bad_specs() {
+        assert!(ScheduleCadence::Interval { interval_secs: 0 }
+            .validate()
+            .is_err());
+        assert!(ScheduleCadence::DailyAt {
+            hour: 24,
+            minute: 0
+        }
+        .validate()
+        .is_err());
+        assert!(ScheduleCadence::DailyAt {
+            hour: 9,
+            minute: 60
+        }
+        .validate()
+        .is_err());
+        assert!(ScheduleCadence::DailyAt {
+            hour: 23,
+            minute: 59
+        }
+        .validate()
+        .is_ok());
+    }
+
+    #[test]
+    fn due_schedule_ids_returns_only_enabled_and_due() {
+        let store = ScheduleStore {
+            schedules: vec![
+                // enabled + due (nextRunAt in the past)
+                test_schedule("due", true, 500),
+                // enabled but not yet due
+                test_schedule("future", true, 5_000),
+                // due but disabled => never fires
+                test_schedule("disabled", false, 500),
+                // enabled + due exactly at `now` (boundary is inclusive)
+                test_schedule("boundary", true, 1_000),
+            ],
+        };
+
+        let mut due = due_schedule_ids(&store, 1_000);
+        due.sort();
+        assert_eq!(due, vec!["boundary".to_string(), "due".to_string()]);
+    }
+
+    #[test]
+    fn schedule_serializes_camel_case_with_tagged_cadence() {
+        let schedule = test_schedule("sched-1", true, 1_780_000_000);
+        let value = serde_json::to_value(&schedule).expect("serialize schedule");
+        assert_eq!(value["threadId"], "codex:thr_1");
+        assert_eq!(value["nextRunAt"], 1_780_000_000u64);
+        assert_eq!(value["cadence"]["type"], "interval");
+        assert_eq!(value["cadence"]["intervalSecs"], 3600);
+        // None lastRunAt still serializes (default), engine/cwd are skipped.
+        assert!(value.get("engine").is_none());
+        assert!(value.get("cwd").is_none());
+
+        // DailyAt round-trips through serde with its tag.
+        let daily: ScheduleCadence =
+            serde_json::from_value(json!({ "type": "dailyAt", "hour": 9, "minute": 30 }))
+                .expect("deserialize dailyAt cadence");
+        assert_eq!(
+            daily,
+            ScheduleCadence::DailyAt {
+                hour: 9,
+                minute: 30
+            }
+        );
+    }
+
     #[test]
     fn truncate_chars_caps_and_ellipsizes() {
         assert_eq!(truncate_chars("short", 140), "short");
@@ -20561,6 +21793,7 @@ mod tests {
         ));
         let queue = BridgeQueueService::new(backend.clone(), hub.clone());
         let push = PushService::load(&config.workdir, "Clawdex".to_string()).await;
+        let schedule = ScheduleService::load(&config.workdir, backend.clone(), hub.clone()).await;
 
         Arc::new(AppState {
             config,
@@ -20574,6 +21807,7 @@ mod tests {
             updater,
             preview,
             push,
+            schedule,
         })
     }
 

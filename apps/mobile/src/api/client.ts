@@ -293,6 +293,129 @@ export interface PushDeviceInfo {
   tokenSuffix: string;
 }
 
+/**
+ * A claude MCP server as returned by `mcpServerStatus/list` (main.rs:10279,
+ * shaped by `claude_mcp_server_entry` at main.rs:10703). The bridge derives
+ * these by parsing claude's JSON config files for the request cwd; secrets
+ * (`env`/`headers`) are intentionally not surfaced. `transport` is the
+ * lowercased server type ("stdio" | "http" | "sse" | ...); `command` joins the
+ * command + args for display and is null for remote servers; `url` is set only
+ * for remote transports. `scope` is "user" | "project".
+ */
+export interface McpServerInfo {
+  name: string;
+  scope: string;
+  transport: string;
+  command: string | null;
+  url: string | null;
+}
+
+/**
+ * A claude skill as returned by `skills/list` (main.rs:10290, shaped by
+ * `claude_collect_skills_from` at main.rs:10906). Each is a `<dir>/SKILL.md`
+ * whose YAML frontmatter carries `name`/`description`; `name` falls back to the
+ * directory name and `description` is null when the frontmatter omits it.
+ * `scope` is "user" | "project" (project wins on a name clash).
+ */
+export interface SkillInfo {
+  name: string;
+  description: string | null;
+  path: string;
+  scope: string;
+}
+
+/**
+ * The `{ config: {...} }` snapshot returned by claude's read-only `config/read`
+ * (main.rs:10235). Other engines return a bare `{}` config the app reads
+ * `service_tier` from; claude enriches it with these engine-specific fields.
+ */
+export interface EngineConfig {
+  engine?: string;
+  model?: string | null;
+  permissionMode?: string;
+  cwd?: string;
+  mcpServerCount?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * How a {@link Schedule} recurs. Tagged union mirroring the bridge's
+ * `ScheduleCadence` (main.rs:1867): an `interval` fires every `intervalSecs`
+ * (clamped to the bridge minimum), a `dailyAt` fires once per day at the given
+ * UTC wall-clock `hour`/`minute`.
+ */
+export type ScheduleCadence =
+  | { type: 'interval'; intervalSecs: number }
+  | { type: 'dailyAt'; hour: number; minute: number };
+
+/**
+ * A recurring agent run as persisted by the bridge `ScheduleService`
+ * (`Schedule` at main.rs:1927, serde camelCase). A schedule targets either an
+ * existing `threadId` or describes a fresh thread to mint lazily via `engine` +
+ * `cwd`; `enabled` is opt-in (a schedule never fires unless explicitly true).
+ * `lastRunAt` is RFC3339 and null until the first fire; `nextRunAt` is epoch
+ * seconds. The bridge omits `threadId`/`engine`/`cwd` when unset.
+ */
+export interface Schedule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  threadId?: string;
+  engine?: string;
+  cwd?: string;
+  prompt: string;
+  cadence: ScheduleCadence;
+  lastRunAt: string | null;
+  nextRunAt: number;
+  createdAt: string;
+}
+
+/**
+ * Input for {@link HostBridgeApiClient.createSchedule} (`schedule/create`,
+ * main.rs:15505). `prompt` and `cadence` are required; `enabled` defaults to
+ * false bridge-side so a new schedule never fires until turned on. Supply
+ * either `threadId` (target an existing thread) or `engine` (mint a fresh
+ * thread on first fire) — the bridge rejects a schedule with neither.
+ */
+export interface CreateScheduleInput {
+  name?: string;
+  enabled?: boolean;
+  threadId?: string | null;
+  engine?: ChatEngine | string | null;
+  cwd?: string | null;
+  prompt: string;
+  cadence: ScheduleCadence;
+}
+
+/**
+ * Patch for {@link HostBridgeApiClient.updateSchedule} (`schedule/update`,
+ * main.rs:15535). Every field is optional; only the keys present are applied by
+ * the bridge (`ScheduleService::update`, main.rs:2055). Supplying a new
+ * `cadence` recomputes `nextRunAt`.
+ */
+export interface UpdateScheduleInput {
+  name?: string;
+  enabled?: boolean;
+  threadId?: string | null;
+  engine?: ChatEngine | string | null;
+  cwd?: string | null;
+  prompt?: string;
+  cadence?: ScheduleCadence;
+}
+
+/**
+ * The `schedule/fired` notification broadcast each time a schedule fires
+ * (main.rs:2215). `id` is the schedule id; `threadId` is the thread the turn
+ * started on (minted lazily for engine-targeted schedules); `firedAt` is
+ * RFC3339.
+ */
+export interface ScheduleFiredEvent {
+  id: string;
+  threadId: string;
+  turnId: string;
+  firedAt: string;
+}
+
 const CHAT_LIST_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'unknown'] as const;
 const CHAT_LIST_SOURCE_KINDS_WITH_SUBAGENTS = [
   ...CHAT_LIST_SOURCE_KINDS,
@@ -2343,6 +2466,196 @@ export class HostBridgeApiClient {
     this.rememberChat(synthetic);
     return synthetic;
   }
+
+  /**
+   * Read claude's enriched `config/read` snapshot (main.rs:10235). Returns the
+   * `{ engine, model, permissionMode, cwd, mcpServerCount }` config the bridge
+   * derives from the live session plus claude's on-disk config. Other engines
+   * return a bare `{}` config, so callers should treat every field as optional.
+   */
+  async readEngineConfig(cwd?: string): Promise<EngineConfig> {
+    const response = await this.ws.request<Record<string, unknown>>('config/read', {
+      includeLayers: false,
+      cwd: normalizeCwd(cwd) ?? null,
+    });
+    const config = toRecord(response.config) ?? {};
+    return config as EngineConfig;
+  }
+
+  /**
+   * List the MCP servers configured for `cwd` via claude's read-only
+   * `mcpServerStatus/list` (main.rs:10279). The bridge parses claude's JSON
+   * config files (no subprocess); a missing/empty config yields an empty array.
+   */
+  async listMcpServers(cwd?: string): Promise<McpServerInfo[]> {
+    const response = await this.ws.request<Record<string, unknown>>('mcpServerStatus/list', {
+      cwd: normalizeCwd(cwd) ?? null,
+    });
+    const rawServers = Array.isArray(response.servers) ? response.servers : [];
+    return rawServers
+      .map((entry) => readMcpServerInfo(entry))
+      .filter((entry): entry is McpServerInfo => entry !== null);
+  }
+
+  /**
+   * List claude skills for `cwd` via the read-only `skills/list` RPC
+   * (main.rs:10290). Enumerates `<cwd>/.claude/skills/` (scope "project") and
+   * `~/.claude/skills/` (scope "user"); missing dirs yield an empty array.
+   */
+  async listSkills(cwd?: string): Promise<SkillInfo[]> {
+    const response = await this.ws.request<Record<string, unknown>>('skills/list', {
+      cwd: normalizeCwd(cwd) ?? null,
+    });
+    const rawSkills = Array.isArray(response.skills) ? response.skills : [];
+    return rawSkills
+      .map((entry) => readSkillInfo(entry))
+      .filter((entry): entry is SkillInfo => entry !== null);
+  }
+
+  /**
+   * List every persisted recurring agent run via `schedule/list`
+   * (main.rs:15504), each typed to the {@link Schedule} model.
+   */
+  async listSchedules(): Promise<Schedule[]> {
+    const response = await this.ws.request<Record<string, unknown>>('schedule/list');
+    const rawSchedules = Array.isArray(response.schedules) ? response.schedules : [];
+    return rawSchedules
+      .map((entry) => readSchedule(entry))
+      .filter((entry): entry is Schedule => entry !== null);
+  }
+
+  /**
+   * Create a recurring agent run via `schedule/create` (main.rs:15505). `prompt`
+   * and `cadence` are required and the schedule must target either a `threadId`
+   * or an `engine`; the bridge defaults `enabled` to false so it never fires
+   * until turned on. Returns the created {@link Schedule}.
+   */
+  async createSchedule(input: CreateScheduleInput): Promise<Schedule> {
+    const prompt = input.prompt.trim();
+    if (!prompt) {
+      return Promise.reject(new Error('prompt must not be empty'));
+    }
+    const threadId = normalizeScheduleString(input.threadId);
+    const engine = normalizeScheduleString(input.engine);
+    if (!threadId && !engine) {
+      return Promise.reject(
+        new Error('schedule requires either threadId or engine')
+      );
+    }
+
+    const response = await this.ws.request<Record<string, unknown>>('schedule/create', {
+      name: input.name?.trim() ?? '',
+      enabled: input.enabled === true,
+      threadId: threadId ?? null,
+      engine: engine ?? null,
+      cwd: normalizeCwd(input.cwd) ?? null,
+      prompt,
+      cadence: input.cadence,
+    });
+    const schedule = readSchedule(response.schedule);
+    if (!schedule) {
+      throw new Error('schedule/create did not return a schedule payload');
+    }
+    return schedule;
+  }
+
+  /**
+   * Patch an existing schedule via `schedule/update` (main.rs:15535). Only the
+   * fields present in `patch` are applied; supplying a new `cadence` recomputes
+   * the next fire time bridge-side. Returns the updated {@link Schedule}.
+   */
+  async updateSchedule(id: string, patch: UpdateScheduleInput): Promise<Schedule> {
+    const scheduleId = id.trim();
+    if (!scheduleId) {
+      return Promise.reject(new Error('id must not be empty'));
+    }
+
+    const params: Record<string, unknown> = { id: scheduleId };
+    if (patch.name !== undefined) {
+      params.name = patch.name.trim();
+    }
+    if (patch.enabled !== undefined) {
+      params.enabled = patch.enabled;
+    }
+    if (patch.threadId !== undefined) {
+      params.threadId = normalizeScheduleString(patch.threadId) ?? null;
+    }
+    if (patch.engine !== undefined) {
+      params.engine = normalizeScheduleString(patch.engine) ?? null;
+    }
+    if (patch.cwd !== undefined) {
+      params.cwd = normalizeCwd(patch.cwd) ?? null;
+    }
+    if (patch.prompt !== undefined) {
+      params.prompt = patch.prompt;
+    }
+    if (patch.cadence !== undefined) {
+      params.cadence = patch.cadence;
+    }
+
+    const response = await this.ws.request<Record<string, unknown>>('schedule/update', params);
+    const schedule = readSchedule(response.schedule);
+    if (!schedule) {
+      throw new Error('schedule/update did not return a schedule payload');
+    }
+    return schedule;
+  }
+
+  /**
+   * Delete a schedule via `schedule/delete` (main.rs:15549). Resolves to
+   * whether a schedule with that id was actually removed.
+   */
+  async deleteSchedule(id: string): Promise<boolean> {
+    const scheduleId = id.trim();
+    if (!scheduleId) {
+      return Promise.reject(new Error('id must not be empty'));
+    }
+    const response = await this.ws.request<Record<string, unknown>>('schedule/delete', {
+      id: scheduleId,
+    });
+    return response.removed === true;
+  }
+
+  /**
+   * Force a schedule to fire immediately, out of band of its cadence, via
+   * `schedule/runNow` (main.rs:15558). The fire itself emits a `schedule/fired`
+   * notification (subscribe with {@link onScheduleFired}).
+   */
+  async runScheduleNow(id: string): Promise<void> {
+    const scheduleId = id.trim();
+    if (!scheduleId) {
+      return Promise.reject(new Error('id must not be empty'));
+    }
+    await this.ws.request('schedule/runNow', { id: scheduleId });
+  }
+
+  /**
+   * Subscribe to the bridge's `schedule/fired` notification (main.rs:2215),
+   * broadcast each time a schedule fires (cadence or {@link runScheduleNow}).
+   * Returns an unsubscribe function. Mirrors {@link onGitUpdated} /
+   * {@link onTerminalOutput}.
+   */
+  onScheduleFired(listener: (event: ScheduleFiredEvent) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'schedule/fired') {
+        return;
+      }
+      const params = toRecord(event.params);
+      const id = readString(params?.id);
+      const threadId = readString(params?.threadId);
+      const turnId = readString(params?.turnId);
+      const firedAt = readString(params?.firedAt);
+      if (!params || id === null || threadId === null) {
+        return;
+      }
+      listener({
+        id,
+        threadId,
+        turnId: turnId ?? '',
+        firedAt: firedAt ?? '',
+      });
+    });
+  }
 }
 
 function isSubAgentSource(sourceKind: string | undefined): boolean {
@@ -2355,6 +2668,102 @@ function normalizeCwd(cwd: string | null | undefined): string | null {
   }
   const trimmed = cwd.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+// Trim a schedule string field (threadId/engine), collapsing empty/missing
+// values to null so they serialize as `null` (the bridge filters blanks).
+function normalizeScheduleString(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function readMcpServerInfo(value: unknown): McpServerInfo | null {
+  const record = toRecord(value);
+  const name = readString(record?.name);
+  if (!record || name === null) {
+    return null;
+  }
+  return {
+    name,
+    scope: readString(record.scope) ?? '',
+    transport: readString(record.transport) ?? '',
+    command: readString(record.command),
+    url: readString(record.url),
+  };
+}
+
+function readSkillInfo(value: unknown): SkillInfo | null {
+  const record = toRecord(value);
+  const name = readString(record?.name);
+  if (!record || name === null) {
+    return null;
+  }
+  return {
+    name,
+    description: readString(record.description),
+    path: readString(record.path) ?? '',
+    scope: readString(record.scope) ?? '',
+  };
+}
+
+// Parse the bridge's `ScheduleCadence` tagged object (main.rs:1867). Unknown or
+// malformed cadences yield null so a bad entry drops out instead of crashing.
+function readScheduleCadence(value: unknown): ScheduleCadence | null {
+  const record = toRecord(value);
+  if (!record) {
+    return null;
+  }
+  const type = readString(record.type);
+  if (type === 'interval') {
+    const intervalSecs = record.intervalSecs;
+    if (typeof intervalSecs !== 'number' || !Number.isFinite(intervalSecs)) {
+      return null;
+    }
+    return { type: 'interval', intervalSecs };
+  }
+  if (type === 'dailyAt') {
+    const hour = record.hour;
+    const minute = record.minute;
+    if (
+      typeof hour !== 'number' ||
+      !Number.isFinite(hour) ||
+      typeof minute !== 'number' ||
+      !Number.isFinite(minute)
+    ) {
+      return null;
+    }
+    return { type: 'dailyAt', hour, minute };
+  }
+  return null;
+}
+
+function readSchedule(value: unknown): Schedule | null {
+  const record = toRecord(value);
+  const id = readString(record?.id);
+  if (!record || id === null) {
+    return null;
+  }
+  const cadence = readScheduleCadence(record.cadence);
+  if (!cadence) {
+    return null;
+  }
+  const nextRunAt = record.nextRunAt;
+  return {
+    id,
+    name: readString(record.name) ?? '',
+    enabled: record.enabled === true,
+    threadId: readString(record.threadId) ?? undefined,
+    engine: readString(record.engine) ?? undefined,
+    cwd: readString(record.cwd) ?? undefined,
+    prompt: readString(record.prompt) ?? '',
+    cadence,
+    lastRunAt: readString(record.lastRunAt),
+    nextRunAt: typeof nextRunAt === 'number' && Number.isFinite(nextRunAt) ? nextRunAt : 0,
+    createdAt: readString(record.createdAt) ?? '',
+  };
 }
 
 function normalizeListLimit(limit: unknown): number {

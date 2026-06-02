@@ -76,6 +76,7 @@ import {
   type OnboardingMode,
 } from './src/screens/OnboardingScreen';
 import { PrivacyScreen } from './src/screens/PrivacyScreen';
+import { SchedulesScreen } from './src/screens/SchedulesScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TerminalScreen } from './src/screens/TerminalScreen';
 import {
@@ -105,7 +106,15 @@ import {
   type DarkUiPalette,
 } from './src/theme';
 
-type AppScreen = 'Main' | 'ChatGit' | 'Browser' | 'Terminal' | 'Settings' | 'Privacy' | 'Terms';
+type AppScreen =
+  | 'Main'
+  | 'ChatGit'
+  | 'Browser'
+  | 'Terminal'
+  | 'Schedules'
+  | 'Settings'
+  | 'Privacy'
+  | 'Terms';
 type Screen = AppScreen | 'Onboarding';
 
 const DRAWER_MIN_WIDTH = 260;
@@ -1809,6 +1818,7 @@ export default function App() {
         setCurrentScreen(browserReturnScreen);
         return true;
       case 'Terminal':
+      case 'Schedules':
       case 'Settings':
         setCurrentScreen('Main');
         return true;
@@ -2003,6 +2013,15 @@ export default function App() {
       case 'Terminal':
         return (
           <TerminalScreen
+            api={activeApi}
+            ws={activeWs}
+            defaultCwd={defaultStartCwd}
+            onOpenDrawer={handleNavigationToggle}
+          />
+        );
+      case 'Schedules':
+        return (
+          <SchedulesScreen
             api={activeApi}
             ws={activeWs}
             defaultCwd={defaultStartCwd}
