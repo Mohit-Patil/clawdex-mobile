@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -54,6 +55,9 @@ export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitSc
   const [savingWorkspace, setSavingWorkspace] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [pushing, setPushing] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const [stagingPath, setStagingPath] = useState<string | null>(null);
   const [unstagingPath, setUnstagingPath] = useState<string | null>(null);
@@ -202,6 +206,40 @@ export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitSc
     }
   }, [api, refresh, requestedCwd]);
 
+  const pull = useCallback(async () => {
+    try {
+      setPulling(true);
+      const result = await api.gitPull(requestedCwd);
+      if (!result.pulled) {
+        setError(result.stderr || result.stdout || 'Pull failed.');
+      } else {
+        setError(null);
+      }
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPulling(false);
+    }
+  }, [api, refresh, requestedCwd]);
+
+  const fetchRemote = useCallback(async () => {
+    try {
+      setFetching(true);
+      const result = await api.gitFetch(requestedCwd);
+      if (!result.fetched) {
+        setError(result.stderr || result.stdout || 'Fetch failed.');
+      } else {
+        setError(null);
+      }
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setFetching(false);
+    }
+  }, [api, refresh, requestedCwd]);
+
   const openBranchPanel = useCallback(() => {
     setBranchPanelOpen((current) => {
       const nextOpen = !current;
@@ -303,6 +341,57 @@ export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitSc
       }
     },
     [api, refresh, requestedCwd]
+  );
+
+  const restoreFile = useCallback(
+    async (path: string) => {
+      if (!path.trim()) {
+        return;
+      }
+
+      try {
+        setRestoringPath(path);
+        const result = await api.gitRestore({
+          path,
+          cwd: requestedCwd,
+        });
+        if (!result.restored) {
+          setError(result.stderr || result.stdout || `Failed to discard ${path}.`);
+        } else {
+          setError(null);
+        }
+        await refresh();
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setRestoringPath((current) => (current === path ? null : current));
+      }
+    },
+    [api, refresh, requestedCwd]
+  );
+
+  const confirmRestoreFile = useCallback(
+    (path: string, untracked: boolean) => {
+      if (!path.trim()) {
+        return;
+      }
+
+      Alert.alert(
+        untracked ? 'Delete untracked file?' : 'Discard changes?',
+        untracked
+          ? `${path} is untracked and will be permanently deleted. This cannot be undone.`
+          : `All changes to ${path} will be reverted to HEAD. This cannot be undone.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: untracked ? 'Delete' : 'Discard',
+            style: 'destructive',
+            onPress: () => void restoreFile(path),
+          },
+        ]
+      );
+    },
+    [restoreFile]
   );
 
   const stageAll = useCallback(async () => {
@@ -424,6 +513,7 @@ export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitSc
   const showPushAction = canPush || canPublishBranch;
   const commitButtonDisabled = committing || !commitMessage.trim() || !hasStagedFiles;
   const pushButtonDisabled = pushing || committing || loading;
+  const syncActionsDisabled = pulling || fetching || pushing || committing || loading;
   const upstreamDisplay = upstreamBranch ?? (canPublishBranch ? 'Not published' : null);
   const syncDisplay = formatSyncDisplay(aheadCount, behindCount);
   const reviewTitle = status?.clean
@@ -1037,6 +1127,45 @@ export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitSc
               </Pressable>
             ) : null}
 
+            <View style={styles.syncActionRow}>
+              <Pressable
+                onPress={() => void pull()}
+                disabled={syncActionsDisabled}
+                style={({ pressed }) => [
+                  styles.syncActionBtn,
+                  pressed && styles.actionBtnPressed,
+                  syncActionsDisabled && styles.actionBtnDisabled,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.syncActionText,
+                    syncActionsDisabled && styles.actionBtnTextDisabled,
+                  ]}
+                >
+                  {pulling ? 'Pulling...' : 'Pull'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void fetchRemote()}
+                disabled={syncActionsDisabled}
+                style={({ pressed }) => [
+                  styles.syncActionBtn,
+                  pressed && styles.actionBtnPressed,
+                  syncActionsDisabled && styles.actionBtnDisabled,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.syncActionText,
+                    syncActionsDisabled && styles.actionBtnTextDisabled,
+                  ]}
+                >
+                  {fetching ? 'Fetching...' : 'Fetch'}
+                </Text>
+              </Pressable>
+            </View>
+
             <Text style={styles.sectionLabel}>Recent commits</Text>
             <View style={styles.card}>
               {history.length === 0 ? (
@@ -1205,6 +1334,45 @@ export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitSc
                               </Text>
                             </Pressable>
                           ) : null}
+                          <Pressable
+                            onPress={() =>
+                              confirmRestoreFile(entry.stagePath, entry.untracked)
+                            }
+                            disabled={
+                              loading ||
+                              committing ||
+                              pushing ||
+                              stagingAll ||
+                              unstagingAll ||
+                              restoringPath === entry.stagePath ||
+                              stagingPath === entry.stagePath ||
+                              unstagingPath === entry.stagePath
+                            }
+                            style={({ pressed }) => [
+                              styles.fileActionBtn,
+                              styles.fileActionBtnDiscard,
+                              pressed && styles.fileActionBtnPressed,
+                              (loading ||
+                                committing ||
+                                pushing ||
+                                stagingAll ||
+                                unstagingAll ||
+                                restoringPath === entry.stagePath ||
+                                stagingPath === entry.stagePath ||
+                                unstagingPath === entry.stagePath) &&
+                                styles.fileActionBtnDisabled,
+                            ]}
+                          >
+                            <Text style={[styles.fileActionText, styles.fileActionTextDiscard]}>
+                              {restoringPath === entry.stagePath
+                                ? entry.untracked
+                                  ? 'Deleting...'
+                                  : 'Discarding...'
+                                : entry.untracked
+                                  ? 'Delete'
+                                  : 'Discard'}
+                            </Text>
+                          </Pressable>
                         </View>
                       </View>
                     ))}
@@ -1759,6 +1927,25 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
   pushBtn: {
     marginTop: theme.spacing.xs,
   },
+  syncActionRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.sm,
+  },
+  syncActionBtn: {
+    flex: 1,
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.bgInput,
+    paddingVertical: theme.spacing.md,
+    alignItems: 'center',
+  },
+  syncActionText: {
+    ...theme.typography.headline,
+    color: theme.colors.textPrimary,
+    fontSize: 15,
+  },
   actionBtnText: {
     ...theme.typography.headline,
     color: theme.colors.accentText,
@@ -1984,6 +2171,13 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
     ...theme.typography.caption,
     color: theme.colors.textPrimary,
     fontWeight: '600',
+  },
+  fileActionBtnDiscard: {
+    borderColor: theme.colors.errorBorder,
+    backgroundColor: theme.colors.errorBg,
+  },
+  fileActionTextDiscard: {
+    color: theme.colors.error,
   },
   bulkActionBtn: {
     borderRadius: theme.radius.sm,

@@ -173,6 +173,36 @@ interface CursorCredentialStatusResponse {
 type AppServerThreadSetNameResponse = Record<string, never>;
 
 /**
+ * Response shapes for the git pull/fetch/restore RPCs added to the bridge
+ * (`bridge/git/pull`, `bridge/git/fetch`, `bridge/git/restore` in main.rs).
+ * They mirror the wire shapes of `GitPushResponse`/`GitUnstageResponse`.
+ */
+interface GitPullResponse {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  pulled: boolean;
+  cwd?: string;
+}
+
+interface GitFetchResponse {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  fetched: boolean;
+  cwd?: string;
+}
+
+interface GitRestoreResponse {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  restored: boolean;
+  path: string;
+  cwd?: string;
+}
+
+/**
  * A push device as returned by `bridge/push/list` (main.rs:862-879). The bridge
  * deliberately withholds the full Expo token, exposing only a short
  * `tokenSuffix` for display/identification.
@@ -1803,6 +1833,32 @@ export class HostBridgeApiClient {
     const normalizedCwd = normalizeCwd(cwd);
     return this.ws.request<GitPushResponse>('bridge/git/push', {
       cwd: normalizedCwd ?? null,
+    });
+  }
+
+  gitPull(cwd?: string): Promise<GitPullResponse> {
+    const normalizedCwd = normalizeCwd(cwd);
+    return this.ws.request<GitPullResponse>('bridge/git/pull', {
+      cwd: normalizedCwd ?? null,
+    });
+  }
+
+  gitFetch(cwd?: string): Promise<GitFetchResponse> {
+    const normalizedCwd = normalizeCwd(cwd);
+    return this.ws.request<GitFetchResponse>('bridge/git/fetch', {
+      cwd: normalizedCwd ?? null,
+    });
+  }
+
+  gitRestore(body: GitFileRequest): Promise<GitRestoreResponse> {
+    const path = body.path.trim();
+    if (!path) {
+      return Promise.reject(new Error('path must not be empty'));
+    }
+
+    return this.ws.request<GitRestoreResponse>('bridge/git/restore', {
+      path,
+      cwd: normalizeCwd(body.cwd) ?? null,
     });
   }
 

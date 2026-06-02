@@ -684,6 +684,234 @@ async fn configure_git_credential_store(
     Ok(())
 }
 
+// ---- Network git operations (pull / fetch / per-file restore) --------------
+//
+// `GitService` (services/git.rs) owns the non-network git porcelain, but the
+// network mutations live here next to the credential-store setup they depend
+// on: `configure_git_credential_store` registers a global `credential.helper`
+// (x-access-token over https://github.com), so plain `git pull` / `git fetch`
+// pick the injected GitHub token up automatically — no per-op credential
+// plumbing required (same as `clone_repo` / `push`). These run git through the
+// shared `state.terminal.execute_binary` helper, mirroring the `-C <repo>`
+// invocation style the rest of the git ops use.
+
+/// Resolve a request `cwd` to an absolute repository path, enforcing the same
+/// BRIDGE_WORKDIR containment rule `GitService::resolve_repo_path` applies (the
+/// git.rs resolver is private, so we mirror it here for the network ops).
+fn resolve_git_repo_path(
+    state: &Arc<AppState>,
+    raw_cwd: Option<&str>,
+) -> Result<PathBuf, BridgeError> {
+    let root = &state.config.workdir;
+    let normalized_root = normalize_path(root);
+    let requested = match raw_cwd {
+        Some(raw) if !raw.trim().is_empty() => {
+            let path = PathBuf::from(raw);
+            if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            }
+        }
+        _ => root.to_path_buf(),
+    };
+
+    let normalized = normalize_path(&requested);
+    if !state.config.allow_outside_root_cwd && !normalized.starts_with(&normalized_root) {
+        return Err(BridgeError::invalid_params(
+            "cwd must stay within BRIDGE_WORKDIR",
+        ));
+    }
+
+    Ok(normalized)
+}
+
+/// Resolve a request `path` to a repo-relative path, rejecting absolutes and
+/// any path that escapes the repository root (mirrors git.rs's private
+/// `resolve_repo_relative_path`).
+fn resolve_git_repo_relative_path(raw_path: &str, repo_path: &Path) -> Result<String, BridgeError> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(BridgeError::invalid_params("path must not be empty"));
+    }
+
+    let requested = PathBuf::from(trimmed);
+    if requested.is_absolute() {
+        return Err(BridgeError::invalid_params(
+            "path must be relative to repository",
+        ));
+    }
+
+    let normalized_repo = normalize_path(repo_path);
+    let normalized_target = normalize_path(&repo_path.join(&requested));
+    if !normalized_target.starts_with(&normalized_repo) {
+        return Err(BridgeError::invalid_params(
+            "path must stay within repository root",
+        ));
+    }
+
+    let relative = normalized_target
+        .strip_prefix(&normalized_repo)
+        .map_err(|_| BridgeError::invalid_params("path must stay within repository root"))?;
+    if relative.as_os_str().is_empty() {
+        return Err(BridgeError::invalid_params("path must point to a file"));
+    }
+
+    Ok(relative.to_string_lossy().to_string())
+}
+
+/// `git -C <repo> pull --ff-only` on the current branch. Credentials flow from
+/// the global credential.helper configured at startup.
+async fn git_pull_current_branch(
+    state: &Arc<AppState>,
+    raw_cwd: Option<&str>,
+) -> Result<GitPullResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, raw_cwd)?;
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "pull".to_string(),
+        "--ff-only".to_string(),
+    ];
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.clone(), Some(120_000))
+        .await?;
+
+    Ok(GitPullResponse {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        pulled: result.code == Some(0),
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
+/// `git -C <repo> fetch --all --prune`. Credentials flow from the global
+/// credential.helper configured at startup.
+async fn git_fetch_all(
+    state: &Arc<AppState>,
+    raw_cwd: Option<&str>,
+) -> Result<GitFetchResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, raw_cwd)?;
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "fetch".to_string(),
+        "--all".to_string(),
+        "--prune".to_string(),
+    ];
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.clone(), Some(120_000))
+        .await?;
+
+    Ok(GitFetchResponse {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        fetched: result.code == Some(0),
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
+/// Discard a single file's working-tree changes. Tracked files are reverted with
+/// `git restore --source=HEAD --staged --worktree -- <path>` (drops both the
+/// staged and unstaged edits back to HEAD); a path that git reports as untracked
+/// is deleted from the worktree with `git clean -f -- <path>` instead, since
+/// `restore` cannot revert a file that has no committed/index version.
+async fn git_restore_file(
+    state: &Arc<AppState>,
+    path: &str,
+    raw_cwd: Option<&str>,
+) -> Result<GitRestoreResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, raw_cwd)?;
+    let relative_path = resolve_git_repo_relative_path(path, &repo_path)?;
+
+    let is_untracked = git_path_is_untracked(state, &repo_path, &relative_path).await?;
+
+    let args = if is_untracked {
+        vec![
+            "-C".to_string(),
+            repo_path.to_string_lossy().to_string(),
+            "clean".to_string(),
+            "-f".to_string(),
+            "--".to_string(),
+            relative_path.clone(),
+        ]
+    } else {
+        vec![
+            "-C".to_string(),
+            repo_path.to_string_lossy().to_string(),
+            "restore".to_string(),
+            "--source=HEAD".to_string(),
+            "--staged".to_string(),
+            "--worktree".to_string(),
+            "--".to_string(),
+            relative_path.clone(),
+        ]
+    };
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.clone(), None)
+        .await?;
+
+    Ok(GitRestoreResponse {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        restored: result.code == Some(0),
+        path: relative_path,
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
+/// Determine whether `relative_path` is untracked (`??` in porcelain output) so
+/// `git_restore_file` can pick `clean` over `restore`.
+async fn git_path_is_untracked(
+    state: &Arc<AppState>,
+    repo_path: &Path,
+    relative_path: &str,
+) -> Result<bool, BridgeError> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "status".to_string(),
+        "--porcelain=v1".to_string(),
+        "-uall".to_string(),
+        "-z".to_string(),
+        "--".to_string(),
+        relative_path.to_string(),
+    ];
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await?;
+
+    if result.code != Some(0) {
+        return Err(BridgeError::server(
+            &(if !result.stderr.is_empty() {
+                result.stderr
+            } else if !result.stdout.is_empty() {
+                result.stdout
+            } else {
+                "git status for restore target failed".to_string()
+            }),
+        ));
+    }
+
+    let untracked = result
+        .stdout
+        .split('\0')
+        .filter(|token| !token.is_empty())
+        .any(|token| token.starts_with("?? "));
+    Ok(untracked)
+}
+
 // ---- Push notifications ----------------------------------------------------
 //
 // The mobile app can only run JavaScript (and therefore keep its WebSocket
@@ -7512,6 +7740,17 @@ struct ClaudeSession {
     /// records what the running process is using so start_turn can detect a
     /// mismatch and respawn.
     effort: Option<String>,
+    /// The `--permission-mode` value the live child was spawned with (one of
+    /// "default" / "plan"). `--permission-mode` is a spawn-time flag, so changing
+    /// the requested collaboration mode (plan vs default/ask) requires respawning
+    /// the child -- this records what the running process is using so start_turn
+    /// can detect a mismatch and respawn (mirroring the `effort` precedent).
+    permission_mode: String,
+    /// The model id reported on the most recent `system/init` line (e.g.
+    /// `claude-opus-4-8[1m]`). Used to derive the context window for token/context
+    /// metering when claude does not carry one in the stream. `None` until the
+    /// first init line is seen.
+    model: std::sync::Mutex<Option<String>>,
     /// Unix-seconds timestamp of the last time this session was used to start a
     /// turn. Used to pick the least-recently-active IDLE session to evict when
     /// the concurrent-process cap is hit (see `spawn_session_mode`). Updated on
@@ -7541,6 +7780,48 @@ fn claude_normalize_effort(effort: Option<&str>) -> Option<String> {
         "xhigh" => Some("xhigh".to_string()),
         "max" => Some("xhigh".to_string()),
         _ => None,
+    }
+}
+
+/// Map a turn's requested collaboration mode to the `--permission-mode` value
+/// claude is spawned with. The mobile app attaches `collaborationMode` to every
+/// turn as `{ mode: "plan" | "default" | "ask", settings: {...} }`. claude's
+/// headless `--permission-mode` flag accepts `plan` (read-only planning; edits
+/// blocked) and `default` (the gated-approval mode the bridge already drives via
+/// `--permission-prompt-tool stdio`). claude has no distinct "ask" headless
+/// mode, so "ask" -- like "default" and any unknown/absent value -- maps to
+/// `default`. Returns a value safe to pass to `--permission-mode`.
+fn claude_permission_mode_for_collaboration(mode: Option<&str>) -> String {
+    match mode.map(|value| value.trim().to_lowercase()).as_deref() {
+        Some("plan") => "plan".to_string(),
+        _ => "default".to_string(),
+    }
+}
+
+/// Read the collaboration mode (`collaborationMode.mode`) from a turn's params.
+/// Tolerates either the object shape the app sends (`{ mode, settings }`) or a
+/// bare string, and returns `None` when absent so callers fall back to default.
+fn claude_collaboration_mode_from_params(
+    params_object: &serde_json::Map<String, Value>,
+) -> Option<String> {
+    let value = params_object.get("collaborationMode")?;
+    match value {
+        Value::String(mode) => Some(mode.clone()),
+        Value::Object(object) => read_string(object.get("mode")),
+        _ => None,
+    }
+}
+
+/// Best-effort context-window (max input tokens) for a claude model id as
+/// reported on the `system/init` line. claude appends a `[1m]` suffix to the
+/// model id when the 1M-token context variant is active (e.g.
+/// `claude-opus-4-8[1m]`); everything else uses the standard 200k window. Used
+/// to derive `modelContextWindow` for token/context metering when the stream
+/// itself does not carry a window.
+fn claude_model_context_window(model: Option<&str>) -> u64 {
+    match model {
+        Some(id) if id.contains("[1m]") || id.contains("[1M]") => 1_000_000,
+        _ => 200_000,
     }
 }
 
@@ -7728,6 +8009,7 @@ impl ClaudeCodeBackend {
         session_id: &str,
         resume: bool,
         effort: Option<&str>,
+        permission_mode: &str,
     ) -> Result<Arc<ClaudeSession>, String> {
         {
             let sessions = self.sessions.read().await;
@@ -7743,7 +8025,7 @@ impl ClaudeCodeBackend {
         } else {
             ClaudeSpawnMode::New(session_id.to_string())
         };
-        self.spawn_session_mode(mode, effort).await
+        self.spawn_session_mode(mode, effort, permission_mode).await
     }
 
     /// Pick the least-recently-active IDLE session to evict so a new spawn can
@@ -7791,6 +8073,7 @@ impl ClaudeCodeBackend {
         self: &Arc<Self>,
         mode: ClaudeSpawnMode,
         effort: Option<&str>,
+        permission_mode: &str,
     ) -> Result<Arc<ClaudeSession>, String> {
         // Enforce the concurrent-process cap, but LRU-evict an IDLE session to
         // make room rather than failing outright. Only when EVERY live session
@@ -7849,8 +8132,15 @@ impl ClaudeCodeBackend {
             .arg("stream-json")
             .arg("--verbose")
             .arg("--include-partial-messages")
+            // `--permission-mode` selects the collaboration mode for this child:
+            // "default" is the gated-approval mode (every not-pre-approved tool
+            // prompts via the stdio channel below); "plan" is read-only planning
+            // (edits/execution blocked until the user accepts a plan). The value
+            // is derived from the turn's requested collaborationMode; a change
+            // mid-session triggers a respawn (see start_turn), exactly like the
+            // `--effort` flag, since `--permission-mode` is spawn-time only.
             .arg("--permission-mode")
-            .arg("default")
+            .arg(permission_mode)
             // Route tool-permission prompts over the SDK control protocol's
             // stdin/stdout channel. WITHOUT this flag, claude in
             // `--permission-mode default` only prompts for tools NOT already
@@ -7944,6 +8234,8 @@ impl ClaudeCodeBackend {
             child: Mutex::new(child),
             writer: Mutex::new(stdin),
             effort: normalized_effort,
+            permission_mode: permission_mode.to_string(),
+            model: std::sync::Mutex::new(None),
             last_active: AtomicI64::new(now_unix_sec() as i64),
         });
 
@@ -7965,6 +8257,7 @@ impl ClaudeCodeBackend {
         self: &Arc<Self>,
         session_id: &str,
         effort: Option<&str>,
+        permission_mode: &str,
     ) -> Result<Arc<ClaudeSession>, String> {
         if let Some(existing) = self.sessions.read().await.get(session_id) {
             return Ok(existing.clone());
@@ -7989,7 +8282,7 @@ impl ClaudeCodeBackend {
         } else {
             ClaudeSpawnMode::New(session_id.to_string())
         };
-        self.spawn_session_mode(mode, effort).await
+        self.spawn_session_mode(mode, effort, permission_mode).await
     }
 
     fn spawn_stdout_loop_from(
@@ -8131,13 +8424,31 @@ impl ClaudeCodeBackend {
             return;
         };
         match event_type {
-            "system" => {} // init: tools/model captured implicitly; thread idle.
+            // init: capture the model id (for context-window derivation in token
+            // metering); tools are captured implicitly; thread stays idle.
+            "system" => self.handle_system(session_id, &event).await,
             "assistant" => self.handle_assistant(session_id, &event).await,
             "user" => self.handle_user(session_id, &event).await,
             "stream_event" => self.handle_stream_event(session_id, &event).await,
             "control_request" => self.handle_control_request(session_id, &event).await,
             "result" => self.handle_result(session_id, &event).await,
             _ => {}
+        }
+    }
+
+    /// Record the model id from a `system/init` line onto the live session so the
+    /// context window can be derived for token/context metering. Only the `init`
+    /// subtype carries a `model`; other system subtypes (e.g. status updates) are
+    /// ignored. claude re-emits init on every user turn, so this stays current
+    /// if the model is switched mid-session.
+    async fn handle_system(&self, session_id: &str, event: &Value) {
+        let Some(model) = read_string(event.get("model")) else {
+            return;
+        };
+        if let Some(session) = self.sessions.read().await.get(session_id).cloned() {
+            if let Ok(mut slot) = session.model.lock() {
+                *slot = Some(model);
+            }
         }
     }
 
@@ -8224,6 +8535,12 @@ impl ClaudeCodeBackend {
         self.ensure_turn_started(session_id).await;
         let thread_id = Self::thread_id_for(session_id);
         let message = event.get("message");
+        // Each assistant message carries an incremental `usage` snapshot; surface
+        // it as a live token/context-metering update so the meter advances during
+        // the turn (the result line later emits the authoritative final total).
+        if let Some(usage) = message.and_then(|message| message.get("usage")) {
+            self.broadcast_token_usage(session_id, usage).await;
+        }
         let message_id = message.and_then(|message| read_string(message.get("id")));
         let Some(content) = message
             .and_then(|message| message.get("content"))
@@ -8581,7 +8898,72 @@ impl ClaudeCodeBackend {
         }
     }
 
-    async fn handle_result(&self, session_id: &str, _event: &Value) {
+    /// Parse a claude stream-json `usage` object into the total context tokens it
+    /// represents. claude reports `input_tokens` EXCLUSIVE of cached tokens, so
+    /// the true input context size is input + cache_read + cache_creation; adding
+    /// output_tokens yields the full tokens this turn occupied. Returns `None`
+    /// when no token field is present (so callers skip emitting a usage event).
+    fn claude_usage_total_tokens(usage: &Value) -> Option<u64> {
+        let field = |name: &str| usage.get(name).and_then(Value::as_u64);
+        let input = field("input_tokens");
+        let cache_read = field("cache_read_input_tokens");
+        let cache_creation = field("cache_creation_input_tokens");
+        let output = field("output_tokens");
+        // Require at least one token field; an all-absent usage object is noise.
+        if input.is_none() && cache_read.is_none() && cache_creation.is_none() && output.is_none() {
+            return None;
+        }
+        Some(
+            input.unwrap_or(0)
+                + cache_read.unwrap_or(0)
+                + cache_creation.unwrap_or(0)
+                + output.unwrap_or(0),
+        )
+    }
+
+    /// Broadcast a `thread/tokenUsage/updated` notification derived from a claude
+    /// `usage` object. The param shape matches what the mobile context-metering
+    /// render path reads (MainScreen `readThreadContextUsage`): a `tokenUsage`
+    /// object carrying `total.totalTokens`, `last.totalTokens`, and
+    /// `modelContextWindow` (the latter derived from the session's model id, with
+    /// `model_context_window` mirrored at top level for the alternate key path).
+    /// No-ops when the usage object has no token fields.
+    async fn broadcast_token_usage(&self, session_id: &str, usage: &Value) {
+        let Some(total_tokens) = Self::claude_usage_total_tokens(usage) else {
+            return;
+        };
+        let model = self
+            .sessions
+            .read()
+            .await
+            .get(session_id)
+            .and_then(|session| session.model.lock().ok().and_then(|slot| slot.clone()));
+        let context_window = claude_model_context_window(model.as_deref());
+        let thread_id = Self::thread_id_for(session_id);
+        self.broadcast_json_notification(
+            "thread/tokenUsage/updated",
+            json!({
+                "threadId": thread_id,
+                "modelContextWindow": context_window,
+                "model_context_window": context_window,
+                "tokenUsage": {
+                    "total": { "totalTokens": total_tokens },
+                    "last": { "totalTokens": total_tokens },
+                    "modelContextWindow": context_window,
+                },
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_result(&self, session_id: &str, event: &Value) {
+        // Emit token/context metering from the result's authoritative cumulative
+        // usage before closing out the turn (the mobile context meter reads
+        // thread/tokenUsage/updated). claude carries `usage` on the result line.
+        if let Some(usage) = event.get("usage") {
+            self.broadcast_token_usage(session_id, usage).await;
+        }
+
         let thread_id = Self::thread_id_for(session_id);
         let turn_id = self.active_turns.write().await.remove(session_id);
         // Reset per-turn streamed-item tracking so the next turn re-opens bubbles.
@@ -8668,6 +9050,17 @@ impl ClaudeCodeBackend {
             "thread/name/set" => self.set_thread_name(params).await,
             "thread/fork" => self.fork_thread(params).await,
             "review/start" => Err("review/start is not supported for claude threads".to_string()),
+            // Compaction is unavailable in claude's headless stream-json mode:
+            // the `/compact` slash command exists only in the interactive UI, and
+            // the SDK control protocol's headless print loop rejects a `compact`
+            // control_request with "Unsupported control request subtype: compact"
+            // (verified live against claude 2.1.160). The mobile app already gates
+            // /compact off for Claude chats (supportsCompaction = engine !==
+            // 'claude'); this arm makes the limitation explicit rather than
+            // faking a no-op. Auto-compaction still runs inside claude itself.
+            "thread/compact/start" => {
+                Err("thread/compact/start is not supported for claude threads".to_string())
+            }
             "turn/start" => self.start_turn(params).await,
             "turn/steer" => self.steer_turn(params).await,
             "turn/interrupt" => self.interrupt_turn(params).await,
@@ -8793,10 +9186,20 @@ impl ClaudeCodeBackend {
                     .or_else(|| read_string(object.get("reasoningEffort")))
             });
         let effort = claude_normalize_effort(requested_effort.as_deref());
+        // Honor a collaboration mode supplied at thread/start (the app usually
+        // attaches it per-turn, but a missing value here is harmless -- the first
+        // turn respawns if its requested mode differs from the spawned child's).
+        let permission_mode = claude_permission_mode_for_collaboration(
+            params
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(claude_collaboration_mode_from_params)
+                .as_deref(),
+        );
         // Spawn the child eagerly so the session is live and ready for the first
         // turn. claude echoes the session id on system/init; we keep the id we
         // requested via --session-id (claude honors it for fresh sessions).
-        self.spawn_session(&session_id, false, effort.as_deref())
+        self.spawn_session(&session_id, false, effort.as_deref(), &permission_mode)
             .await?;
 
         let thread = json!({
@@ -8860,6 +9263,9 @@ impl ClaudeCodeBackend {
                 // Fork without a specific effort; the first turn on the new
                 // thread will respawn at the requested effort if it differs.
                 None,
+                // Likewise spawn in the default collaboration mode; the first
+                // turn respawns into plan mode if the requested mode differs.
+                &claude_permission_mode_for_collaboration(None),
             )
             .await?;
         let new_session_id = session.session_id.clone();
@@ -8953,33 +9359,48 @@ impl ClaudeCodeBackend {
             return Err("turn/start requires non-empty input".to_string());
         }
 
-        // claude's `--effort` is a spawn-time flag, so a change in requested
-        // effort requires respawning the (long-lived) child. Resolve the desired
-        // effort, then pick the live session strategy:
-        //   * no live session -> spawn/resume WITH the requested effort.
-        //   * live session whose effort differs -> respawn it via --resume so the
-        //     conversation is reopened under the SAME session id at the new
-        //     effort (gracefully terminating the old child first).
-        //   * live session whose effort matches -> reuse as-is.
+        // Both claude's `--effort` and `--permission-mode` are spawn-time flags,
+        // so a change in EITHER the requested reasoning effort OR the requested
+        // collaboration mode (plan vs default/ask) requires respawning the
+        // (long-lived) child. Resolve both desired values, then pick the live
+        // session strategy:
+        //   * no live session -> spawn/resume WITH the requested effort+mode.
+        //   * live session whose effort OR permission mode differs -> respawn it
+        //     via --resume so the conversation is reopened under the SAME session
+        //     id at the new effort+mode (gracefully terminating the old child).
+        //   * live session whose effort AND permission mode both match -> reuse.
         let requested_effort = claude_normalize_effort(
             read_string(params_object.get("effort"))
                 .or_else(|| read_string(params_object.get("reasoningEffort")))
                 .as_deref(),
         );
+        let requested_permission_mode = claude_permission_mode_for_collaboration(
+            claude_collaboration_mode_from_params(params_object).as_deref(),
+        );
 
         let existing = self.sessions.read().await.get(&session_id).cloned();
         let session = match existing {
             None => {
-                // Not live; spawn/resume with the requested effort.
-                self.ensure_session(&session_id, requested_effort.as_deref())
-                    .await?
+                // Not live; spawn/resume with the requested effort+mode.
+                self.ensure_session(
+                    &session_id,
+                    requested_effort.as_deref(),
+                    &requested_permission_mode,
+                )
+                .await?
             }
-            Some(existing) if existing.effort == requested_effort => existing,
+            Some(existing)
+                if existing.effort == requested_effort
+                    && existing.permission_mode == requested_permission_mode =>
+            {
+                existing
+            }
             Some(existing) => {
-                // Effort changed: tear down the live child and respawn the SAME
-                // session id at the new effort. Reuse spawn_session_mode so every
-                // other flag (permission-prompt-tool, model, add-dir,
-                // process-group) stays identical to a normal spawn.
+                // Effort and/or collaboration mode changed: tear down the live
+                // child and respawn the SAME session id at the new effort+mode.
+                // Reuse spawn_session_mode so every other flag
+                // (permission-prompt-tool, model, add-dir, process-group) stays
+                // identical to a normal spawn.
                 //
                 // Pick the spawn mode by whether claude has persisted a
                 // conversation for this id yet. A child spawned by thread/start
@@ -8988,10 +9409,10 @@ impl ClaudeCodeBackend {
                 // against that empty session fails ("No conversation found with
                 // session ID") and the turn produces no output. So:
                 //   * no session file yet -> respawn as New(<same id>): a fresh
-                //     `--session-id <id> --effort <level>` session keeps the id
-                //     and there is no conversation to lose.
+                //     `--session-id <id> --effort <level> --permission-mode <m>`
+                //     session keeps the id and there is no conversation to lose.
                 //   * session file exists -> --resume to preserve the
-                //     conversation at the new effort.
+                //     conversation at the new effort+mode.
                 let has_conversation = tokio::fs::metadata(self.session_file_path(&session_id))
                     .await
                     .is_ok();
@@ -9005,8 +9426,12 @@ impl ClaudeCodeBackend {
                 } else {
                     ClaudeSpawnMode::New(session_id.clone())
                 };
-                self.spawn_session_mode(mode, requested_effort.as_deref())
-                    .await?
+                self.spawn_session_mode(
+                    mode,
+                    requested_effort.as_deref(),
+                    &requested_permission_mode,
+                )
+                .await?
             }
         };
         // Stamp the session as just-used so LRU eviction never targets a session
@@ -11424,6 +11849,35 @@ struct GitPushResponse {
     cwd: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GitPullResponse {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    pulled: bool,
+    cwd: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GitFetchResponse {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    fetched: bool,
+    cwd: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitRestoreResponse {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    restored: bool,
+    path: String,
+    cwd: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GitQueryRequest {
@@ -13374,6 +13828,76 @@ async fn handle_bridge_method(
             }
 
             Ok(push_value)
+        }
+        "bridge/git/pull" => {
+            let request: GitQueryRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let pull = git_pull_current_branch(state, request.cwd.as_deref()).await?;
+            let pull_value = serde_json::to_value(&pull)
+                .map_err(|error| BridgeError::server(&error.to_string()))?;
+
+            if pull.pulled {
+                if let Ok(status) = state.git.get_status(request.cwd.as_deref()).await {
+                    let status_value = serde_json::to_value(status)
+                        .map_err(|error| BridgeError::server(&error.to_string()))?;
+                    state
+                        .hub
+                        .broadcast_notification("bridge/git/updated", status_value)
+                        .await;
+                }
+            }
+
+            Ok(pull_value)
+        }
+        "bridge/git/fetch" => {
+            let request: GitQueryRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let fetch = git_fetch_all(state, request.cwd.as_deref()).await?;
+            let fetch_value = serde_json::to_value(&fetch)
+                .map_err(|error| BridgeError::server(&error.to_string()))?;
+
+            if fetch.fetched {
+                if let Ok(status) = state.git.get_status(request.cwd.as_deref()).await {
+                    let status_value = serde_json::to_value(status)
+                        .map_err(|error| BridgeError::server(&error.to_string()))?;
+                    state
+                        .hub
+                        .broadcast_notification("bridge/git/updated", status_value)
+                        .await;
+                }
+            }
+
+            Ok(fetch_value)
+        }
+        "bridge/git/restore" => {
+            let request: GitFileRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+            let GitFileRequest { path, cwd } = request;
+            if path.trim().is_empty() {
+                return Err(BridgeError::invalid_params("path must not be empty"));
+            }
+
+            let restored = git_restore_file(state, &path, cwd.as_deref()).await?;
+            let restored_value = serde_json::to_value(&restored)
+                .map_err(|error| BridgeError::server(&error.to_string()))?;
+
+            if restored.restored {
+                if let Ok(status) = state.git.get_status(cwd.as_deref()).await {
+                    let status_value = serde_json::to_value(status)
+                        .map_err(|error| BridgeError::server(&error.to_string()))?;
+                    state
+                        .hub
+                        .broadcast_notification("bridge/git/updated", status_value)
+                        .await;
+                }
+            }
+
+            Ok(restored_value)
         }
         "bridge/approvals/list" => {
             let list = state.backend.list_pending_approvals().await;
@@ -17951,6 +18475,14 @@ fn opencode_tool_part_item(
             "type": "fileChange",
             "status": status_for_item,
         });
+        // Surface the changed path so the app can label the entry, and the
+        // full unified diff so its inline diff viewer can render the patch.
+        if let Some(path) = opencode_tool_file_change_path(input, metadata) {
+            item["changes"] = json!([{ "path": path }]);
+        }
+        if let Some(diff) = opencode_tool_file_change_diff(input, metadata) {
+            item["diff"] = json!(diff);
+        }
         if !error.is_null() {
             item["error"] = error;
         }
@@ -17976,6 +18508,38 @@ fn opencode_tool_part_item(
         item["error"] = error;
     }
     Some(item)
+}
+
+/// Pull the target path out of an opencode write/edit/patch tool. The path lives
+/// on the tool `input` (`filePath`/`file_path`/`path`); some tools only stamp it
+/// into `metadata`, so fall back there.
+fn opencode_tool_file_change_path(
+    input: Option<&serde_json::Map<String, Value>>,
+    metadata: Option<&serde_json::Map<String, Value>>,
+) -> Option<String> {
+    let from = |map: Option<&serde_json::Map<String, Value>>| {
+        map.and_then(|map| {
+            read_string(map.get("filePath"))
+                .or_else(|| read_string(map.get("file_path")))
+                .or_else(|| read_string(map.get("path")))
+        })
+        .filter(|value| !value.trim().is_empty())
+    };
+    from(input).or_else(|| from(metadata))
+}
+
+/// Pull the unified-diff/patch body out of an opencode write/edit/patch tool.
+/// opencode emits the rendered patch on `metadata.diff` for edit/write/patch
+/// tools; `input.diff`/`input.patch` are accepted as fallbacks.
+fn opencode_tool_file_change_diff(
+    input: Option<&serde_json::Map<String, Value>>,
+    metadata: Option<&serde_json::Map<String, Value>>,
+) -> Option<String> {
+    metadata
+        .and_then(|metadata| read_string(metadata.get("diff")))
+        .or_else(|| input.and_then(|input| read_string(input.get("diff"))))
+        .or_else(|| input.and_then(|input| read_string(input.get("patch"))))
+        .filter(|value| !value.trim().is_empty())
 }
 
 fn opencode_tool_result_value(
@@ -20784,6 +21348,59 @@ mod tests {
         assert_eq!(turns[0]["items"][3]["text"], "Done.");
     }
 
+    #[test]
+    fn opencode_file_change_item_carries_changed_path_and_unified_diff() {
+        let diff = concat!(
+            "diff --git a/src/app.ts b/src/app.ts\n",
+            "--- a/src/app.ts\n",
+            "+++ b/src/app.ts\n",
+            "@@ -1,2 +1,2 @@\n",
+            "-const value = 1;\n",
+            "+const value = 2;\n",
+        );
+        let turns = opencode_messages_to_turns(
+            "ses_diff",
+            &json!([
+                {
+                    "info": { "id": "msg_user_1", "role": "user", "time": { "created": 1000 } },
+                    "parts": [
+                        { "id": "part_user_text", "type": "text", "text": "patch it" }
+                    ]
+                },
+                {
+                    "info": {
+                        "id": "msg_assistant_1",
+                        "role": "assistant",
+                        "parentID": "msg_user_1",
+                        "time": { "created": 1001, "completed": 1002 }
+                    },
+                    "parts": [
+                        {
+                            "id": "part_edit",
+                            "type": "tool",
+                            "tool": "edit",
+                            "state": {
+                                "status": "completed",
+                                "input": { "filePath": "src/app.ts" },
+                                "metadata": { "diff": diff }
+                            }
+                        }
+                    ]
+                }
+            ]),
+            Some("idle"),
+            None,
+        );
+
+        assert_eq!(turns.len(), 1);
+        let file_change = &turns[0]["items"][1];
+        assert_eq!(file_change["type"], "fileChange");
+        // Path extraction stays intact (app reads `changes[].path`).
+        assert_eq!(file_change["changes"][0]["path"], "src/app.ts");
+        // Unified diff body is now serialized on the item under `diff`.
+        assert_eq!(file_change["diff"], diff);
+    }
+
     #[tokio::test]
     async fn bridge_capabilities_reflect_active_engine() {
         let state = build_test_state().await;
@@ -22583,6 +23200,99 @@ mod tests {
         assert_eq!(claude_normalize_effort(Some("bogus")), None);
         assert_eq!(claude_normalize_effort(Some("")), None);
         assert_eq!(claude_normalize_effort(None), None);
+    }
+
+    #[test]
+    fn claude_permission_mode_maps_collaboration_modes() {
+        // Only "plan" maps to plan mode; everything else (default, ask, unknown,
+        // absent) maps to default -- claude has no headless "ask" mode.
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("plan")),
+            "plan"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("  PLAN ")),
+            "plan"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("default")),
+            "default"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("ask")),
+            "default"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("bogus")),
+            "default"
+        );
+        assert_eq!(claude_permission_mode_for_collaboration(None), "default");
+    }
+
+    #[test]
+    fn claude_collaboration_mode_reads_object_and_string_shapes() {
+        // The app's shape: { mode, settings }.
+        let object_shape = json!({
+            "collaborationMode": { "mode": "plan", "settings": { "model": "opus" } }
+        });
+        assert_eq!(
+            claude_collaboration_mode_from_params(object_shape.as_object().unwrap()).as_deref(),
+            Some("plan")
+        );
+        // Tolerate a bare string too.
+        let string_shape = json!({ "collaborationMode": "default" });
+        assert_eq!(
+            claude_collaboration_mode_from_params(string_shape.as_object().unwrap()).as_deref(),
+            Some("default")
+        );
+        // Absent -> None (caller falls back to default).
+        let absent = json!({ "threadId": "claude:abc" });
+        assert_eq!(
+            claude_collaboration_mode_from_params(absent.as_object().unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn claude_model_context_window_detects_1m_variant() {
+        assert_eq!(
+            claude_model_context_window(Some("claude-opus-4-8[1m]")),
+            1_000_000
+        );
+        assert_eq!(
+            claude_model_context_window(Some("claude-opus-4-8[1M]")),
+            1_000_000
+        );
+        assert_eq!(
+            claude_model_context_window(Some("claude-sonnet-4-6")),
+            200_000
+        );
+        assert_eq!(claude_model_context_window(None), 200_000);
+    }
+
+    #[test]
+    fn claude_usage_total_sums_input_cache_and_output() {
+        // input excludes cache, so the true total is input + cache_read +
+        // cache_creation + output (matches the live result.usage shape).
+        let usage = json!({
+            "input_tokens": 3418,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 17790,
+            "output_tokens": 40
+        });
+        assert_eq!(
+            ClaudeCodeBackend::claude_usage_total_tokens(&usage),
+            Some(3418 + 17790 + 40)
+        );
+        // Missing fields default to 0 but at least one present still counts.
+        let partial = json!({ "output_tokens": 12 });
+        assert_eq!(
+            ClaudeCodeBackend::claude_usage_total_tokens(&partial),
+            Some(12)
+        );
+        // No token fields -> None (no usage event emitted).
+        let empty = json!({ "service_tier": "standard" });
+        assert_eq!(ClaudeCodeBackend::claude_usage_total_tokens(&empty), None);
     }
 
     #[test]
