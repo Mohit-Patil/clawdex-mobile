@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, type ComponentProps } from 'react';
+import { useMemo, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -27,6 +27,8 @@ export interface SelectionSheetOption {
   badge?: string;
   meta?: string;
   icon?: IoniconName;
+  // Custom leading element (e.g. an engine logo); takes precedence over `icon`.
+  leading?: ReactNode;
   titleColor?: string;
   descriptionColor?: string;
   titleStyle?: TextStyle;
@@ -186,7 +188,17 @@ export function SelectionSheet({
                         ]}
                       >
                         <View style={styles.optionMain}>
-                          {option.icon ? (
+                          {option.leading ? (
+                            <View
+                              style={[
+                                styles.iconWrap,
+                                option.selected && styles.iconWrapSelected,
+                                tone === 'danger' && styles.iconWrapDanger,
+                              ]}
+                            >
+                              {option.leading}
+                            </View>
+                          ) : option.icon ? (
                             <View
                               style={[
                                 styles.iconWrap,

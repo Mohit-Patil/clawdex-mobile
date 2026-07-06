@@ -131,6 +131,22 @@ export interface AutoScrollState {
   isMomentumScrolling: boolean;
 }
 
+// Bridge capability flags MainScreen derives from `bridgeCapabilities.supports`
+// plus the active engine. A slash command can gate itself on one of these so the
+// palette and suggestion list stay in sync with what the bridge will accept.
+export type SlashCommandCapability =
+  | 'turnSteer'
+  | 'review'
+  | 'compaction'
+  | 'fastMode';
+
+export interface SlashCommandEngineCapabilities {
+  supportsTurnSteer: boolean;
+  supportsReview: boolean;
+  supportsCompaction: boolean;
+  supportsFastMode: boolean;
+}
+
 export interface SlashCommandDefinition {
   name: string;
   summary: string;
@@ -138,6 +154,15 @@ export interface SlashCommandDefinition {
   mobileSupported: boolean;
   aliases?: string[];
   availabilityNote?: string;
+  // Engines that support this command. `undefined` means "every engine" (the
+  // command is engine-agnostic). When set, the palette/suggestions only offer
+  // the command while one of these engines is active.
+  engines?: ChatEngine[];
+  // Optional bridge capability the command needs. When set, the command is only
+  // offered while MainScreen reports that capability as supported for the active
+  // engine — this is the single source of truth that replaces the ad-hoc
+  // /review + /compact filtering Batch 1 added inline.
+  requiresCapability?: SlashCommandCapability;
 }
 
 export const MAX_ACTIVE_COMMANDS = 16;
@@ -276,6 +301,7 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     name: 'compact',
     summary: 'Compact current thread history',
     mobileSupported: true,
+    requiresCapability: 'compaction',
   },
   {
     name: 'diff',
@@ -305,6 +331,10 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     summary: 'Create or inspect an active goal',
     argsHint: '[objective]',
     mobileSupported: true,
+    // Goals are a Codex-only construct; the bridge has no goal surface for the
+    // other engines, so only offer it while Codex is active.
+    engines: ['codex'],
+    availabilityNote: 'Goals are a Codex feature.',
   },
   {
     name: 'init',
@@ -383,6 +413,7 @@ export const SLASH_COMMANDS: SlashCommandDefinition[] = [
     name: 'review',
     summary: 'Run review on uncommitted changes',
     mobileSupported: true,
+    requiresCapability: 'review',
   },
   {
     name: 'status',
@@ -1487,7 +1518,11 @@ export function mergeChatEngines(
   const merged: ChatEngine[] = [];
   for (const engine of [...engines, ...extraEngines]) {
     if (
-      (engine === 'codex' || engine === 'opencode' || engine === 'cursor') &&
+      (engine === 'codex' ||
+        engine === 'opencode' ||
+        engine === 'cursor' ||
+        engine === 'pi' ||
+        engine === 'claude') &&
       !merged.includes(engine)
     ) {
       merged.push(engine);
@@ -2177,9 +2212,12 @@ export function findSlashCommandDefinition(name: string): SlashCommandDefinition
   );
 }
 
-export function filterSlashCommands(query: string): SlashCommandDefinition[] {
+export function filterSlashCommands(
+  query: string,
+  commands: SlashCommandDefinition[] = SLASH_COMMANDS
+): SlashCommandDefinition[] {
   const normalized = query.trim().toLowerCase();
-  const dedupedCommands = dedupeSlashCommandsByName(SLASH_COMMANDS);
+  const dedupedCommands = dedupeSlashCommandsByName(commands);
   if (!normalized) {
     return dedupedCommands;
   }
@@ -2191,6 +2229,62 @@ export function filterSlashCommands(query: string): SlashCommandDefinition[] {
       command.aliases?.some((alias) => alias.toLowerCase().includes(normalized)) ?? false;
     return byName || bySummary || byAlias;
   });
+}
+
+// Returns true when `command` should be offered for `engine`, given the bridge
+// capability flags MainScreen already derives. This is the single source of
+// truth for "is this command available right now" — both the slash suggestion
+// list and the /help palette go through it, replacing the ad-hoc /review +
+// /compact filtering Batch 1 added inline in MainScreen.
+export function isSlashCommandAvailableForEngine(
+  command: SlashCommandDefinition,
+  engine: ChatEngine,
+  capabilities: SlashCommandEngineCapabilities
+): boolean {
+  if (!command.mobileSupported) {
+    return false;
+  }
+
+  if (command.engines && !command.engines.includes(engine)) {
+    return false;
+  }
+
+  switch (command.requiresCapability) {
+    case 'turnSteer':
+      return capabilities.supportsTurnSteer;
+    case 'review':
+      return capabilities.supportsReview;
+    case 'compaction':
+      return capabilities.supportsCompaction;
+    case 'fastMode':
+      return capabilities.supportsFastMode;
+    default:
+      return true;
+  }
+}
+
+// The engine-aware palette: every mobile-supported command that the active
+// engine + bridge capabilities allow, deduped. Hides CLI-only and
+// engine-irrelevant commands instead of marking them unavailable, so the user
+// only ever sees commands they can actually run.
+export function getEngineSlashCommands(
+  engine: ChatEngine,
+  capabilities: SlashCommandEngineCapabilities
+): SlashCommandDefinition[] {
+  return dedupeSlashCommandsByName(SLASH_COMMANDS).filter((command) =>
+    isSlashCommandAvailableForEngine(command, engine, capabilities)
+  );
+}
+
+// Engine-aware version of `filterSlashCommands`: narrows the palette to the
+// active engine first, then applies the text query. Used by the slash
+// suggestion list while the user is typing `/…`.
+export function filterEngineSlashCommands(
+  query: string,
+  engine: ChatEngine,
+  capabilities: SlashCommandEngineCapabilities
+): SlashCommandDefinition[] {
+  return filterSlashCommands(query, getEngineSlashCommands(engine, capabilities));
 }
 
 export function dedupeSlashCommandsByName(

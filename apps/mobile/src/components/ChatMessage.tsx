@@ -1,10 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { Fragment, memo, useCallback, useMemo, useState, type ReactElement } from 'react';
 import {
+  ActionSheetIOS,
+  Alert,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  Share,
   type ImageSourcePropType,
   Linking,
   StyleSheet,
@@ -25,6 +30,7 @@ import {
   isComputerUseTraceEntry,
   parseComputerUseTraceEntry,
 } from './computerUseTrace';
+import { CollapsibleDiffBlock, extractUnifiedDiffFromDetails } from './ToolBlock';
 
 interface ChatMessageProps {
   message: ApiChatMessage;
@@ -109,12 +115,33 @@ function ChatMessageComponent({
     [message.content, message.role]
   );
 
+  const copyableText = useMemo(
+    () => extractCopyableText(messageBlocks, message.content),
+    [message.content, messageBlocks]
+  );
+  const codeBlocks = useMemo(
+    () => extractFencedCodeBlocks(copyableText),
+    [copyableText]
+  );
+  const presentMessageActions = useCallback(() => {
+    if (!copyableText.trim()) {
+      return;
+    }
+    void presentMessageActionsSheet(copyableText, codeBlocks);
+  }, [codeBlocks, copyableText]);
+
   const renderedMessage = isUser ? (
     <View style={[styles.messageWrapper, styles.messageWrapperUser]}>
-      <View
-        style={[
+      <Pressable
+        onLongPress={presentMessageActions}
+        delayLongPress={300}
+        accessibilityRole="button"
+        accessibilityLabel="Message actions"
+        accessibilityHint="Long press to copy or share this message"
+        style={({ pressed }) => [
           styles.userBubble,
           messageBlocks.length > 1 && styles.userBubbleWithAttachments,
+          pressed && styles.messageBubblePressed,
         ]}
       >
         <View style={styles.userBubbleContent}>
@@ -153,7 +180,7 @@ function ChatMessageComponent({
             );
           })}
         </View>
-      </View>
+      </Pressable>
     </View>
   ) : null;
 
@@ -164,7 +191,17 @@ function ChatMessageComponent({
   if (message.role === 'assistant') {
     return (
       <View style={[styles.messageWrapper, styles.messageWrapperAssistant]}>
-        <View style={styles.assistantContent}>
+        <Pressable
+          onLongPress={presentMessageActions}
+          delayLongPress={300}
+          accessibilityRole="button"
+          accessibilityLabel="Message actions"
+          accessibilityHint="Long press to copy or share this message"
+          style={({ pressed }) => [
+            styles.assistantContent,
+            pressed && styles.messageBubblePressed,
+          ]}
+        >
           {messageBlocks.map((block, index) => {
             if (block.kind === 'image') {
               return (
@@ -204,7 +241,7 @@ function ChatMessageComponent({
               </Markdown>
             );
           })}
-        </View>
+        </Pressable>
         {localPreviewUrls.length > 0 && onOpenLocalPreview ? (
           <View style={styles.localPreviewLinkList}>
             {localPreviewUrls.map((targetUrl) => (
@@ -247,6 +284,31 @@ function ChatMessageComponent({
             </Text>
           </View>
           <View style={styles.compactionLine} />
+        </View>
+      </View>
+    );
+  }
+  if (message.role === 'system' && message.systemKind === 'error') {
+    return (
+      <View
+        style={[
+          styles.messageWrapper,
+          styles.messageWrapperAssistant,
+          styles.messageWrapperFullWidth,
+        ]}
+      >
+        <View style={styles.errorCard}>
+          <View style={styles.errorCardHeader}>
+            <Ionicons
+              name="alert-circle"
+              size={16}
+              color={theme.colors.statusError}
+            />
+            <Text style={styles.errorCardTitle}>Turn failed</Text>
+          </View>
+          <SelectableMessageText style={styles.errorCardText}>
+            {message.content}
+          </SelectableMessageText>
         </View>
       </View>
     );
@@ -420,7 +482,14 @@ function ChatMessageComponent({
               bridgeToken
             );
             const hasImages = detailPreview.images.length > 0;
-            const textDetails = detailPreview.textDetails;
+            const isFileChange = isFileChangeEntry(entry.title);
+            // Inline diff viewer is gated on an actual patch being on the wire.
+            const inlineDiff = isFileChange
+              ? extractUnifiedDiffFromDetails(detailPreview.textDetails)
+              : null;
+            // When a real patch is rendered inline, drop the raw diff lines from
+            // the tap-to-expand details so the hunks are not shown twice.
+            const textDetails = inlineDiff ? [] : detailPreview.textDetails;
             const timelineKey = `${message.id}-timeline-${String(index)}`;
             const hasDetails = textDetails.length > 0;
             const expanded = expandedTimelineEntries[timelineKey] === true;
@@ -470,6 +539,16 @@ function ChatMessageComponent({
                   >
                     {entry.title}
                   </Text>
+                  {isFileChange && !inlineDiff ? (
+                    <View style={styles.fileChangeBadge}>
+                      <Ionicons
+                        name="git-branch-outline"
+                        size={11}
+                        color={theme.colors.textMuted}
+                      />
+                      <Text style={styles.fileChangeBadgeText}>Diff</Text>
+                    </View>
+                  ) : null}
                   {hasDetails ? (
                     <Ionicons
                       name={expanded ? 'chevron-up' : 'chevron-down'}
@@ -480,6 +559,9 @@ function ChatMessageComponent({
                 </View>
                 {hasDetails ? (
                   <Text style={styles.timelineToggleText}>{toggleLabel}</Text>
+                ) : null}
+                {inlineDiff ? (
+                  <CollapsibleDiffBlock diff={inlineDiff} />
                 ) : null}
                 {detailPreview.images.map((image, imageIndex) => (
                   <MarkdownImage
@@ -510,9 +592,18 @@ function ChatMessageComponent({
 
   return (
     <View style={[styles.messageWrapper, styles.messageWrapperAssistant]}>
-      <Markdown style={markdownStyles} rules={markdownRules}>
-        {message.content || '\u258D'}
-      </Markdown>
+      <Pressable
+        onLongPress={presentMessageActions}
+        delayLongPress={300}
+        accessibilityRole="button"
+        accessibilityLabel="Message actions"
+        accessibilityHint="Long press to copy or share this message"
+        style={({ pressed }) => [pressed && styles.messageBubblePressed]}
+      >
+        <Markdown style={markdownStyles} rules={markdownRules}>
+          {message.content || '\u258D'}
+        </Markdown>
+      </Pressable>
       {localPreviewUrls.length > 0 && onOpenLocalPreview ? (
         <View style={styles.localPreviewLinkList}>
           {localPreviewUrls.map((targetUrl) => (
@@ -1451,6 +1542,9 @@ const createStyles = (theme: AppTheme) => {
   assistantContent: {
     gap: theme.spacing.xs,
   },
+  messageBubblePressed: {
+    opacity: 0.78,
+  },
   userMessageText: {
     fontFamily: theme.fonts.monoRegular,
     fontSize: 14,
@@ -1968,6 +2062,32 @@ const createStyles = (theme: AppTheme) => {
     borderColor: theme.colors.statusError,
     backgroundColor: theme.colors.errorBg,
   },
+  errorCard: {
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.statusError,
+    backgroundColor: theme.colors.errorBg,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm + 1,
+    gap: theme.spacing.xs,
+  },
+  errorCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  errorCardTitle: {
+    ...theme.typography.body,
+    color: theme.colors.statusError,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  errorCardText: {
+    ...theme.typography.caption,
+    color: theme.colors.textPrimary,
+    lineHeight: 17,
+  },
   subAgentHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2043,11 +2163,110 @@ const createStyles = (theme: AppTheme) => {
     lineHeight: 16,
     color: theme.colors.textSecondary,
   },
+  fileChangeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: theme.spacing.xs + 1,
+    paddingVertical: 1,
+    borderRadius: theme.radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderHighlight,
+    backgroundColor: theme.colors.bgInput,
+  },
+  fileChangeBadgeText: {
+    ...theme.typography.caption,
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0,
+    color: theme.colors.textMuted,
+    textTransform: 'uppercase',
+  },
 });
 };
 
 function readMarkdownAttr(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+/** Join the human-readable text blocks of a message for copy/share, falling back to raw content. */
+function extractCopyableText(blocks: MessageBlock[], content: string): string {
+  const textBlocks = blocks
+    .filter((block): block is Extract<MessageBlock, { kind: 'text' }> => block.kind === 'text')
+    .map((block) => block.value.trim())
+    .filter((value) => value.length > 0);
+  if (textBlocks.length === 0) {
+    return content.trim();
+  }
+  return textBlocks.join('\n\n');
+}
+
+/** Pull the bodies of fenced ``` code blocks out of message text. */
+function extractFencedCodeBlocks(text: string): string[] {
+  const pattern = /```[^\n`]*\n([\s\S]*?)```/g;
+  const blocks: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const body = (match[1] ?? '').replace(/\n$/, '');
+    if (body.trim().length > 0) {
+      blocks.push(body);
+    }
+  }
+  return blocks;
+}
+
+/** Present the long-press action menu for a chat message (copy / copy code / share). */
+async function presentMessageActionsSheet(
+  fullText: string,
+  codeBlocks: string[]
+): Promise<void> {
+  const copyFull = () => {
+    void Clipboard.setStringAsync(fullText);
+  };
+  const copyCode = () => {
+    void Clipboard.setStringAsync(codeBlocks.join('\n\n'));
+  };
+  const share = () => {
+    void Share.share({ message: fullText }).catch(() => {});
+  };
+  const hasCode = codeBlocks.length > 0;
+  const codeLabel = codeBlocks.length > 1 ? 'Copy code blocks' : 'Copy code block';
+
+  if (Platform.OS === 'ios') {
+    const options = hasCode
+      ? ['Copy', codeLabel, 'Share', 'Cancel']
+      : ['Copy', 'Share', 'Cancel'];
+    const cancelButtonIndex = options.length - 1;
+    ActionSheetIOS.showActionSheetWithOptions(
+      { options, cancelButtonIndex },
+      (buttonIndex) => {
+        if (hasCode) {
+          if (buttonIndex === 0) {
+            copyFull();
+          } else if (buttonIndex === 1) {
+            copyCode();
+          } else if (buttonIndex === 2) {
+            share();
+          }
+          return;
+        }
+        if (buttonIndex === 0) {
+          copyFull();
+        } else if (buttonIndex === 1) {
+          share();
+        }
+      }
+    );
+    return;
+  }
+
+  const buttons: Parameters<typeof Alert.alert>[2] = [
+    { text: 'Copy', onPress: copyFull },
+    ...(hasCode ? [{ text: codeLabel, onPress: copyCode }] : []),
+    { text: 'Share', onPress: share },
+    { text: 'Cancel', style: 'cancel' as const },
+  ];
+  Alert.alert('Message', undefined, buttons);
 }
 
 function SelectableMessageText({ children, ...props }: TextProps): ReactElement {
@@ -2811,6 +3030,19 @@ function toCursorActivityKind(
     return 'git';
   }
   return 'tool';
+}
+
+/**
+ * A timeline entry describes a file edit when its title is the bridge's
+ * "Applied file changes"/"File changes failed" phrasing (see chatMapping.ts).
+ * Used to gate the inline diff viewer and the file-change row accent.
+ */
+function isFileChangeEntry(title: string): boolean {
+  const normalized = stripLeadingTimelineBullet(title).toLowerCase();
+  return (
+    normalized.startsWith('applied file change') ||
+    normalized.startsWith('file changes failed')
+  );
 }
 
 function toTimelineVisual(title: string): {

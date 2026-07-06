@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    future::Future,
     path::PathBuf,
     process::Stdio,
     sync::Arc,
@@ -9,7 +10,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
-    sync::Semaphore,
+    sync::{mpsc, Semaphore},
     time::timeout,
 };
 
@@ -17,6 +18,26 @@ use crate::{
     contains_disallowed_control_chars, normalize_path, BridgeError, TerminalExecRequest,
     TerminalExecResponse,
 };
+
+/// A single streamed output chunk emitted while a streaming exec runs. `stream`
+/// is `"stdout"` or `"stderr"`; `chunk` is the decoded (lossy UTF-8) text.
+#[derive(Debug, Clone)]
+pub(crate) struct TerminalStreamChunk {
+    pub(crate) stream: &'static str,
+    pub(crate) chunk: String,
+}
+
+/// Final metadata for a streaming exec, returned after the process exits and all
+/// chunks have been forwarded.
+#[derive(Debug, Clone)]
+pub(crate) struct TerminalStreamResult {
+    pub(crate) command: String,
+    pub(crate) cwd: String,
+    pub(crate) code: Option<i32>,
+    pub(crate) timed_out: bool,
+    pub(crate) truncated: bool,
+    pub(crate) duration_ms: u64,
+}
 
 const DEFAULT_TERMINAL_MAX_CONCURRENT: usize = 4;
 const DEFAULT_TERMINAL_MAX_OUTPUT_BYTES: usize = 256 * 1024;
@@ -96,6 +117,142 @@ impl TerminalService {
             request.timeout_ms,
         )
         .await
+    }
+
+    /// Run an allowlisted shell command and stream stdout/stderr chunks to
+    /// `on_chunk` as they arrive, returning the final exit metadata. Enforces the
+    /// same allowlist, disabled flag, quoting, and control-char validation as
+    /// [`execute_shell`]. The whole-output byte cap still applies; once it is hit
+    /// further chunks are dropped and `truncated` is reported on exit.
+    pub(crate) async fn execute_shell_streaming<F, Fut>(
+        &self,
+        request: TerminalExecRequest,
+        mut on_chunk: F,
+    ) -> Result<TerminalStreamResult, BridgeError>
+    where
+        F: FnMut(TerminalStreamChunk) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        if self.disabled {
+            return Err(BridgeError::forbidden(
+                "terminal_exec_disabled",
+                "Terminal execution is disabled on this bridge.",
+            ));
+        }
+
+        let command = request.command.trim();
+        if command.is_empty() {
+            return Err(BridgeError::invalid_params("command must not be empty"));
+        }
+
+        if contains_disallowed_control_chars(command) {
+            return Err(BridgeError::invalid_params(
+                "command contains disallowed control characters",
+            ));
+        }
+
+        let tokens = shlex::split(command)
+            .ok_or_else(|| BridgeError::invalid_params("invalid command quoting"))?;
+        if tokens.is_empty() {
+            return Err(BridgeError::invalid_params("command must not be empty"));
+        }
+
+        let binary = tokens[0].clone();
+        if !self.allowed_commands.is_empty() && !self.allowed_commands.contains(&binary) {
+            let mut allowed = self.allowed_commands.iter().cloned().collect::<Vec<_>>();
+            allowed.sort();
+            return Err(BridgeError::invalid_params(&format!(
+                "Command \"{binary}\" is not allowed. Allowed commands: {}",
+                allowed.join(", ")
+            )));
+        }
+
+        let args = tokens[1..].to_vec();
+        let cwd = resolve_exec_cwd(request.cwd.as_deref(), &self.root, self.allow_outside_root)?;
+        let display = command.to_string();
+
+        let _permit = self
+            .concurrency_limiter
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| BridgeError::server("terminal concurrency limiter is closed"))?;
+        let timeout_ms = request.timeout_ms.unwrap_or(30_000).clamp(100, 120_000);
+        let started_at = Instant::now();
+
+        let mut child = Command::new(&binary)
+            .args(&args)
+            .current_dir(&cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| BridgeError::server(&format!("failed to spawn command: {error}")))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| BridgeError::server("failed to capture stdout"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| BridgeError::server("failed to capture stderr"))?;
+
+        // Reader tasks forward decoded chunks over a channel; this fn drains the
+        // channel sequentially so `on_chunk` (which broadcasts) is never called
+        // concurrently and chunk ordering is preserved per stream.
+        let (chunk_tx, mut chunk_rx) = mpsc::channel::<TerminalStreamChunk>(64);
+        let stdout_tx = chunk_tx.clone();
+        let stdout_task = tokio::spawn(async move {
+            stream_reader(
+                stdout,
+                "stdout",
+                DEFAULT_TERMINAL_MAX_OUTPUT_BYTES,
+                stdout_tx,
+            )
+            .await
+        });
+        let stderr_task = tokio::spawn(async move {
+            stream_reader(
+                stderr,
+                "stderr",
+                DEFAULT_TERMINAL_MAX_OUTPUT_BYTES,
+                chunk_tx,
+            )
+            .await
+        });
+
+        while let Some(chunk) = chunk_rx.recv().await {
+            on_chunk(chunk).await;
+        }
+
+        let stdout_truncated = stdout_task.await.unwrap_or(false);
+        let stderr_truncated = stderr_task.await.unwrap_or(false);
+
+        let mut timed_out = false;
+        let mut exit_code = None;
+        match timeout(Duration::from_millis(timeout_ms), child.wait()).await {
+            Ok(Ok(status)) => {
+                exit_code = status.code();
+            }
+            Ok(Err(_)) => {
+                exit_code = Some(-1);
+            }
+            Err(_) => {
+                timed_out = true;
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+        }
+
+        Ok(TerminalStreamResult {
+            command: display,
+            cwd: cwd.to_string_lossy().to_string(),
+            code: exit_code,
+            timed_out,
+            truncated: stdout_truncated || stderr_truncated,
+            duration_ms: started_at.elapsed().as_millis() as u64,
+        })
     }
 
     pub(crate) async fn execute_binary(
@@ -266,6 +423,61 @@ where
     }
 
     (bytes, truncated)
+}
+
+/// Read `reader` to EOF, forwarding each read as a lossy-UTF8 chunk over `tx`
+/// (tagged with `stream`). Stops emitting once `max_bytes` of this stream have
+/// been sent; returns whether output was truncated. Send errors (receiver gone)
+/// end the loop early.
+async fn stream_reader<R>(
+    mut reader: R,
+    stream: &'static str,
+    max_bytes: usize,
+    tx: mpsc::Sender<TerminalStreamChunk>,
+) -> bool
+where
+    R: AsyncRead + Unpin,
+{
+    let mut buffer = [0_u8; OUTPUT_READ_CHUNK_SIZE];
+    let mut sent = 0usize;
+    let mut truncated = false;
+
+    loop {
+        let read = match reader.read(&mut buffer).await {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(_) => break,
+        };
+
+        if sent >= max_bytes {
+            truncated = true;
+            continue;
+        }
+
+        let remaining = max_bytes - sent;
+        let to_take = remaining.min(read);
+        if to_take < read {
+            truncated = true;
+        }
+        sent += to_take;
+
+        let text = String::from_utf8_lossy(&buffer[..to_take]).to_string();
+        if text.is_empty() {
+            continue;
+        }
+        if tx
+            .send(TerminalStreamChunk {
+                stream,
+                chunk: text,
+            })
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+
+    truncated
 }
 
 fn finalize_output(bytes: Vec<u8>, truncated: bool) -> String {

@@ -1,5 +1,5 @@
 export type ChatStatus = 'idle' | 'running' | 'error' | 'complete';
-export type ChatEngine = 'codex' | 'opencode' | 'cursor';
+export type ChatEngine = 'codex' | 'opencode' | 'cursor' | 'pi' | 'claude';
 
 export interface EngineDefaultSettings {
   modelId: string | null;
@@ -23,7 +23,7 @@ export interface ChatMessage {
   role: ChatMessageRole;
   content: string;
   createdAt: string;
-  systemKind?: 'tool' | 'reasoning' | 'subAgent' | 'compaction';
+  systemKind?: 'tool' | 'reasoning' | 'subAgent' | 'compaction' | 'error';
   subAgentMeta?: ChatMessageSubAgentMeta;
 }
 

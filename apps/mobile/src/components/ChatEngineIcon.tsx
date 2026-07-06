@@ -5,6 +5,8 @@ import { getChatEngineLabel, resolveChatEngine } from '../chatEngines';
 import codexMarkPng from '../../assets/brand/engine-codex.png';
 import cursorMarkPng from '../../assets/brand/engine-cursor.png';
 import opencodeMarkPng from '../../assets/brand/engine-opencode.png';
+import piMarkPng from '../../assets/brand/engine-pi.png';
+import claudeMarkPng from '../../assets/brand/engine-claude.png';
 
 interface ChatEngineIconProps {
   engine?: ChatEngine | null;
@@ -16,6 +18,8 @@ const ENGINE_MARKS = {
   codex: codexMarkPng,
   cursor: cursorMarkPng,
   opencode: opencodeMarkPng,
+  pi: piMarkPng,
+  claude: claudeMarkPng,
 } as const;
 
 export function ChatEngineIcon({ engine, size = 18, style }: ChatEngineIconProps) {

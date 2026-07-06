@@ -76,7 +76,9 @@ import {
   type OnboardingMode,
 } from './src/screens/OnboardingScreen';
 import { PrivacyScreen } from './src/screens/PrivacyScreen';
+import { SchedulesScreen } from './src/screens/SchedulesScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { TerminalScreen } from './src/screens/TerminalScreen';
 import {
   AUTO_STORE_REVIEW_THRESHOLD_MS,
   createDefaultAutoStoreReviewState,
@@ -104,7 +106,15 @@ import {
   type DarkUiPalette,
 } from './src/theme';
 
-type AppScreen = 'Main' | 'ChatGit' | 'Browser' | 'Settings' | 'Privacy' | 'Terms';
+type AppScreen =
+  | 'Main'
+  | 'ChatGit'
+  | 'Browser'
+  | 'Terminal'
+  | 'Schedules'
+  | 'Settings'
+  | 'Privacy'
+  | 'Terms';
 type Screen = AppScreen | 'Onboarding';
 
 const DRAWER_MIN_WIDTH = 260;
@@ -190,6 +200,7 @@ export default function App() {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [activeChat, setActiveChat] = useState<Chat | null>(null);
   const [gitChat, setGitChat] = useState<Chat | null>(null);
+  const [gitFocusPath, setGitFocusPath] = useState<string | undefined>(undefined);
   const [chatTransitionChatId, setChatTransitionChatId] = useState<string | null>(null);
   const [mainOpeningChatId, setMainOpeningChatId] = useState<string | null>(null);
   const [pendingMainChatId, setPendingMainChatId] = useState<string | null>(null);
@@ -1738,14 +1749,18 @@ export default function App() {
     setCurrentScreen(onboardingReturnScreen);
   }, [onboardingReturnScreen]);
 
-  const handleOpenChatGit = useCallback((chat: Chat) => {
-    chatTransitionRequestIdRef.current += 1;
-    setChatTransitionChatId(null);
-    setMainOpeningChatId(null);
-    setGitChat(chat);
-    setSelectedChatId(chat.id);
-    setCurrentScreen('ChatGit');
-  }, []);
+  const handleOpenChatGit = useCallback(
+    (chat: Chat, options?: { focusPath?: string }) => {
+      chatTransitionRequestIdRef.current += 1;
+      setChatTransitionChatId(null);
+      setMainOpeningChatId(null);
+      setGitChat(chat);
+      setGitFocusPath(options?.focusPath);
+      setSelectedChatId(chat.id);
+      setCurrentScreen('ChatGit');
+    },
+    []
+  );
 
   const handleChatContextChange = useCallback((chat: Chat | null) => {
     setActiveChat(chat);
@@ -1802,6 +1817,8 @@ export default function App() {
         }
         setCurrentScreen(browserReturnScreen);
         return true;
+      case 'Terminal':
+      case 'Schedules':
       case 'Settings':
         setCurrentScreen('Main');
         return true;
@@ -1913,6 +1930,7 @@ export default function App() {
           <GitScreen
             api={activeApi}
             chat={gitChat}
+            focusPath={gitFocusPath}
             onBack={handleCloseGit}
             onChatUpdated={handleGitChatUpdated}
           />
@@ -1990,6 +2008,24 @@ export default function App() {
             onRecentTargetUrlsChange={handleRecentBrowserTargetUrlsChange}
             pendingTargetUrl={pendingBrowserTargetUrl}
             onPendingTargetHandled={() => setPendingBrowserTargetUrl(null)}
+          />
+        );
+      case 'Terminal':
+        return (
+          <TerminalScreen
+            api={activeApi}
+            ws={activeWs}
+            defaultCwd={defaultStartCwd}
+            onOpenDrawer={handleNavigationToggle}
+          />
+        );
+      case 'Schedules':
+        return (
+          <SchedulesScreen
+            api={activeApi}
+            ws={activeWs}
+            defaultCwd={defaultStartCwd}
+            onOpenDrawer={handleNavigationToggle}
           />
         );
       case 'Privacy':

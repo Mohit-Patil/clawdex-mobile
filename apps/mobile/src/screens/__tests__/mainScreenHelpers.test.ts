@@ -2,10 +2,28 @@ import {
   buildOptimisticGoalBridgeUiSurface,
   extractCodexFailureMessage,
   formatGitCloneFailureMessage,
+  mergeChatEngines,
   parseChatBridgeUiSurfaces,
   parseGoalSlashObjective,
   toBridgeUiSurface,
 } from '../mainScreenHelpers';
+
+describe('mergeChatEngines', () => {
+  it('keeps every supported engine the bridge reports, including pi and claude', () => {
+    expect(mergeChatEngines(['codex', 'opencode', 'pi', 'claude'], 'codex')).toEqual([
+      'codex',
+      'opencode',
+      'pi',
+      'claude',
+    ]);
+  });
+
+  it('dedupes and falls back to codex when nothing recognized', () => {
+    expect(mergeChatEngines(['codex', 'codex'], 'codex')).toEqual(['codex']);
+    expect(mergeChatEngines([], undefined)).toEqual(['codex']);
+    expect(mergeChatEngines(['bogus' as never], undefined)).toEqual(['codex']);
+  });
+});
 
 describe('mainScreenHelpers', () => {
   it('keeps successful git clone responses quiet', () => {

@@ -2,9 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   useWindowDimensions,
@@ -32,9 +35,14 @@ interface GitScreenProps {
   chat: Chat;
   onBack: () => void;
   onChatUpdated?: (chat: Chat) => void;
+  /**
+   * Optional React Navigation route param: when present, the matching file's
+   * diff is selected, highlighted, and scrolled into view on focus.
+   */
+  focusPath?: string;
 }
 
-export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) {
+export function GitScreen({ api, chat, onBack, onChatUpdated, focusPath }: GitScreenProps) {
   const theme = useAppTheme();
   const [activeChat, setActiveChat] = useState(chat);
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
@@ -49,6 +57,15 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
   const [savingWorkspace, setSavingWorkspace] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [pushing, setPushing] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const [prPanelOpen, setPrPanelOpen] = useState(false);
+  const [prTitle, setPrTitle] = useState('');
+  const [prBody, setPrBody] = useState('');
+  const [prDraft, setPrDraft] = useState(false);
+  const [openingPr, setOpeningPr] = useState(false);
+  const [prResult, setPrResult] = useState<{ url: string; number: number } | null>(null);
+  const [restoringPath, setRestoringPath] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState(false);
   const [stagingPath, setStagingPath] = useState<string | null>(null);
   const [unstagingPath, setUnstagingPath] = useState<string | null>(null);
@@ -59,8 +76,13 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
   const [pendingDiffFileId, setPendingDiffFileId] = useState<string | null>(null);
   const [switchingDiffFile, setSwitchingDiffFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [highlightedDiffFileId, setHighlightedDiffFileId] = useState<string | null>(null);
   const diffSelectionRequestRef = useRef(0);
   const diffSelectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bodyScrollRef = useRef<ScrollView | null>(null);
+  const diffSectionOffsetRef = useRef<number | null>(null);
+  const handledFocusPathRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { height: windowHeight } = useWindowDimensions();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
@@ -70,6 +92,8 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
     setBranches([]);
     setBranchDraft('');
     setBranchPanelOpen(false);
+    setPrPanelOpen(false);
+    setPrResult(null);
     setError(null);
   }, [chat]);
 
@@ -112,6 +136,23 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
     setLoading(true);
     void refresh();
   }, [refresh]);
+
+  // Live refresh: the bridge broadcasts the full fresh git status after
+  // commit/stage/unstage/switch/push (from any client, including agent edits
+  // and Terminal ops), so adopt the payload directly instead of waiting for a
+  // mount/mutation-triggered refetch. Only adopt status for this screen's
+  // workspace so a mutation in another workspace can't overwrite our state.
+  useEffect(() => {
+    const unsubscribe = api.onGitUpdated((nextStatus) => {
+      const payloadCwd = nextStatus.cwd?.trim() ?? '';
+      const screenCwd = requestedCwd?.trim() ?? '';
+      if (screenCwd && payloadCwd && payloadCwd !== screenCwd) {
+        return;
+      }
+      setStatus(nextStatus);
+    });
+    return unsubscribe;
+  }, [api, requestedCwd]);
 
   const saveWorkspace = useCallback(async () => {
     const nextWorkspace = workspaceDraft.trim();
@@ -174,6 +215,98 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
       setPushing(false);
     }
   }, [api, refresh, requestedCwd]);
+
+  const pull = useCallback(async () => {
+    try {
+      setPulling(true);
+      const result = await api.gitPull(requestedCwd);
+      if (!result.pulled) {
+        setError(result.stderr || result.stdout || 'Pull failed.');
+      } else {
+        setError(null);
+      }
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPulling(false);
+    }
+  }, [api, refresh, requestedCwd]);
+
+  const fetchRemote = useCallback(async () => {
+    try {
+      setFetching(true);
+      const result = await api.gitFetch(requestedCwd);
+      if (!result.fetched) {
+        setError(result.stderr || result.stdout || 'Fetch failed.');
+      } else {
+        setError(null);
+      }
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setFetching(false);
+    }
+  }, [api, refresh, requestedCwd]);
+
+  const defaultPrTitle = useCallback(() => {
+    const subject = history[0]?.subject?.trim();
+    if (subject) {
+      return subject;
+    }
+    const branch = status?.branch?.trim();
+    return branch && branch !== 'unknown' ? branch : '';
+  }, [history, status?.branch]);
+
+  const openPrPanel = useCallback(() => {
+    setPrPanelOpen((current) => {
+      const nextOpen = !current;
+      if (nextOpen) {
+        setPrResult(null);
+        setPrTitle((existing) => (existing.trim() ? existing : defaultPrTitle()));
+      }
+      return nextOpen;
+    });
+  }, [defaultPrTitle]);
+
+  const openPr = useCallback(async () => {
+    if (openingPr) {
+      return;
+    }
+
+    try {
+      setOpeningPr(true);
+      const trimmedBody = prBody.trim();
+      const result = await api.gitOpenPr({
+        cwd: requestedCwd,
+        title: prTitle.trim() || undefined,
+        body: trimmedBody.length > 0 ? trimmedBody : undefined,
+        draft: prDraft,
+      });
+      setPrResult({ url: result.url, number: result.number });
+      setError(null);
+      await refresh();
+    } catch (err) {
+      setPrResult(null);
+      setError((err as Error).message);
+    } finally {
+      setOpeningPr(false);
+    }
+  }, [api, openingPr, prBody, prDraft, prTitle, refresh, requestedCwd]);
+
+  const openPrUrl = useCallback(async (url: string) => {
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
+        Alert.alert('Cannot open link', 'This pull request URL is not supported on this device.');
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Could not open link', 'Please open the pull request URL manually.');
+    }
+  }, []);
 
   const openBranchPanel = useCallback(() => {
     setBranchPanelOpen((current) => {
@@ -276,6 +409,57 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
       }
     },
     [api, refresh, requestedCwd]
+  );
+
+  const restoreFile = useCallback(
+    async (path: string) => {
+      if (!path.trim()) {
+        return;
+      }
+
+      try {
+        setRestoringPath(path);
+        const result = await api.gitRestore({
+          path,
+          cwd: requestedCwd,
+        });
+        if (!result.restored) {
+          setError(result.stderr || result.stdout || `Failed to discard ${path}.`);
+        } else {
+          setError(null);
+        }
+        await refresh();
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setRestoringPath((current) => (current === path ? null : current));
+      }
+    },
+    [api, refresh, requestedCwd]
+  );
+
+  const confirmRestoreFile = useCallback(
+    (path: string, untracked: boolean) => {
+      if (!path.trim()) {
+        return;
+      }
+
+      Alert.alert(
+        untracked ? 'Delete untracked file?' : 'Discard changes?',
+        untracked
+          ? `${path} is untracked and will be permanently deleted. This cannot be undone.`
+          : `All changes to ${path} will be reverted to HEAD. This cannot be undone.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: untracked ? 'Delete' : 'Discard',
+            style: 'destructive',
+            onPress: () => void restoreFile(path),
+          },
+        ]
+      );
+    },
+    [restoreFile]
   );
 
   const stageAll = useCallback(async () => {
@@ -395,8 +579,20 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
   const canPush = aheadCount > 0;
   const canPublishBranch = !hasUpstream && isPublishableBranch(status?.branch);
   const showPushAction = canPush || canPublishBranch;
+  // A PR only makes sense on a non-default feature branch. We can't cheaply
+  // know the repo's default branch here, so gate on the branch being
+  // publishable and there being commits to PR: either commits ahead of the
+  // upstream, or a branch that has never been pushed (no upstream) which the
+  // bridge will reject with "branch not pushed" if it's truly empty.
+  const onPublishableBranch = isPublishableBranch(status?.branch);
+  const hasCommitsToPr = aheadCount > 0 || !hasUpstream;
+  const showPrAction = onPublishableBranch;
+  const prTitleEmpty = prTitle.trim().length === 0;
+  const prSubmitDisabled =
+    openingPr || pushing || committing || loading || prTitleEmpty || !hasCommitsToPr;
   const commitButtonDisabled = committing || !commitMessage.trim() || !hasStagedFiles;
   const pushButtonDisabled = pushing || committing || loading;
+  const syncActionsDisabled = pulling || fetching || pushing || committing || loading;
   const upstreamDisplay = upstreamBranch ?? (canPublishBranch ? 'Not published' : null);
   const syncDisplay = formatSyncDisplay(aheadCount, behindCount);
   const reviewTitle = status?.clean
@@ -544,8 +740,51 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
       if (diffSelectionTimerRef.current) {
         clearTimeout(diffSelectionTimerRef.current);
       }
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
     };
   }, []);
+
+  // A new focusPath should always re-run the focus handler below.
+  useEffect(() => {
+    handledFocusPathRef.current = null;
+  }, [focusPath]);
+
+  // Focus-path: when navigated here with a focusPath param, select that file's
+  // diff, highlight its tab, and scroll the diff into view once the diff list
+  // has parsed. Guarded by handledFocusPathRef so it runs once per focusPath
+  // (later status broadcasts re-parse the diff but must not re-scroll).
+  useEffect(() => {
+    const target = focusPath?.trim();
+    if (!target || loading || parsedDiff.files.length === 0) {
+      return;
+    }
+    if (handledFocusPathRef.current === target) {
+      return;
+    }
+
+    const fileId = findDiffFileIdForPath(target, parsedDiff.files);
+    if (!fileId) {
+      return;
+    }
+
+    handledFocusPathRef.current = target;
+    selectDiffFile(fileId);
+    setHighlightedDiffFileId(fileId);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedDiffFileId((current) => (current === fileId ? null : current));
+      highlightTimerRef.current = null;
+    }, 2400);
+
+    const offset = diffSectionOffsetRef.current;
+    if (offset != null) {
+      bodyScrollRef.current?.scrollTo({ y: Math.max(0, offset - 16), animated: true });
+    }
+  }, [focusPath, loading, parsedDiff.files, selectDiffFile]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -574,6 +813,7 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
       </View>
 
       <ScrollView
+        ref={bodyScrollRef}
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         scrollEnabled={bodyScrollEnabled}
@@ -966,6 +1206,171 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
               </Pressable>
             ) : null}
 
+            {showPrAction ? (
+              <View style={styles.prCard}>
+                <Pressable
+                  onPress={openPrPanel}
+                  style={({ pressed }) => [
+                    styles.prToggle,
+                    prPanelOpen && styles.prToggleActive,
+                    pressed && styles.branchSwitchTogglePressed,
+                  ]}
+                >
+                  <View style={styles.prToggleLabel}>
+                    <Ionicons
+                      name="git-pull-request-outline"
+                      size={16}
+                      color={theme.colors.textPrimary}
+                    />
+                    <Text style={styles.prToggleText}>Open pull request</Text>
+                  </View>
+                  <Ionicons
+                    name={prPanelOpen ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color={theme.colors.textMuted}
+                  />
+                </Pressable>
+
+                {prPanelOpen ? (
+                  <View style={styles.prPanel}>
+                    {!hasCommitsToPr ? (
+                      <Text style={styles.warningText}>
+                        Nothing to open a pull request for — this branch has no commits ahead.
+                      </Text>
+                    ) : null}
+
+                    <Text style={styles.prFieldLabel}>Title</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={prTitle}
+                      onChangeText={setPrTitle}
+                      keyboardAppearance={theme.keyboardAppearance}
+                      placeholder={defaultPrTitle() || 'Pull request title'}
+                      placeholderTextColor={theme.colors.textMuted}
+                      editable={!openingPr}
+                    />
+
+                    <Text style={styles.prFieldLabel}>Description (optional)</Text>
+                    <TextInput
+                      style={[styles.input, styles.prBodyInput]}
+                      value={prBody}
+                      onChangeText={setPrBody}
+                      keyboardAppearance={theme.keyboardAppearance}
+                      placeholder="Add a description..."
+                      placeholderTextColor={theme.colors.textMuted}
+                      multiline
+                      textAlignVertical="top"
+                      editable={!openingPr}
+                    />
+
+                    <View style={styles.prDraftRow}>
+                      <View style={styles.prDraftCopy}>
+                        <Text style={styles.prDraftLabel}>Draft</Text>
+                        <Text style={styles.prDraftHint}>
+                          Open as a draft that can&apos;t be merged yet.
+                        </Text>
+                      </View>
+                      <Switch
+                        value={prDraft}
+                        onValueChange={setPrDraft}
+                        disabled={openingPr}
+                        trackColor={{
+                          false: theme.colors.bgInput,
+                          true: theme.colors.accent,
+                        }}
+                      />
+                    </View>
+
+                    <Pressable
+                      onPress={() => void openPr()}
+                      disabled={prSubmitDisabled}
+                      style={({ pressed }) => [
+                        styles.branchSwitchButton,
+                        pressed && styles.actionBtnPressed,
+                        prSubmitDisabled && styles.actionBtnDisabled,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.branchSwitchButtonText,
+                          prSubmitDisabled && styles.actionBtnTextDisabled,
+                        ]}
+                      >
+                        {openingPr
+                          ? 'Opening...'
+                          : prDraft
+                            ? 'Open draft PR'
+                            : 'Open pull request'}
+                      </Text>
+                    </Pressable>
+
+                    {prResult ? (
+                      <Pressable
+                        onPress={() => void openPrUrl(prResult.url)}
+                        style={({ pressed }) => [
+                          styles.prResult,
+                          pressed && styles.branchRowPressed,
+                        ]}
+                      >
+                        <View style={styles.prResultCopy}>
+                          <Text style={styles.prResultTitle}>
+                            Pull request #{prResult.number} opened
+                          </Text>
+                          <Text style={styles.prResultUrl} numberOfLines={1}>
+                            {prResult.url}
+                          </Text>
+                        </View>
+                        <Ionicons
+                          name="open-outline"
+                          size={18}
+                          color={theme.colors.textPrimary}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
+            <View style={styles.syncActionRow}>
+              <Pressable
+                onPress={() => void pull()}
+                disabled={syncActionsDisabled}
+                style={({ pressed }) => [
+                  styles.syncActionBtn,
+                  pressed && styles.actionBtnPressed,
+                  syncActionsDisabled && styles.actionBtnDisabled,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.syncActionText,
+                    syncActionsDisabled && styles.actionBtnTextDisabled,
+                  ]}
+                >
+                  {pulling ? 'Pulling...' : 'Pull'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void fetchRemote()}
+                disabled={syncActionsDisabled}
+                style={({ pressed }) => [
+                  styles.syncActionBtn,
+                  pressed && styles.actionBtnPressed,
+                  syncActionsDisabled && styles.actionBtnDisabled,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.syncActionText,
+                    syncActionsDisabled && styles.actionBtnTextDisabled,
+                  ]}
+                >
+                  {fetching ? 'Fetching...' : 'Fetch'}
+                </Text>
+              </Pressable>
+            </View>
+
             <Text style={styles.sectionLabel}>Recent commits</Text>
             <View style={styles.card}>
               {history.length === 0 ? (
@@ -1134,6 +1539,45 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
                               </Text>
                             </Pressable>
                           ) : null}
+                          <Pressable
+                            onPress={() =>
+                              confirmRestoreFile(entry.stagePath, entry.untracked)
+                            }
+                            disabled={
+                              loading ||
+                              committing ||
+                              pushing ||
+                              stagingAll ||
+                              unstagingAll ||
+                              restoringPath === entry.stagePath ||
+                              stagingPath === entry.stagePath ||
+                              unstagingPath === entry.stagePath
+                            }
+                            style={({ pressed }) => [
+                              styles.fileActionBtn,
+                              styles.fileActionBtnDiscard,
+                              pressed && styles.fileActionBtnPressed,
+                              (loading ||
+                                committing ||
+                                pushing ||
+                                stagingAll ||
+                                unstagingAll ||
+                                restoringPath === entry.stagePath ||
+                                stagingPath === entry.stagePath ||
+                                unstagingPath === entry.stagePath) &&
+                                styles.fileActionBtnDisabled,
+                            ]}
+                          >
+                            <Text style={[styles.fileActionText, styles.fileActionTextDiscard]}>
+                              {restoringPath === entry.stagePath
+                                ? entry.untracked
+                                  ? 'Deleting...'
+                                  : 'Discarding...'
+                                : entry.untracked
+                                  ? 'Delete'
+                                  : 'Discard'}
+                            </Text>
+                          </Pressable>
                         </View>
                       </View>
                     ))}
@@ -1165,7 +1609,12 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
                 ) : null}
 
                 <Text style={styles.sectionLabel}>Unified diff</Text>
-                <View style={styles.diffCard}>
+                <View
+                  style={styles.diffCard}
+                  onLayout={(event) => {
+                    diffSectionOffsetRef.current = event.nativeEvent.layout.y;
+                  }}
+                >
                   {parsedDiff.files.length === 0 ? (
                     <Text style={styles.emptyFilesText}>
                       No patch output for current changes yet (likely untracked files only).
@@ -1185,6 +1634,7 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
                       >
                         {parsedDiff.files.map((file) => {
                           const selected = file.id === activeDiffTabId;
+                          const highlighted = file.id === highlightedDiffFileId;
                           return (
                             <Pressable
                               key={file.id}
@@ -1192,6 +1642,7 @@ export function GitScreen({ api, chat, onBack, onChatUpdated }: GitScreenProps) 
                               style={({ pressed }) => [
                                 styles.diffTab,
                                 selected && styles.diffTabActive,
+                                highlighted && styles.diffTabHighlighted,
                                 pressed && styles.diffTabPressed,
                               ]}
                             >
@@ -1681,6 +2132,121 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
   pushBtn: {
     marginTop: theme.spacing.xs,
   },
+  prCard: {
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.bgItem,
+    padding: theme.spacing.md,
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
+  },
+  prToggle: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    borderRadius: theme.radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.bgInput,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: 7,
+  },
+  prToggleActive: {
+    borderColor: theme.colors.borderHighlight,
+    backgroundColor: theme.colors.bgCanvasAccent,
+  },
+  prToggleLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  prToggleText: {
+    ...theme.typography.caption,
+    color: theme.colors.textPrimary,
+    fontWeight: '700',
+  },
+  prPanel: {
+    gap: theme.spacing.sm,
+  },
+  prFieldLabel: {
+    ...theme.typography.caption,
+    color: theme.colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0,
+  },
+  prBodyInput: {
+    minHeight: 80,
+    paddingTop: theme.spacing.md,
+    lineHeight: 20,
+  },
+  prDraftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+  },
+  prDraftCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  prDraftLabel: {
+    ...theme.typography.body,
+    color: theme.colors.textPrimary,
+    fontWeight: '600',
+  },
+  prDraftHint: {
+    ...theme.typography.caption,
+    color: theme.colors.textMuted,
+  },
+  prResult: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.successBorder,
+    backgroundColor: theme.colors.successBg,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+  },
+  prResultCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  prResultTitle: {
+    ...theme.typography.body,
+    color: theme.colors.textPrimary,
+    fontWeight: '600',
+  },
+  prResultUrl: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary,
+  },
+  syncActionRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.sm,
+  },
+  syncActionBtn: {
+    flex: 1,
+    borderRadius: theme.radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.bgInput,
+    paddingVertical: theme.spacing.md,
+    alignItems: 'center',
+  },
+  syncActionText: {
+    ...theme.typography.headline,
+    color: theme.colors.textPrimary,
+    fontSize: 15,
+  },
   actionBtnText: {
     ...theme.typography.headline,
     color: theme.colors.accentText,
@@ -1907,6 +2473,13 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
     color: theme.colors.textPrimary,
     fontWeight: '600',
   },
+  fileActionBtnDiscard: {
+    borderColor: theme.colors.errorBorder,
+    backgroundColor: theme.colors.errorBg,
+  },
+  fileActionTextDiscard: {
+    color: theme.colors.error,
+  },
   bulkActionBtn: {
     borderRadius: theme.radius.sm,
     borderWidth: StyleSheet.hairlineWidth,
@@ -1989,6 +2562,10 @@ const createStyles = (theme: AppTheme) => StyleSheet.create({
   diffTabActive: {
     borderColor: theme.colors.borderHighlight,
     backgroundColor: theme.colors.bgItem,
+  },
+  diffTabHighlighted: {
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.bgCanvasAccent,
   },
   diffTabPressed: {
     opacity: 0.85,
@@ -2344,6 +2921,34 @@ function findDiffFileIdForEntry(
   for (const file of files) {
     const keys = getDiffFileLookupKeys(file);
     if (keys.some((key) => lookupCandidates.has(key))) {
+      return file.id;
+    }
+  }
+
+  return null;
+}
+
+function findDiffFileIdForPath(
+  path: string,
+  files: UnifiedDiffFile[]
+): string | null {
+  const target = path.trim();
+  if (!target || files.length === 0) {
+    return null;
+  }
+
+  // Exact match against the diff's known path keys (display/old/new).
+  for (const file of files) {
+    if (getDiffFileLookupKeys(file).includes(target)) {
+      return file.id;
+    }
+  }
+
+  // Fall back to a suffix match so an absolute or differently-rooted focusPath
+  // still resolves to its repo-relative diff entry.
+  for (const file of files) {
+    const keys = getDiffFileLookupKeys(file);
+    if (keys.some((key) => target.endsWith(key) || key.endsWith(target))) {
       return file.id;
     }
   }

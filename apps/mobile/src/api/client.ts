@@ -172,6 +172,250 @@ interface CursorCredentialStatusResponse {
 
 type AppServerThreadSetNameResponse = Record<string, never>;
 
+/**
+ * Response shapes for the git pull/fetch/restore RPCs added to the bridge
+ * (`bridge/git/pull`, `bridge/git/fetch`, `bridge/git/restore` in main.rs).
+ * They mirror the wire shapes of `GitPushResponse`/`GitUnstageResponse`.
+ */
+interface GitPullResponse {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  pulled: boolean;
+  cwd?: string;
+}
+
+interface GitFetchResponse {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  fetched: boolean;
+  cwd?: string;
+}
+
+interface GitRestoreResponse {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  restored: boolean;
+  path: string;
+  cwd?: string;
+}
+
+/**
+ * Request/response for the `bridge/git/pr` RPC (main.rs:14314) which opens a
+ * GitHub pull request for the current branch via the GitHub REST API. All
+ * fields are optional: the bridge defaults the title to the last commit
+ * subject, the base to the repo's default branch, and draft to false.
+ */
+interface GitPullRequestOpenRequest {
+  cwd?: string;
+  title?: string;
+  body?: string;
+  base?: string;
+  draft?: boolean;
+}
+
+interface GitPullRequestResponse {
+  url: string;
+  number: number;
+  title: string;
+  state: string;
+  draft: boolean;
+  head: string;
+  base: string;
+  owner: string;
+  repo: string;
+  cwd: string;
+}
+
+/**
+ * Request for the streaming terminal exec RPC (`bridge/terminal/exec/stream`,
+ * main.rs:14007). Mirrors {@link TerminalExecRequest} plus an optional caller
+ * `execId` used to correlate the `bridge/terminal/output` / `bridge/terminal/exit`
+ * notifications. When omitted the bridge mints one and echoes it in the result.
+ */
+interface TerminalExecStreamRequest {
+  command: string;
+  cwd?: string;
+  timeoutMs?: number;
+  execId?: string;
+}
+
+/**
+ * Result of `bridge/terminal/exec/stream` (TerminalExecStreamResponse in
+ * main.rs:12085), returned once the process exits and every chunk has been
+ * broadcast. The streamed text itself arrives via {@link onTerminalOutput}.
+ */
+interface TerminalExecStreamResponse {
+  execId: string;
+  command: string;
+  cwd: string;
+  code: number | null;
+  timedOut: boolean;
+  truncated: boolean;
+  durationMs: number;
+}
+
+/**
+ * A single `bridge/terminal/output` notification chunk (main.rs:14034). `stream`
+ * is `'stdout'` or `'stderr'`; `chunk` is the decoded text fragment.
+ */
+interface TerminalOutputEvent {
+  execId: string;
+  stream: 'stdout' | 'stderr';
+  chunk: string;
+}
+
+/**
+ * The terminating `bridge/terminal/exit` notification (main.rs:14050),
+ * broadcast once per streaming exec after all output chunks.
+ */
+interface TerminalExitEvent {
+  execId: string;
+  code: number | null;
+  timedOut: boolean;
+  truncated: boolean;
+  durationMs: number;
+}
+
+/**
+ * A push device as returned by `bridge/push/list` (main.rs:862-879). The bridge
+ * deliberately withholds the full Expo token, exposing only a short
+ * `tokenSuffix` for display/identification.
+ */
+export interface PushDeviceInfo {
+  platform: string;
+  deviceName: string;
+  events: { turnCompleted: boolean; approvalRequested: boolean };
+  createdAt: string;
+  updatedAt: string;
+  tokenSuffix: string;
+}
+
+/**
+ * A claude MCP server as returned by `mcpServerStatus/list` (main.rs:10279,
+ * shaped by `claude_mcp_server_entry` at main.rs:10703). The bridge derives
+ * these by parsing claude's JSON config files for the request cwd; secrets
+ * (`env`/`headers`) are intentionally not surfaced. `transport` is the
+ * lowercased server type ("stdio" | "http" | "sse" | ...); `command` joins the
+ * command + args for display and is null for remote servers; `url` is set only
+ * for remote transports. `scope` is "user" | "project".
+ */
+export interface McpServerInfo {
+  name: string;
+  scope: string;
+  transport: string;
+  command: string | null;
+  url: string | null;
+}
+
+/**
+ * A claude skill as returned by `skills/list` (main.rs:10290, shaped by
+ * `claude_collect_skills_from` at main.rs:10906). Each is a `<dir>/SKILL.md`
+ * whose YAML frontmatter carries `name`/`description`; `name` falls back to the
+ * directory name and `description` is null when the frontmatter omits it.
+ * `scope` is "user" | "project" (project wins on a name clash).
+ */
+export interface SkillInfo {
+  name: string;
+  description: string | null;
+  path: string;
+  scope: string;
+}
+
+/**
+ * The `{ config: {...} }` snapshot returned by claude's read-only `config/read`
+ * (main.rs:10235). Other engines return a bare `{}` config the app reads
+ * `service_tier` from; claude enriches it with these engine-specific fields.
+ */
+export interface EngineConfig {
+  engine?: string;
+  model?: string | null;
+  permissionMode?: string;
+  cwd?: string;
+  mcpServerCount?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * How a {@link Schedule} recurs. Tagged union mirroring the bridge's
+ * `ScheduleCadence` (main.rs:1867): an `interval` fires every `intervalSecs`
+ * (clamped to the bridge minimum), a `dailyAt` fires once per day at the given
+ * UTC wall-clock `hour`/`minute`.
+ */
+export type ScheduleCadence =
+  | { type: 'interval'; intervalSecs: number }
+  | { type: 'dailyAt'; hour: number; minute: number };
+
+/**
+ * A recurring agent run as persisted by the bridge `ScheduleService`
+ * (`Schedule` at main.rs:1927, serde camelCase). A schedule targets either an
+ * existing `threadId` or describes a fresh thread to mint lazily via `engine` +
+ * `cwd`; `enabled` is opt-in (a schedule never fires unless explicitly true).
+ * `lastRunAt` is RFC3339 and null until the first fire; `nextRunAt` is epoch
+ * seconds. The bridge omits `threadId`/`engine`/`cwd` when unset.
+ */
+export interface Schedule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  threadId?: string;
+  engine?: string;
+  cwd?: string;
+  prompt: string;
+  cadence: ScheduleCadence;
+  lastRunAt: string | null;
+  nextRunAt: number;
+  createdAt: string;
+}
+
+/**
+ * Input for {@link HostBridgeApiClient.createSchedule} (`schedule/create`,
+ * main.rs:15505). `prompt` and `cadence` are required; `enabled` defaults to
+ * false bridge-side so a new schedule never fires until turned on. Supply
+ * either `threadId` (target an existing thread) or `engine` (mint a fresh
+ * thread on first fire) — the bridge rejects a schedule with neither.
+ */
+export interface CreateScheduleInput {
+  name?: string;
+  enabled?: boolean;
+  threadId?: string | null;
+  engine?: ChatEngine | string | null;
+  cwd?: string | null;
+  prompt: string;
+  cadence: ScheduleCadence;
+}
+
+/**
+ * Patch for {@link HostBridgeApiClient.updateSchedule} (`schedule/update`,
+ * main.rs:15535). Every field is optional; only the keys present are applied by
+ * the bridge (`ScheduleService::update`, main.rs:2055). Supplying a new
+ * `cadence` recomputes `nextRunAt`.
+ */
+export interface UpdateScheduleInput {
+  name?: string;
+  enabled?: boolean;
+  threadId?: string | null;
+  engine?: ChatEngine | string | null;
+  cwd?: string | null;
+  prompt?: string;
+  cadence?: ScheduleCadence;
+}
+
+/**
+ * The `schedule/fired` notification broadcast each time a schedule fires
+ * (main.rs:2215). `id` is the schedule id; `threadId` is the thread the turn
+ * started on (minted lazily for engine-targeted schedules); `firedAt` is
+ * RFC3339.
+ */
+export interface ScheduleFiredEvent {
+  id: string;
+  threadId: string;
+  turnId: string;
+  firedAt: string;
+}
+
 const CHAT_LIST_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'unknown'] as const;
 const CHAT_LIST_SOURCE_KINDS_WITH_SUBAGENTS = [
   ...CHAT_LIST_SOURCE_KINDS,
@@ -372,6 +616,12 @@ export class HostBridgeApiClient {
     return this.ws.request<{ ok: boolean; removed: boolean }>('bridge/push/unregister', {
       token,
     });
+  }
+
+  // The bridge never echoes full push tokens back to clients; each listed device
+  // exposes only a 6-char `tokenSuffix` for identification (main.rs:862-879).
+  listPushDevices(): Promise<{ devices: PushDeviceInfo[] }> {
+    return this.ws.request<{ devices: PushDeviceInfo[] }>('bridge/push/list');
   }
 
   async readCursorCredentials(): Promise<CursorCredentialStatus> {
@@ -1037,8 +1287,17 @@ export class HostBridgeApiClient {
       }
     }
 
+    // Reuse an in-flight read only when the caller did NOT ask for a fresh
+    // one. A forceRefresh caller (e.g. the turn/completed handler) must start
+    // its own read: an earlier non-forced read kicked off mid-turn (by a
+    // thread/status/changed sync) can still be in flight and resolve with a
+    // snapshot taken before the assistant message was committed. Piggybacking
+    // on that stale promise is exactly why live Claude/pi/opencode replies did
+    // not render until an unrelated refetch (focus change) ran. The fresh read
+    // below replaces the in-flight entry so concurrent non-forced callers
+    // dedupe onto it.
     const inFlight = this.chatInFlight.get(threadId);
-    if (inFlight) {
+    if (inFlight && !options.forceRefresh) {
       return cloneChat(await inFlight);
     }
 
@@ -1048,7 +1307,14 @@ export class HostBridgeApiClient {
         return snapshot.chat;
       })
       .finally(() => {
-        this.chatInFlight.delete(threadId);
+        // Only clear the in-flight entry if it is still THIS request. A
+        // concurrent forceRefresh read overwrites the map with its own promise;
+        // deleting by key unconditionally would drop that newer entry when this
+        // (older) read settles first, so later non-forced callers would miss the
+        // dedup and start redundant reads.
+        if (this.chatInFlight.get(threadId) === request) {
+          this.chatInFlight.delete(threadId);
+        }
       });
 
     this.chatInFlight.set(threadId, request);
@@ -1603,6 +1869,77 @@ export class HostBridgeApiClient {
     return this.ws.request<TerminalExecResponse>('bridge/terminal/exec', body);
   }
 
+  /**
+   * Start a streaming terminal exec via `bridge/terminal/exec/stream`
+   * (main.rs:14007). Output is delivered out-of-band as `bridge/terminal/output`
+   * notifications (subscribe with {@link onTerminalOutput}) and a terminating
+   * `bridge/terminal/exit` notification ({@link onTerminalExit}); the returned
+   * result carries the final metadata plus the `execId` used to correlate them.
+   * Subscribe before awaiting so no chunks are missed. Unlike {@link execTerminal},
+   * the bridge does not buffer stdout/stderr in the result.
+   */
+  runTerminalStream(body: TerminalExecStreamRequest): Promise<TerminalExecStreamResponse> {
+    const execId = body.execId?.trim();
+    return this.ws.request<TerminalExecStreamResponse>('bridge/terminal/exec/stream', {
+      command: body.command,
+      cwd: normalizeCwd(body.cwd) ?? null,
+      timeoutMs: body.timeoutMs ?? null,
+      execId: execId && execId.length > 0 ? execId : null,
+    });
+  }
+
+  /**
+   * Subscribe to `bridge/terminal/output` notifications emitted while a
+   * streaming exec runs (main.rs:14034). Filter on `execId` to match a specific
+   * {@link runTerminalStream} call. Returns an unsubscribe function.
+   */
+  onTerminalOutput(listener: (event: TerminalOutputEvent) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'bridge/terminal/output') {
+        return;
+      }
+      const params = toRecord(event.params);
+      const execId = readString(params?.execId);
+      const stream = readString(params?.stream);
+      const chunk = readString(params?.chunk);
+      if (!params || execId === null || chunk === null) {
+        return;
+      }
+      listener({
+        execId,
+        stream: stream === 'stderr' ? 'stderr' : 'stdout',
+        chunk,
+      });
+    });
+  }
+
+  /**
+   * Subscribe to the terminating `bridge/terminal/exit` notification broadcast
+   * once a streaming exec finishes (main.rs:14050). Filter on `execId` to match
+   * a specific {@link runTerminalStream} call. Returns an unsubscribe function.
+   */
+  onTerminalExit(listener: (event: TerminalExitEvent) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'bridge/terminal/exit') {
+        return;
+      }
+      const params = toRecord(event.params);
+      const execId = readString(params?.execId);
+      if (!params || execId === null) {
+        return;
+      }
+      const code = params.code;
+      const durationMs = params.durationMs;
+      listener({
+        execId,
+        code: typeof code === 'number' && Number.isFinite(code) ? code : null,
+        timedOut: params.timedOut === true,
+        truncated: params.truncated === true,
+        durationMs: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : 0,
+      });
+    });
+  }
+
   installGitHubAuth(
     body:
       | {
@@ -1638,6 +1975,25 @@ export class HostBridgeApiClient {
 
     return this.ws.request<GitHubAuthInstallResponse>('bridge/github/auth/install', {
       grants: normalizedGrants,
+    });
+  }
+
+  /**
+   * Subscribe to the bridge's `bridge/git/updated` notification. The bridge
+   * broadcasts the full, freshly-read git status (same shape as `gitStatus`)
+   * after commit/stage/unstage/switch/push so screens can update their state
+   * without an extra round-trip. Returns an unsubscribe function.
+   */
+  onGitUpdated(listener: (status: GitStatusResponse) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'bridge/git/updated') {
+        return;
+      }
+      const params = toRecord(event.params);
+      if (!params) {
+        return;
+      }
+      listener(params as unknown as GitStatusResponse);
     });
   }
 
@@ -1748,6 +2104,51 @@ export class HostBridgeApiClient {
     const normalizedCwd = normalizeCwd(cwd);
     return this.ws.request<GitPushResponse>('bridge/git/push', {
       cwd: normalizedCwd ?? null,
+    });
+  }
+
+  gitPull(cwd?: string): Promise<GitPullResponse> {
+    const normalizedCwd = normalizeCwd(cwd);
+    return this.ws.request<GitPullResponse>('bridge/git/pull', {
+      cwd: normalizedCwd ?? null,
+    });
+  }
+
+  gitFetch(cwd?: string): Promise<GitFetchResponse> {
+    const normalizedCwd = normalizeCwd(cwd);
+    return this.ws.request<GitFetchResponse>('bridge/git/fetch', {
+      cwd: normalizedCwd ?? null,
+    });
+  }
+
+  gitRestore(body: GitFileRequest): Promise<GitRestoreResponse> {
+    const path = body.path.trim();
+    if (!path) {
+      return Promise.reject(new Error('path must not be empty'));
+    }
+
+    return this.ws.request<GitRestoreResponse>('bridge/git/restore', {
+      path,
+      cwd: normalizeCwd(body.cwd) ?? null,
+    });
+  }
+
+  /**
+   * Open a GitHub pull request for the current branch via `bridge/git/pr`
+   * (main.rs:14314). Every field is optional: the bridge defaults the title to
+   * the last commit subject, the base to the repo's default branch, and draft
+   * to false. Surfaces GitHub's own error message (e.g. "A pull request already
+   * exists") as a rejected promise.
+   */
+  gitOpenPr(body: GitPullRequestOpenRequest = {}): Promise<GitPullRequestResponse> {
+    const title = body.title?.trim();
+    const base = body.base?.trim();
+    return this.ws.request<GitPullRequestResponse>('bridge/git/pr', {
+      cwd: normalizeCwd(body.cwd) ?? null,
+      title: title && title.length > 0 ? title : null,
+      body: body.body ?? null,
+      base: base && base.length > 0 ? base : null,
+      draft: body.draft ?? null,
     });
   }
 
@@ -2040,6 +2441,22 @@ export class HostBridgeApiClient {
       }
     }
 
+    // The turn-scoped match above keys on `turn.id === turnId`. For Claude (and
+    // pi) the engine assigns its own record uuids when it persists the turn, so
+    // the persisted turn id can never equal the `turn-<millis>` id that
+    // turn/start returned — the match always fails even though the user message
+    // IS already in the thread. Before fabricating a synthetic message, fall
+    // back to a content check regardless of whether the thread exposes turns;
+    // otherwise we append a duplicate of a message that's already present, which
+    // made the user's prompt render twice on the live send path (a reload uses
+    // getChat(), which never appends, which is why it looked correct only after
+    // switching focus). When the message is genuinely not persisted yet (e.g. a
+    // repeated prompt with a lagging read), the UI's pending-optimistic
+    // reconciliation still appends it, so display is unaffected.
+    if (chatHasRecentUserMessage(latest, normalizedContent, mentions, localImages)) {
+      this.rememberChat(latest);
+      return latest;
+    }
     const synthetic = appendSyntheticUserMessage(
       latest,
       normalizedContent,
@@ -2048,6 +2465,196 @@ export class HostBridgeApiClient {
     );
     this.rememberChat(synthetic);
     return synthetic;
+  }
+
+  /**
+   * Read claude's enriched `config/read` snapshot (main.rs:10235). Returns the
+   * `{ engine, model, permissionMode, cwd, mcpServerCount }` config the bridge
+   * derives from the live session plus claude's on-disk config. Other engines
+   * return a bare `{}` config, so callers should treat every field as optional.
+   */
+  async readEngineConfig(cwd?: string): Promise<EngineConfig> {
+    const response = await this.ws.request<Record<string, unknown>>('config/read', {
+      includeLayers: false,
+      cwd: normalizeCwd(cwd) ?? null,
+    });
+    const config = toRecord(response.config) ?? {};
+    return config as EngineConfig;
+  }
+
+  /**
+   * List the MCP servers configured for `cwd` via claude's read-only
+   * `mcpServerStatus/list` (main.rs:10279). The bridge parses claude's JSON
+   * config files (no subprocess); a missing/empty config yields an empty array.
+   */
+  async listMcpServers(cwd?: string): Promise<McpServerInfo[]> {
+    const response = await this.ws.request<Record<string, unknown>>('mcpServerStatus/list', {
+      cwd: normalizeCwd(cwd) ?? null,
+    });
+    const rawServers = Array.isArray(response.servers) ? response.servers : [];
+    return rawServers
+      .map((entry) => readMcpServerInfo(entry))
+      .filter((entry): entry is McpServerInfo => entry !== null);
+  }
+
+  /**
+   * List claude skills for `cwd` via the read-only `skills/list` RPC
+   * (main.rs:10290). Enumerates `<cwd>/.claude/skills/` (scope "project") and
+   * `~/.claude/skills/` (scope "user"); missing dirs yield an empty array.
+   */
+  async listSkills(cwd?: string): Promise<SkillInfo[]> {
+    const response = await this.ws.request<Record<string, unknown>>('skills/list', {
+      cwd: normalizeCwd(cwd) ?? null,
+    });
+    const rawSkills = Array.isArray(response.skills) ? response.skills : [];
+    return rawSkills
+      .map((entry) => readSkillInfo(entry))
+      .filter((entry): entry is SkillInfo => entry !== null);
+  }
+
+  /**
+   * List every persisted recurring agent run via `schedule/list`
+   * (main.rs:15504), each typed to the {@link Schedule} model.
+   */
+  async listSchedules(): Promise<Schedule[]> {
+    const response = await this.ws.request<Record<string, unknown>>('schedule/list');
+    const rawSchedules = Array.isArray(response.schedules) ? response.schedules : [];
+    return rawSchedules
+      .map((entry) => readSchedule(entry))
+      .filter((entry): entry is Schedule => entry !== null);
+  }
+
+  /**
+   * Create a recurring agent run via `schedule/create` (main.rs:15505). `prompt`
+   * and `cadence` are required and the schedule must target either a `threadId`
+   * or an `engine`; the bridge defaults `enabled` to false so it never fires
+   * until turned on. Returns the created {@link Schedule}.
+   */
+  async createSchedule(input: CreateScheduleInput): Promise<Schedule> {
+    const prompt = input.prompt.trim();
+    if (!prompt) {
+      return Promise.reject(new Error('prompt must not be empty'));
+    }
+    const threadId = normalizeScheduleString(input.threadId);
+    const engine = normalizeScheduleString(input.engine);
+    if (!threadId && !engine) {
+      return Promise.reject(
+        new Error('schedule requires either threadId or engine')
+      );
+    }
+
+    const response = await this.ws.request<Record<string, unknown>>('schedule/create', {
+      name: input.name?.trim() ?? '',
+      enabled: input.enabled === true,
+      threadId: threadId ?? null,
+      engine: engine ?? null,
+      cwd: normalizeCwd(input.cwd) ?? null,
+      prompt,
+      cadence: input.cadence,
+    });
+    const schedule = readSchedule(response.schedule);
+    if (!schedule) {
+      throw new Error('schedule/create did not return a schedule payload');
+    }
+    return schedule;
+  }
+
+  /**
+   * Patch an existing schedule via `schedule/update` (main.rs:15535). Only the
+   * fields present in `patch` are applied; supplying a new `cadence` recomputes
+   * the next fire time bridge-side. Returns the updated {@link Schedule}.
+   */
+  async updateSchedule(id: string, patch: UpdateScheduleInput): Promise<Schedule> {
+    const scheduleId = id.trim();
+    if (!scheduleId) {
+      return Promise.reject(new Error('id must not be empty'));
+    }
+
+    const params: Record<string, unknown> = { id: scheduleId };
+    if (patch.name !== undefined) {
+      params.name = patch.name.trim();
+    }
+    if (patch.enabled !== undefined) {
+      params.enabled = patch.enabled;
+    }
+    if (patch.threadId !== undefined) {
+      params.threadId = normalizeScheduleString(patch.threadId) ?? null;
+    }
+    if (patch.engine !== undefined) {
+      params.engine = normalizeScheduleString(patch.engine) ?? null;
+    }
+    if (patch.cwd !== undefined) {
+      params.cwd = normalizeCwd(patch.cwd) ?? null;
+    }
+    if (patch.prompt !== undefined) {
+      params.prompt = patch.prompt;
+    }
+    if (patch.cadence !== undefined) {
+      params.cadence = patch.cadence;
+    }
+
+    const response = await this.ws.request<Record<string, unknown>>('schedule/update', params);
+    const schedule = readSchedule(response.schedule);
+    if (!schedule) {
+      throw new Error('schedule/update did not return a schedule payload');
+    }
+    return schedule;
+  }
+
+  /**
+   * Delete a schedule via `schedule/delete` (main.rs:15549). Resolves to
+   * whether a schedule with that id was actually removed.
+   */
+  async deleteSchedule(id: string): Promise<boolean> {
+    const scheduleId = id.trim();
+    if (!scheduleId) {
+      return Promise.reject(new Error('id must not be empty'));
+    }
+    const response = await this.ws.request<Record<string, unknown>>('schedule/delete', {
+      id: scheduleId,
+    });
+    return response.removed === true;
+  }
+
+  /**
+   * Force a schedule to fire immediately, out of band of its cadence, via
+   * `schedule/runNow` (main.rs:15558). The fire itself emits a `schedule/fired`
+   * notification (subscribe with {@link onScheduleFired}).
+   */
+  async runScheduleNow(id: string): Promise<void> {
+    const scheduleId = id.trim();
+    if (!scheduleId) {
+      return Promise.reject(new Error('id must not be empty'));
+    }
+    await this.ws.request('schedule/runNow', { id: scheduleId });
+  }
+
+  /**
+   * Subscribe to the bridge's `schedule/fired` notification (main.rs:2215),
+   * broadcast each time a schedule fires (cadence or {@link runScheduleNow}).
+   * Returns an unsubscribe function. Mirrors {@link onGitUpdated} /
+   * {@link onTerminalOutput}.
+   */
+  onScheduleFired(listener: (event: ScheduleFiredEvent) => void): () => void {
+    return this.ws.onEvent((event: RpcNotification) => {
+      if (event.method !== 'schedule/fired') {
+        return;
+      }
+      const params = toRecord(event.params);
+      const id = readString(params?.id);
+      const threadId = readString(params?.threadId);
+      const turnId = readString(params?.turnId);
+      const firedAt = readString(params?.firedAt);
+      if (!params || id === null || threadId === null) {
+        return;
+      }
+      listener({
+        id,
+        threadId,
+        turnId: turnId ?? '',
+        firedAt: firedAt ?? '',
+      });
+    });
   }
 }
 
@@ -2061,6 +2668,102 @@ function normalizeCwd(cwd: string | null | undefined): string | null {
   }
   const trimmed = cwd.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+// Trim a schedule string field (threadId/engine), collapsing empty/missing
+// values to null so they serialize as `null` (the bridge filters blanks).
+function normalizeScheduleString(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function readMcpServerInfo(value: unknown): McpServerInfo | null {
+  const record = toRecord(value);
+  const name = readString(record?.name);
+  if (!record || name === null) {
+    return null;
+  }
+  return {
+    name,
+    scope: readString(record.scope) ?? '',
+    transport: readString(record.transport) ?? '',
+    command: readString(record.command),
+    url: readString(record.url),
+  };
+}
+
+function readSkillInfo(value: unknown): SkillInfo | null {
+  const record = toRecord(value);
+  const name = readString(record?.name);
+  if (!record || name === null) {
+    return null;
+  }
+  return {
+    name,
+    description: readString(record.description),
+    path: readString(record.path) ?? '',
+    scope: readString(record.scope) ?? '',
+  };
+}
+
+// Parse the bridge's `ScheduleCadence` tagged object (main.rs:1867). Unknown or
+// malformed cadences yield null so a bad entry drops out instead of crashing.
+function readScheduleCadence(value: unknown): ScheduleCadence | null {
+  const record = toRecord(value);
+  if (!record) {
+    return null;
+  }
+  const type = readString(record.type);
+  if (type === 'interval') {
+    const intervalSecs = record.intervalSecs;
+    if (typeof intervalSecs !== 'number' || !Number.isFinite(intervalSecs)) {
+      return null;
+    }
+    return { type: 'interval', intervalSecs };
+  }
+  if (type === 'dailyAt') {
+    const hour = record.hour;
+    const minute = record.minute;
+    if (
+      typeof hour !== 'number' ||
+      !Number.isFinite(hour) ||
+      typeof minute !== 'number' ||
+      !Number.isFinite(minute)
+    ) {
+      return null;
+    }
+    return { type: 'dailyAt', hour, minute };
+  }
+  return null;
+}
+
+function readSchedule(value: unknown): Schedule | null {
+  const record = toRecord(value);
+  const id = readString(record?.id);
+  if (!record || id === null) {
+    return null;
+  }
+  const cadence = readScheduleCadence(record.cadence);
+  if (!cadence) {
+    return null;
+  }
+  const nextRunAt = record.nextRunAt;
+  return {
+    id,
+    name: readString(record.name) ?? '',
+    enabled: record.enabled === true,
+    threadId: readString(record.threadId) ?? undefined,
+    engine: readString(record.engine) ?? undefined,
+    cwd: readString(record.cwd) ?? undefined,
+    prompt: readString(record.prompt) ?? '',
+    cadence,
+    lastRunAt: readString(record.lastRunAt),
+    nextRunAt: typeof nextRunAt === 'number' && Number.isFinite(nextRunAt) ? nextRunAt : 0,
+    createdAt: readString(record.createdAt) ?? '',
+  };
 }
 
 function normalizeListLimit(limit: unknown): number {
@@ -2552,7 +3255,13 @@ function normalizeChatEngine(value: string | null | undefined): ChatEngine | nul
   }
 
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'codex' || normalized === 'opencode' || normalized === 'cursor') {
+  if (
+    normalized === 'codex' ||
+    normalized === 'opencode' ||
+    normalized === 'cursor' ||
+    normalized === 'pi' ||
+    normalized === 'claude'
+  ) {
     return normalized;
   }
 

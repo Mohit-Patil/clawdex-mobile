@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
@@ -78,6 +79,7 @@ import { ComposerUsageLimits } from '../components/ComposerUsageLimits';
 import { BrandMark } from '../components/BrandMark';
 import { PromptLibrarySheet } from '../components/PromptLibrarySheet';
 import { SelectionSheet, type SelectionSheetOption } from '../components/SelectionSheet';
+import { ChatEngineIcon } from '../components/ChatEngineIcon';
 import { WorkspacePickerModal } from '../components/WorkspacePickerModal';
 import {
   buildComposerUsageLimitAlert,
@@ -165,7 +167,6 @@ import {
   EXTERNAL_COMPLETE_STATUS_HINTS,
   type ChatModelPreference,
   type SelectedServiceTier,
-  SLASH_COMMANDS,
   toRecord,
   readString,
   readNumber,
@@ -232,7 +233,9 @@ import {
   parseSlashCommand,
   parseSlashQuery,
   findSlashCommandDefinition,
-  filterSlashCommands,
+  filterEngineSlashCommands,
+  getEngineSlashCommands,
+  type SlashCommandEngineCapabilities,
   formatAgentThreadOptionTitle,
   iconForAgentThread,
   stripMarkdownInline,
@@ -243,6 +246,8 @@ import {
   describeStartedToolEvent,
   describeCompletedToolEvent,
   describeWebSearchToolEvent,
+  readCompletedFileChangePaths,
+  toFileChangeTargetLabel,
   appendRunEventHistory,
   normalizeCodexEventType,
   extractCodexFailureMessage,
@@ -275,7 +280,7 @@ interface MainScreenProps {
   bridgeUrl: string;
   bridgeToken?: string | null;
   onOpenDrawer: () => void;
-  onOpenGit: (chat: Chat) => void;
+  onOpenGit: (chat: Chat, options?: { focusPath?: string }) => void;
   onOpenLocalPreview?: (targetUrl: string) => void;
   onOpenBridgeRecoveryGuide?: () => void;
   defaultStartCwd?: string | null;
@@ -297,6 +302,18 @@ const SUGGESTIONS = [
 ];
 const OPEN_CHAT_MIN_LOADING_MS = 250;
 const EMPTY_MODEL_OPTIONS: ModelOption[] = [];
+// In-chat message search (find bar). Debounce keystrokes before recomputing
+// matches so long transcripts don't re-scan on every character, and cap the
+// query length to keep substring scans bounded.
+const TRANSCRIPT_SEARCH_DEBOUNCE_MS = 180;
+const MAX_TRANSCRIPT_SEARCH_QUERY_LENGTH = 200;
+
+function normalizeTranscriptSearchQuery(value: string): string {
+  return value
+    .replace(/\r\n/g, ' ')
+    .replace(/\n/g, ' ')
+    .slice(0, MAX_TRANSCRIPT_SEARCH_QUERY_LENGTH);
+}
 
 export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
   function MainScreen(
@@ -405,6 +422,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const [creating, setCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [, setActiveCommands] = useState<RunEvent[]>([]);
+    // Most recent changed file path for the active chat — powers a tap-to-diff
+    // affordance that opens the Git screen focused on that path.
+    const [lastFileChangePath, setLastFileChangePath] = useState<string | null>(null);
     const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
     const [pendingUserInputRequest, setPendingUserInputRequest] =
       useState<PendingUserInputRequest | null>(null);
@@ -414,6 +434,11 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const [activePlan, setActivePlan] = useState<ActivePlanState | null>(null);
     const [activeBridgeUiSurfaces, setActiveBridgeUiSurfaces] = useState<BridgeUiSurface[]>([]);
     const streamingTextRef = useRef<string | null>(null);
+    // Mirror of streamingTextRef in React state so the transcript can render the
+    // in-flight assistant reply live. The ref is kept as the source of truth for
+    // the merge logic (and to avoid stale closures); the state only drives
+    // re-renders of the streaming bubble for the CURRENTLY selected thread.
+    const [streamingText, setStreamingTextState] = useState<string | null>(null);
     const setStreamingText = useCallback(
       (
         next:
@@ -421,12 +446,14 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           | null
           | ((previous: string | null) => string | null)
       ) => {
-        streamingTextRef.current =
+        const resolved =
           typeof next === 'function'
             ? (
                 next as (previous: string | null) => string | null
               )(streamingTextRef.current)
             : next;
+        streamingTextRef.current = resolved;
+        setStreamingTextState(resolved);
       },
       []
     );
@@ -478,6 +505,14 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const [gitCheckoutCloning, setGitCheckoutCloning] = useState(false);
     const [chatTitleMenuVisible, setChatTitleMenuVisible] = useState(false);
     const [agentThreadMenuVisible, setAgentThreadMenuVisible] = useState(false);
+    // In-chat message search (find bar). `findQuery` is the raw input; the
+    // debounced copy is what actually drives matching in the transcript.
+    const [findBarVisible, setFindBarVisible] = useState(false);
+    const [findQuery, setFindQuery] = useState('');
+    const [debouncedFindQuery, setDebouncedFindQuery] = useState('');
+    const [findActiveMatchIndex, setFindActiveMatchIndex] = useState(0);
+    const [findMatchCount, setFindMatchCount] = useState(0);
+    const findInputRef = useRef<TextInput>(null);
     const [modelModalVisible, setModelModalVisible] = useState(false);
     const [modelSettingsMenuVisible, setModelSettingsMenuVisible] = useState(false);
     const [engineModalVisible, setEngineModalVisible] = useState(false);
@@ -811,6 +846,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const chatModelPreferencesRef = useRef<Record<string, ChatModelPreference>>({});
     const [chatModelPreferencesLoaded, setChatModelPreferencesLoaded] = useState(false);
     const chatPlanSnapshotsRef = useRef<Record<string, ActivePlanState>>({});
+    // Last user prompt submitted per thread, used to power the error card's
+    // Retry affordance (re-send the prompt that triggered the failed turn).
+    const lastSentPromptByThreadRef = useRef<Record<string, string>>({});
     const bridgeUiSurfaceSnapshotsRef = useRef<Record<string, BridgeUiSurface[]>>({});
     const [, setChatPlanSnapshotsLoaded] = useState(false);
     const bridgeUiSurfacePersistenceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -832,6 +870,21 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       ? resolveChatEngine(selectedChat.engine)
       : preferredNewChatEngine;
     const activeChatEngineLabel = getChatEngineLabel(activeChatEngine);
+    // Bridge capability gating. Prefer the bridge's `supports.*` flags (mirrors
+    // BrowserScreen/SettingsScreen reads) and only fall back to per-engine
+    // defaults when a flag is missing for the active engine.
+    const bridgeSupports = bridgeCapabilities?.supports;
+    const supportsTurnSteer = bridgeSupports
+      ? bridgeSupports.turnSteer === true
+      : activeChatEngine === 'codex';
+    const supportsReview = bridgeSupports
+      ? bridgeSupports.reviewStart === true
+      : activeChatEngine !== 'opencode';
+    // The bridge has no dedicated compaction flag yet, so derive it from the
+    // active engine (Claude Code rejects thread/compact/start).
+    const supportsCompaction = activeChatEngine !== 'claude';
+    // Fast mode / service tier is a Codex-only (ChatGPT-auth) concept.
+    const supportsFastMode = activeChatEngine === 'codex';
     const modelOptions = modelOptionsByEngine[activeChatEngine] ?? EMPTY_MODEL_OPTIONS;
     const pendingEngineDefaults = defaultEngineSettings?.[preferredNewChatEngine] ?? null;
     const preferredDefaultModelId = normalizeModelId(pendingEngineDefaults?.modelId);
@@ -839,10 +892,23 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const activeApprovalPolicy = toApprovalPolicyForMode(approvalMode);
     const attachmentWorkspace = selectedChat?.cwd ?? preferredStartCwd ?? null;
     attachmentWorkspaceRef.current = attachmentWorkspace;
+    // Single source of truth for which slash commands are offered: both the
+    // slash suggestion list and the /help palette filter SLASH_COMMANDS through
+    // the engine-aware helper using these flags + the active engine. This
+    // replaces the inline /review + /compact filtering Batch 1 added here.
+    const slashCommandCapabilities = useMemo<SlashCommandEngineCapabilities>(
+      () => ({
+        supportsTurnSteer,
+        supportsReview,
+        supportsCompaction,
+        supportsFastMode,
+      }),
+      [supportsTurnSteer, supportsReview, supportsCompaction, supportsFastMode]
+    );
     const slashQuery = parseSlashQuery(draft);
     const slashSuggestions =
       slashQuery !== null
-        ? filterSlashCommands(slashQuery)
+        ? filterEngineSlashCommands(slashQuery, activeChatEngine, slashCommandCapabilities)
         : [];
     const mentionQuery = parseMentionQuery(draft);
     const mentionPathSuggestions = useMemo(
@@ -1662,11 +1728,25 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       externalStatusFullSyncNextAllowedAtRef.current =
         Date.now() + env.externalStatusFullSyncDebounceMs;
 
+      // Capture the authoritative-read sequence at launch. A status-sync read
+      // can be kicked off mid-turn (against a pre-reply snapshot) and resolve
+      // AFTER the turn/completed `loadChat` has already rendered the reply. Since
+      // `resolveEquivalentChat` happily replaces newer messages with an older
+      // snapshot, applying that late stale result would drop the just-rendered
+      // assistant reply until an unrelated refetch (focus change) ran — the
+      // 2-3 min "reply appears late" bug. `loadChat` bumps `loadChatRequestRef`,
+      // so if it changed while this read was in flight a newer authoritative
+      // read has superseded us and this result must be discarded. Forcing the
+      // read also prevents piggybacking on an even-staler in-flight promise.
+      const fullSyncReadSeq = loadChatRequestRef.current;
       api
-        .getChat(queuedThreadId)
+        .getChat(queuedThreadId, { forceRefresh: true })
         .then((latest) => {
           const resolvedLatest = mergeChatWithPendingOptimisticMessages(latest);
           if (chatIdRef.current !== queuedThreadId) {
+            return;
+          }
+          if (loadChatRequestRef.current !== fullSyncReadSeq) {
             return;
           }
           setSelectedChat((prev) => {
@@ -2604,6 +2684,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       setError(null);
       setSelectedServiceTier(undefined);
       setActiveCommands([]);
+      setLastFileChangePath(null);
       setThreadContextUsage(null);
       setPendingApproval(null);
       setPendingUserInputRequest(null);
@@ -3744,6 +3825,64 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       setChatTitleMenuVisible(true);
     }, [selectedChat]);
 
+    // Debounce the find query so long transcripts only re-scan after the user
+    // pauses typing, then reset the active match to the first hit.
+    useEffect(() => {
+      if (!findBarVisible) {
+        return;
+      }
+      const handle = setTimeout(() => {
+        setDebouncedFindQuery(findQuery.trim());
+        setFindActiveMatchIndex(0);
+      }, TRANSCRIPT_SEARCH_DEBOUNCE_MS);
+      return () => clearTimeout(handle);
+    }, [findBarVisible, findQuery]);
+
+    const closeFindBar = useCallback(() => {
+      setFindBarVisible(false);
+      setFindQuery('');
+      setDebouncedFindQuery('');
+      setFindActiveMatchIndex(0);
+      setFindMatchCount(0);
+      Keyboard.dismiss();
+    }, []);
+
+    const openFindBar = useCallback(() => {
+      if (!selectedChat) {
+        return;
+      }
+      setFindBarVisible(true);
+      // Defer focus until the bar has mounted.
+      requestAnimationFrame(() => findInputRef.current?.focus());
+    }, [selectedChat]);
+
+    const handleFindMatchCountChange = useCallback((count: number) => {
+      setFindMatchCount(count);
+      setFindActiveMatchIndex((current) => {
+        if (count === 0) {
+          return 0;
+        }
+        return current > count - 1 ? count - 1 : current;
+      });
+    }, []);
+
+    const goToNextMatch = useCallback(() => {
+      setFindActiveMatchIndex((current) =>
+        findMatchCount === 0 ? 0 : (current + 1) % findMatchCount
+      );
+    }, [findMatchCount]);
+
+    const goToPreviousMatch = useCallback(() => {
+      setFindActiveMatchIndex((current) =>
+        findMatchCount === 0 ? 0 : (current - 1 + findMatchCount) % findMatchCount
+      );
+    }, [findMatchCount]);
+
+    // Close the find bar (and clear highlights) whenever the active chat changes.
+    useEffect(() => {
+      closeFindBar();
+    }, [closeFindBar, selectedChatId]);
+
     const openCollaborationModeMenu = useCallback(() => {
       setCollaborationModeMenuVisible(true);
     }, []);
@@ -3827,6 +3966,16 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const chatTitleMenuOptions = useMemo<SelectionSheetOption[]>(
       () => [
         {
+          key: 'find-in-chat',
+          title: 'Find in chat',
+          description: 'Search the messages in this transcript.',
+          icon: 'search-outline',
+          onPress: () => {
+            setChatTitleMenuVisible(false);
+            openFindBar();
+          },
+        },
+        {
           key: 'rename-chat',
           title: 'Rename chat',
           description: 'Update the title shown in the transcript and sidebar.',
@@ -3837,7 +3986,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           },
         },
       ],
-      [openRenameModal]
+      [openFindBar, openRenameModal]
     );
 
     const collaborationModeOptions = useMemo<SelectionSheetOption[]>(
@@ -3945,20 +4094,24 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             setCollaborationModeMenuVisible(true);
           },
         },
-        {
-          key: 'fast-mode',
-          title: fastModeEnabled ? 'Disable fast mode' : 'Enable fast mode',
-          description:
-            selectedChatId !== null
-              ? 'Applies to the next message in this chat.'
-              : 'Applies to the next new chat.',
-          icon: 'flash-outline',
-          meta: fastModeEnabled ? 'On' : 'Off',
-          onPress: () => {
-            setModelSettingsMenuVisible(false);
-            void toggleFastMode();
-          },
-        },
+        ...(supportsFastMode
+          ? [
+              {
+                key: 'fast-mode',
+                title: fastModeEnabled ? 'Disable fast mode' : 'Enable fast mode',
+                description:
+                  selectedChatId !== null
+                    ? 'Applies to the next message in this chat.'
+                    : 'Applies to the next new chat.',
+                icon: 'flash-outline' as const,
+                meta: fastModeEnabled ? 'On' : 'Off',
+                onPress: () => {
+                  setModelSettingsMenuVisible(false);
+                  void toggleFastMode();
+                },
+              },
+            ]
+          : []),
       ],
       [
         activeEffortLabel,
@@ -3968,6 +4121,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         openEffortModal,
         openModelModal,
         selectedChatId,
+        supportsFastMode,
         toggleFastMode,
         activeChatEngineLabel,
         availableNewChatEngines.length,
@@ -3986,12 +4140,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
               : engine === 'cursor'
                 ? 'Use the Cursor SDK harness and Cursor model catalog.'
                 : 'Use the Codex backend and its model catalog.',
-          icon:
-            engine === 'opencode'
-              ? ('layers-outline' as const)
-              : engine === 'cursor'
-                ? ('code-slash-outline' as const)
-              : ('sparkles-outline' as const),
+          leading: <ChatEngineIcon engine={engine} size={18} />,
           selected: activeChatEngine === engine,
           onPress: () => selectPendingChatEngine(engine),
         })),
@@ -4184,6 +4333,48 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       [scrollToBottomIfPinned, selectedChatId]
     );
 
+    // Surface a failed/errored turn as a persistent error card in the
+    // transcript. Keyed by the turn id so repeated renders/refreshes don't
+    // duplicate it; preserved across loadChat() by resolveEquivalentChat (the
+    // server's thread/read has no renderable error item, so it must survive
+    // client-side). Without this an engine error — e.g. a Codex provider
+    // 401 — completed silently as "Turn completed" with no reply and no cause.
+    const appendErrorSystemMessage = useCallback(
+      (threadId: string, key: string, message: string) => {
+        const normalized = message.trim();
+        if (!threadId || !normalized) {
+          return;
+        }
+        const messageId = `local-error-${key}`;
+        const createdAt = new Date().toISOString();
+        setSelectedChat((prev) => {
+          if (!prev || prev.id !== threadId) {
+            return prev;
+          }
+          if (prev.messages.some((existing) => existing.id === messageId)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            updatedAt: createdAt,
+            statusUpdatedAt: createdAt,
+            messages: [
+              ...prev.messages,
+              {
+                id: messageId,
+                role: 'system',
+                systemKind: 'error',
+                content: normalized,
+                createdAt,
+              },
+            ],
+          };
+        });
+        scrollToBottomIfPinned(true);
+      },
+      [scrollToBottomIfPinned]
+    );
+
     const upsertLiveReasoningMessage = useCallback(
       (threadId: string, delta?: string | null) => {
         if (!threadId || chatIdRef.current !== threadId) {
@@ -4358,6 +4549,9 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           });
         } else {
           setError(message);
+          if (chatIdRef.current) {
+            appendErrorSystemMessage(chatIdRef.current, `send-${message}`, message);
+          }
           setActivity({
             tone: 'error',
             title: 'Turn failed',
@@ -4370,7 +4564,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         stopRequestedRef.current = interruptedByUser;
         clearRunWatchdog();
       },
-      [appendStopSystemMessageIfNeeded, clearRunWatchdog]
+      [appendErrorSystemMessage, appendStopSystemMessageIfNeeded, clearRunWatchdog]
     );
 
     const interruptActiveTurn = useCallback(
@@ -4519,12 +4713,19 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         }
 
         if (name === 'help') {
-          const lines = SLASH_COMMANDS.map((command) => {
+          // Engine-aware palette: only list commands the active engine + bridge
+          // capabilities actually support, via the same helper as the inline
+          // slash suggestions (one source of truth).
+          const lines = getEngineSlashCommands(
+            activeChatEngine,
+            slashCommandCapabilities
+          ).map((command) => {
             const suffix = command.argsHint ? ` ${command.argsHint}` : '';
-            const scope = command.mobileSupported ? 'mobile' : 'CLI only';
-            return `/${command.name}${suffix} — ${command.summary} (${scope})`;
+            return `/${command.name}${suffix} — ${command.summary}`;
           });
-          appendLocalAssistantMessage(`Supported slash commands:\n${lines.join('\n')}`);
+          appendLocalAssistantMessage(
+            `Supported slash commands for ${activeChatEngineLabel}:\n${lines.join('\n')}`
+          );
           return true;
         }
 
@@ -4882,6 +5083,20 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             return true;
           }
 
+          // Claude Code has no compaction command, so the bridge would reject
+          // thread/compact/start with an error. Surface a friendly message
+          // instead (mirrors the review gate for OpenCode below).
+          if (!supportsCompaction) {
+            const detail = 'Compaction is not supported for Claude Code chats yet.';
+            setError(detail);
+            setActivity({
+              tone: 'error',
+              title: 'Compact unavailable',
+              detail,
+            });
+            return true;
+          }
+
           try {
             setActivity({
               tone: 'running',
@@ -4907,7 +5122,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             return true;
           }
 
-          if (selectedChat?.engine === 'opencode') {
+          if (!supportsReview) {
             const detail = 'Review is not supported for OpenCode chats yet.';
             setError(detail);
             setActivity({
@@ -5003,6 +5218,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       },
       [
         activeChatEngine,
+        activeChatEngineLabel,
         activeEffort,
         activeModelId,
         activeEffortLabel,
@@ -5011,6 +5227,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         activeServiceTier,
         api,
         appendLocalAssistantMessage,
+        slashCommandCapabilities,
         bumpRunWatchdog,
         clearRunWatchdog,
         discardOptimisticUserMessage,
@@ -5026,6 +5243,8 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         selectedChat,
         selectedChatId,
         selectedCollaborationMode,
+        supportsCompaction,
+        supportsReview,
         handleTurnFailure,
         rememberChatModelPreference,
         scrollToBottomReliable,
@@ -5643,6 +5862,8 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           }
           return true;
         }
+        // Remember the prompt so a failed turn can be retried from the error card.
+        lastSentPromptByThreadRef.current[targetChatId] = content;
         const resolvedCollaborationMode =
           options?.collaborationMode ?? selectedCollaborationMode;
         const turnMentions =
@@ -5951,6 +6172,35 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       sendMessageContentRef.current = sendMessageContent;
     }, [sendMessageContent]);
 
+    const handleDismissError = useCallback(() => {
+      setError(null);
+    }, []);
+
+    const handleCopyError = useCallback((message: string) => {
+      void Clipboard.setStringAsync(message);
+    }, []);
+
+    const handleRetryLastPrompt = useCallback(() => {
+      const threadId = selectedChatId?.trim();
+      if (!threadId) {
+        return;
+      }
+      const prompt = lastSentPromptByThreadRef.current[threadId]?.trim();
+      if (!prompt) {
+        return;
+      }
+      setError(null);
+      void sendMessageContentRef.current(prompt, { allowSlashCommands: false });
+    }, [selectedChatId]);
+
+    const handleRetryConnection = useCallback(() => {
+      setError(null);
+      // Force an immediate reconnect instead of waiting on the passive backoff:
+      // disconnect tears down any pending socket/timers, connect opens a fresh one.
+      ws.disconnect();
+      ws.connect();
+    }, [ws]);
+
     const sendMessage = useCallback(async () => {
       const content = draft.trim();
       if (!content) {
@@ -5984,6 +6234,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       const canSteer =
         Boolean(threadId) &&
         Boolean(nextQueuedMessage) &&
+        supportsTurnSteer &&
         !pendingApproval?.id &&
         !pendingUserInputRequest?.id;
 
@@ -6020,6 +6271,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       pendingUserInputRequest?.id,
       scrollToBottomReliable,
       selectedChatId,
+      supportsTurnSteer,
     ]);
 
     const handleCancelQueuedMessage = useCallback(async (messageId: string) => {
@@ -6582,6 +6834,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             streamingText: null,
           }));
           setActiveCommands([]);
+          setLastFileChangePath(null);
           setStreamingText(null);
           bumpRunWatchdog();
           setActivity({
@@ -7086,8 +7339,21 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
               title: failed ? 'Turn failed' : 'Working',
             });
           }
+          if (itemType === 'fileChange') {
+            const changedPaths = readCompletedFileChangePaths(item);
+            const focusPath = changedPaths[changedPaths.length - 1] ?? null;
+            if (focusPath) {
+              setLastFileChangePath(focusPath);
+            }
+          }
           if (itemType === 'toolCall') {
             upsertLiveCursorToolMessage(threadId, item);
+          }
+          if (itemType === 'agentMessage') {
+            // The persisted assistant message has landed (loadChat / message sync
+            // will render it). Clear the live streaming bubble immediately so the
+            // streamed text doesn't briefly duplicate the real reply.
+            setStreamingText(null);
           }
           return;
         }
@@ -7160,8 +7426,14 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           const interruptedByUser = status === 'interrupted' && stopRequestedRef.current;
           const turnError = toRecord(turn?.error) ?? toRecord(params?.error);
           const turnErrorMessage = readString(turnError?.message);
+          // Some engines (e.g. Codex on a provider auth failure) report a turn
+          // that ended in error but with a non-"failed" status; trust the
+          // presence of an error payload, not just the status string.
+          const hasTurnError = Boolean(turnErrorMessage) && !interruptedByUser;
           const terminalStatus: ChatStatus =
-            status === 'failed' || (status === 'interrupted' && !interruptedByUser)
+            status === 'failed' ||
+            (status === 'interrupted' && !interruptedByUser) ||
+            hasTurnError
               ? 'error'
               : 'complete';
           const terminalStatusAt = new Date().toISOString();
@@ -7195,7 +7467,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           reasoningSummaryRef.current = {};
           codexReasoningBufferRef.current = '';
 
-          if (status === 'failed' || status === 'interrupted') {
+          if (status === 'failed' || status === 'interrupted' || hasTurnError) {
             if (interruptedByUser) {
               setError(null);
               appendStopSystemMessageIfNeeded();
@@ -7204,7 +7476,13 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 title: 'Turn stopped',
               });
             } else {
-              setError(turnErrorMessage ?? `turn ${status ?? 'failed'}`);
+              const errorText = turnErrorMessage ?? `turn ${status ?? 'failed'}`;
+              setError(errorText);
+              appendErrorSystemMessage(
+                threadId,
+                completedTurnId ?? terminalStatusAt,
+                errorText
+              );
               setActivity({
                 tone: 'error',
                 title: 'Turn failed',
@@ -7534,6 +7812,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       pendingUserInputRequest?.id,
       loadChat,
       appendStopSystemMessageIfNeeded,
+      appendErrorSystemMessage,
       bumpRunWatchdog,
       clearDeferredDisconnectActivity,
       cacheCodexRuntimeForThread,
@@ -7821,6 +8100,17 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       onOpenGit(selectedChat);
     }, [onOpenGit, selectedChat]);
 
+    const handleOpenGitFocusPath = useCallback(
+      (focusPath: string) => {
+        if (!selectedChat) {
+          return;
+        }
+        const normalized = focusPath.trim();
+        onOpenGit(selectedChat, normalized ? { focusPath: normalized } : undefined);
+      },
+      [onOpenGit, selectedChat]
+    );
+
     const handleComposerFocus = useCallback(() => {
       requestAnimationFrame(() => {
         scrollToBottomReliable(true);
@@ -7967,18 +8257,27 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         } satisfies ActivityState;
       }
 
-      if (!isLoading && !isTurnLikelyRunning && selectedChat?.status === 'complete') {
-        return {
-          tone: 'complete',
-          title: 'Turn completed',
-        } satisfies ActivityState;
-      }
-
-      if (activity.tone === 'error' && activity.title === 'Turn failed') {
+      // Surface turn failures before the "complete" branch — a failed turn may
+      // still report status==='complete' while an error card / lastError is
+      // present, which otherwise shows a misleading green "Turn completed" strip.
+      const hasTurnFailure =
+        !isLoading &&
+        !isTurnLikelyRunning &&
+        (selectedChat?.status === 'error' ||
+          (activity.tone === 'error' && activity.title === 'Turn failed') ||
+          Boolean(turnFailureDetail));
+      if (hasTurnFailure) {
         return {
           tone: 'error',
           title: 'Turn failed',
           detail: turnFailureDetail ?? undefined,
+        } satisfies ActivityState;
+      }
+
+      if (!isLoading && !isTurnLikelyRunning && selectedChat?.status === 'complete') {
+        return {
+          tone: 'complete',
+          title: 'Turn completed',
         } satisfies ActivityState;
       }
 
@@ -8234,16 +8533,27 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
     const canSteerQueuedMessage =
       Boolean(oldestQueuedMessage) &&
       Boolean(selectedChatId) &&
+      supportsTurnSteer &&
       !showingOptimisticQueuedMessage &&
       !pendingApproval &&
       !pendingUserInputRequest &&
       !queueActionInFlight;
     const canCancelQueuedMessage =
       Boolean(oldestQueuedMessage) && !showingOptimisticQueuedMessage && !queueActionInFlight;
+    // Per-chip cancel is a steer-adjacent affordance, so gate it on the same
+    // engine capability that gates steering; hide the X entirely when unsupported.
+    const canCancelQueuedChip =
+      supportsTurnSteer && !showingOptimisticQueuedMessage && !queueActionInFlight;
+    const cancelingQueuedMessageId =
+      queueActionKind === 'cancel' ? queueActionItemId : null;
+    const showQueuedMessageChips =
+      Boolean(selectedChat) && !isOpeningChat && selectedQueuedMessages.length > 0;
     const queuedMessageSteerDisabledReason = showingOptimisticQueuedMessage
       ? 'Sending the queued message to the bridge.'
       : selectedQueueError?.message
       ? selectedQueueError.message
+      : !supportsTurnSteer
+      ? 'Steering is not supported for this engine.'
       : queueActionKind === 'steer'
         ? 'Sending the queued message to the current turn.'
         : queueActionKind === 'cancel'
@@ -8286,6 +8596,13 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
       !isOpeningChat &&
       !showBridgeRecoveryBanner &&
       !showUsageLimitBanner;
+    // A changed file from the active turn becomes a tap-to-diff affordance that
+    // opens the Git screen focused on that path.
+    const fileChangeDiffPath =
+      Boolean(selectedChat) && lastFileChangePath ? lastFileChangePath : null;
+    const fileChangeDiffLabel = fileChangeDiffPath
+      ? toFileChangeTargetLabel(fileChangeDiffPath)
+      : null;
     const chatBottomInset = shouldShowComposer
       ? theme.spacing.lg
       : Math.max(theme.spacing.xxl, safeAreaInsets.bottom + theme.spacing.lg);
@@ -8298,6 +8615,11 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
         : usageLimitAlert && isRateLimitReachedMessage(error)
           ? null
           : error;
+    const canRetryLastPrompt = Boolean(
+      selectedChatId &&
+        ws.isConnected &&
+        (lastSentPromptByThreadRef.current[selectedChatId]?.trim() ?? '').length > 0
+    );
     const androidComposerReservedInset = shouldShowComposer
       ? Math.max(
           theme.spacing.lg,
@@ -8323,7 +8645,54 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           !overlay && !keyboardVisible ? styles.composerContainerResting : null,
         ]}
       >
-        {visibleError ? <Text style={styles.errorText}>{visibleError}</Text> : null}
+        {visibleError ? (
+          <View style={styles.errorCard}>
+            <View style={styles.errorCardTopRow}>
+              <View style={styles.errorCardIconWrap}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={16}
+                  color={theme.colors.error}
+                />
+              </View>
+              <Text style={styles.errorCardBody}>{visibleError}</Text>
+              <Pressable
+                onPress={handleDismissError}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.errorCardDismiss,
+                  pressed && styles.errorCardDismissPressed,
+                ]}
+              >
+                <Ionicons name="close" size={16} color={theme.colors.textMuted} />
+              </Pressable>
+            </View>
+            <View style={styles.errorCardActions}>
+              <Pressable
+                onPress={() => handleCopyError(visibleError)}
+                style={({ pressed }) => [
+                  styles.errorCardButton,
+                  pressed && styles.errorCardButtonPressed,
+                ]}
+              >
+                <Ionicons name="copy-outline" size={13} color={theme.colors.textSecondary} />
+                <Text style={styles.errorCardButtonText}>Copy</Text>
+              </Pressable>
+              {canRetryLastPrompt ? (
+                <Pressable
+                  onPress={handleRetryLastPrompt}
+                  style={({ pressed }) => [
+                    styles.errorCardButton,
+                    pressed && styles.errorCardButtonPressed,
+                  ]}
+                >
+                  <Ionicons name="refresh" size={13} color={theme.colors.textSecondary} />
+                  <Text style={styles.errorCardButtonText}>Retry</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
         {showBridgeRecoveryBanner ? (
           <View style={styles.bridgeRecoveryBanner}>
             <View style={styles.bridgeRecoveryBannerTopRow}>
@@ -8343,19 +8712,33 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 </Text>
               </View>
             </View>
-            {onOpenBridgeRecoveryGuide ? (
+            <View style={styles.bridgeRecoveryBannerActions}>
               <Pressable
-                onPress={onOpenBridgeRecoveryGuide}
+                onPress={handleRetryConnection}
                 style={({ pressed }) => [
                   styles.bridgeRecoveryBannerButton,
                   pressed && styles.bridgeRecoveryBannerButtonPressed,
                 ]}
               >
+                <Ionicons name="refresh" size={13} color={theme.colors.accentText} />
                 <Text style={styles.bridgeRecoveryBannerButtonText}>
-                  How to start bridge
+                  Retry connection now
                 </Text>
               </Pressable>
-            ) : null}
+              {onOpenBridgeRecoveryGuide ? (
+                <Pressable
+                  onPress={onOpenBridgeRecoveryGuide}
+                  style={({ pressed }) => [
+                    styles.bridgeRecoveryBannerSecondaryButton,
+                    pressed && styles.bridgeRecoveryBannerSecondaryButtonPressed,
+                  ]}
+                >
+                  <Text style={styles.bridgeRecoveryBannerSecondaryButtonText}>
+                    How to start bridge
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         ) : null}
         {!showBridgeRecoveryBanner && showUsageLimitBanner && usageLimitAlert ? (
@@ -8419,6 +8802,16 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             }}
           />
         ) : null}
+        {showQueuedMessageChips ? (
+          <QueuedMessageChips
+            queuedMessages={selectedQueuedMessages}
+            cancelEnabled={canCancelQueuedChip}
+            cancelingMessageId={cancelingQueuedMessageId}
+            onCancelQueuedMessage={(messageId) => {
+              void handleCancelQueuedMessage(messageId);
+            }}
+          />
+        ) : null}
         {showSlashSuggestions ? (
           <ScrollView
             style={[
@@ -8444,9 +8837,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 >
                   <Text style={styles.slashSuggestionTitle}>{`/${command.name}${suffix}`}</Text>
                   <Text style={styles.slashSuggestionSummary} numberOfLines={1}>
-                    {command.mobileSupported
-                      ? command.summary
-                      : `${command.summary} · CLI only`}
+                    {command.summary}
                   </Text>
                 </Pressable>
               );
@@ -8495,12 +8886,32 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           ) : null
         ) : null}
         {overlay && showFloatingActivity ? (
-          <View pointerEvents="none" style={styles.activityDock}>
-            <ActivityBar
-              title={displayedActivity.title}
-              detail={activityDetail}
-              tone={displayedActivity.tone}
-            />
+          <View pointerEvents="box-none" style={styles.activityDock}>
+            <View pointerEvents="none">
+              <ActivityBar
+                title={displayedActivity.title}
+                detail={activityDetail}
+                tone={displayedActivity.tone}
+              />
+            </View>
+            {fileChangeDiffPath && fileChangeDiffLabel ? (
+              <Pressable
+                onPress={() => handleOpenGitFocusPath(fileChangeDiffPath)}
+                style={({ pressed }) => [
+                  styles.fileChangeDiffChip,
+                  pressed && styles.fileChangeDiffChipPressed,
+                ]}
+              >
+                <Ionicons
+                  name="git-branch-outline"
+                  size={12}
+                  color={theme.colors.textSecondary}
+                />
+                <Text style={styles.fileChangeDiffChipText} numberOfLines={1}>
+                  {`View diff · ${fileChangeDiffLabel}`}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
         <ChatInput
@@ -8517,7 +8928,7 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
           attachments={composerAttachments}
           onRemoveAttachment={removeComposerAttachment}
           isLoading={isLoading}
-          placeholder={selectedChat ? 'Reply...' : 'Message Codex...'}
+          placeholder={selectedChat ? 'Reply...' : `Message ${activeChatEngineLabel}...`}
           voiceState={canUseVoiceInput ? voiceRecorder.voiceState : 'idle'}
           voiceRecordingDurationMillis={
             canUseVoiceInput ? voiceRecorder.recordingDurationMillis : 0
@@ -8813,34 +9224,103 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                   </Text>
                 </Pressable>
               ) : null}
-              <Pressable
-                style={({ pressed }) => [
-                  styles.fastChip,
-                  fastModeEnabled && styles.fastChipEnabled,
-                  pressed && styles.modelChipPressed,
-                  fastModeControlDisabled && styles.sessionMetaChipDisabled,
-                ]}
-                onPress={() => {
-                  void toggleFastMode();
-                }}
-                disabled={fastModeControlDisabled}
-              >
-                <Ionicons
-                  name={fastModeEnabled ? 'flash' : 'flash-outline'}
-                  size={12}
-                  color={fastModeEnabled ? theme.colors.textPrimary : theme.colors.textMuted}
-                />
-                <Text
-                  style={[
-                    styles.modelChipText,
-                    fastModeEnabled && styles.fastChipTextEnabled,
+              {supportsFastMode ? (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.fastChip,
+                    fastModeEnabled && styles.fastChipEnabled,
+                    pressed && styles.modelChipPressed,
+                    fastModeControlDisabled && styles.sessionMetaChipDisabled,
                   ]}
-                  numberOfLines={1}
+                  onPress={() => {
+                    void toggleFastMode();
+                  }}
+                  disabled={fastModeControlDisabled}
                 >
-                  Fast
-                </Text>
-              </Pressable>
+                  <Ionicons
+                    name={fastModeEnabled ? 'flash' : 'flash-outline'}
+                    size={12}
+                    color={fastModeEnabled ? theme.colors.textPrimary : theme.colors.textMuted}
+                  />
+                  <Text
+                    style={[
+                      styles.modelChipText,
+                      fastModeEnabled && styles.fastChipTextEnabled,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Fast
+                  </Text>
+                </Pressable>
+              ) : null}
             </ScrollView>
+          </View>
+        ) : null}
+
+        {selectedChat && !isOpeningChat && findBarVisible ? (
+          <View style={styles.findBar} accessibilityRole="search">
+            <View style={styles.findBarInputWrap}>
+              <Ionicons name="search-outline" size={14} color={theme.colors.textMuted} />
+              <TextInput
+                ref={findInputRef}
+                style={styles.findBarInput}
+                value={findQuery}
+                onChangeText={(text) => setFindQuery(normalizeTranscriptSearchQuery(text))}
+                placeholder="Find in chat"
+                placeholderTextColor={theme.colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                maxLength={MAX_TRANSCRIPT_SEARCH_QUERY_LENGTH}
+                keyboardAppearance={theme.keyboardAppearance}
+                onSubmitEditing={goToNextMatch}
+                accessibilityLabel="Find in chat"
+              />
+            </View>
+            <Text style={styles.findBarCount} accessibilityLabel={`${String(
+              debouncedFindQuery ? (findMatchCount === 0 ? 0 : findActiveMatchIndex + 1) : 0
+            )} of ${String(findMatchCount)} matches`}>
+              {debouncedFindQuery
+                ? `${String(findMatchCount === 0 ? 0 : findActiveMatchIndex + 1)}/${String(findMatchCount)}`
+                : '0/0'}
+            </Text>
+            <Pressable
+              onPress={goToPreviousMatch}
+              disabled={findMatchCount === 0}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Previous match"
+              style={({ pressed }) => [
+                styles.findBarButton,
+                pressed && styles.findBarButtonPressed,
+                findMatchCount === 0 && styles.findBarButtonDisabled,
+              ]}
+            >
+              <Ionicons name="chevron-up" size={16} color={theme.colors.textPrimary} />
+            </Pressable>
+            <Pressable
+              onPress={goToNextMatch}
+              disabled={findMatchCount === 0}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Next match"
+              style={({ pressed }) => [
+                styles.findBarButton,
+                pressed && styles.findBarButtonPressed,
+                findMatchCount === 0 && styles.findBarButtonDisabled,
+              ]}
+            >
+              <Ionicons name="chevron-down" size={16} color={theme.colors.textPrimary} />
+            </Pressable>
+            <Pressable
+              onPress={closeFindBar}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Close find bar"
+              style={({ pressed }) => [styles.findBarButton, pressed && styles.findBarButtonPressed]}
+            >
+              <Ionicons name="close" size={18} color={theme.colors.textPrimary} />
+            </Pressable>
           </View>
         ) : null}
 
@@ -8918,6 +9398,10 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                   onScrollInteractionStart={clearPendingScrollRetries}
                   autoScrollStateRef={autoScrollStateRef}
                   bottomInset={androidComposerReservedInset}
+                  streamingText={streamingText}
+                  searchQuery={findBarVisible ? debouncedFindQuery : ''}
+                  searchActiveMatchIndex={findActiveMatchIndex}
+                  onSearchMatchCountChange={handleFindMatchCountChange}
                 />
               ) : isOpeningChat ? (
                 <ChatOpeningView />
@@ -8925,9 +9409,11 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 <ComposeView
                   startWorkspaceLabel={defaultStartWorkspaceLabel}
                   showEnginePicker={availableNewChatEngines.length > 1}
+                  engine={activeChatEngine}
                   engineLabel={activeChatEngineLabel}
                   modelReasoningLabel={modelReasoningLabel}
                   collaborationModeLabel={collaborationModeLabel}
+                  showFastMode={supportsFastMode}
                   fastModeEnabled={fastModeEnabled}
                   fastModeLabel={fastModeLabel}
                   keyboardVisible={keyboardVisible}
@@ -8970,6 +9456,10 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
                 onScrollInteractionStart={clearPendingScrollRetries}
                 autoScrollStateRef={autoScrollStateRef}
                 bottomInset={chatBottomInset}
+                streamingText={streamingText}
+                searchQuery={findBarVisible ? debouncedFindQuery : ''}
+                searchActiveMatchIndex={findActiveMatchIndex}
+                onSearchMatchCountChange={handleFindMatchCountChange}
               />
             ) : isOpeningChat ? (
               <ChatOpeningView />
@@ -8977,9 +9467,11 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
               <ComposeView
                 startWorkspaceLabel={defaultStartWorkspaceLabel}
                 showEnginePicker={availableNewChatEngines.length > 1}
+                engine={activeChatEngine}
                 engineLabel={activeChatEngineLabel}
                 modelReasoningLabel={modelReasoningLabel}
                 collaborationModeLabel={collaborationModeLabel}
+                showFastMode={supportsFastMode}
                 fastModeEnabled={fastModeEnabled}
                 fastModeLabel={fastModeLabel}
                 keyboardVisible={false}
@@ -8996,12 +9488,32 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
             )}
 
             {showFloatingActivity ? (
-              <View pointerEvents="none" style={styles.activityDock}>
-                <ActivityBar
-                  title={displayedActivity.title}
-                  detail={activityDetail}
-                  tone={displayedActivity.tone}
-                />
+              <View pointerEvents="box-none" style={styles.activityDock}>
+                <View pointerEvents="none">
+                  <ActivityBar
+                    title={displayedActivity.title}
+                    detail={activityDetail}
+                    tone={displayedActivity.tone}
+                  />
+                </View>
+                {fileChangeDiffPath && fileChangeDiffLabel ? (
+                  <Pressable
+                    onPress={() => handleOpenGitFocusPath(fileChangeDiffPath)}
+                    style={({ pressed }) => [
+                      styles.fileChangeDiffChip,
+                      pressed && styles.fileChangeDiffChipPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name="git-branch-outline"
+                      size={12}
+                      color={theme.colors.textSecondary}
+                    />
+                    <Text style={styles.fileChangeDiffChipText} numberOfLines={1}>
+                      {`View diff · ${fileChangeDiffLabel}`}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
 
@@ -9550,9 +10062,11 @@ export const MainScreen = forwardRef<MainScreenHandle, MainScreenProps>(
 function ComposeView({
   startWorkspaceLabel,
   showEnginePicker,
+  engine,
   engineLabel,
   modelReasoningLabel,
   collaborationModeLabel,
+  showFastMode,
   fastModeEnabled,
   fastModeLabel,
   keyboardVisible,
@@ -9566,9 +10080,11 @@ function ComposeView({
 }: {
   startWorkspaceLabel: string;
   showEnginePicker: boolean;
+  engine: ChatEngine;
   engineLabel: string;
   modelReasoningLabel: string;
   collaborationModeLabel: string;
+  showFastMode: boolean;
   fastModeEnabled: boolean;
   fastModeLabel: string;
   keyboardVisible: boolean;
@@ -9628,7 +10144,7 @@ function ComposeView({
           ]}
           onPress={onOpenEnginePicker}
         >
-          <Ionicons name="layers-outline" size={16} color={theme.colors.textMuted} />
+          <ChatEngineIcon engine={engine} size={16} />
           <Text style={styles.workspaceSelectLabel} numberOfLines={1}>
             {engineLabel}
           </Text>
@@ -9661,23 +10177,25 @@ function ComposeView({
         </Text>
         <Ionicons name="chevron-forward" size={14} color={theme.colors.textMuted} />
       </Pressable>
-      <Pressable
-        style={({ pressed }) => [
-          styles.workspaceSelectBtn,
-          pressed && styles.workspaceSelectBtnPressed,
-        ]}
-        onPress={onToggleFastMode}
-      >
-        <Ionicons name="flash-outline" size={16} color={theme.colors.textMuted} />
-        <Text style={styles.workspaceSelectLabel} numberOfLines={1}>
-          {fastModeLabel}
-        </Text>
-        <Ionicons
-          name={fastModeEnabled ? 'checkmark-circle' : 'ellipse-outline'}
-          size={14}
-          color={theme.colors.textMuted}
-        />
-      </Pressable>
+      {showFastMode ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.workspaceSelectBtn,
+            pressed && styles.workspaceSelectBtnPressed,
+          ]}
+          onPress={onToggleFastMode}
+        >
+          <Ionicons name="flash-outline" size={16} color={theme.colors.textMuted} />
+          <Text style={styles.workspaceSelectLabel} numberOfLines={1}>
+            {fastModeLabel}
+          </Text>
+          <Ionicons
+            name={fastModeEnabled ? 'checkmark-circle' : 'ellipse-outline'}
+            size={14}
+            color={theme.colors.textMuted}
+          />
+        </Pressable>
+      ) : null}
       <View style={styles.suggestions}>
         {SUGGESTIONS.map((s, index) => (
           <Pressable
@@ -9871,8 +10389,32 @@ function areChatStatusMapsEquivalent(
 }
 
 function resolveEquivalentChat(previous: Chat, next: Chat): Chat {
-  const stabilizedNext = preserveRecentUserTurnTranscript(previous, next);
+  const stabilizedNext = preserveLocalErrorMessages(
+    previous,
+    preserveRecentUserTurnTranscript(previous, next)
+  );
   return areChatsEquivalent(previous, stabilizedNext) ? previous : stabilizedNext;
+}
+
+// Locally-injected turn-error cards (id `local-error-*`) have no counterpart in
+// the server's thread/read, so a refresh would otherwise drop them. Carry them
+// over for the same thread so a failed turn's cause stays visible.
+function preserveLocalErrorMessages(previous: Chat, next: Chat): Chat {
+  if (previous.id !== next.id) {
+    return next;
+  }
+  const nextIds = new Set(next.messages.map((message) => message.id));
+  const carried = previous.messages.filter(
+    (message) =>
+      message.role === 'system' &&
+      message.systemKind === 'error' &&
+      message.id.startsWith('local-error-') &&
+      !nextIds.has(message.id)
+  );
+  if (carried.length === 0) {
+    return next;
+  }
+  return { ...next, messages: [...next.messages, ...carried] };
 }
 
 function mergeChatSummaryPreservingMessages(previous: Chat, summary: ChatSummary): Chat {
@@ -10422,6 +10964,88 @@ function QueuedMessageDock({
           <Text style={styles.queuedMessageHint}>{steerDisabledReason}</Text>
         ) : null}
       </View>
+    </View>
+  );
+}
+
+function toQueuedMessageChipLabel(content: string): string {
+  const collapsed = content.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= 48) {
+    return collapsed;
+  }
+  return `${collapsed.slice(0, 47).trimEnd()}…`;
+}
+
+function QueuedMessageChips({
+  queuedMessages,
+  cancelEnabled,
+  cancelingMessageId,
+  onCancelQueuedMessage,
+}: {
+  queuedMessages: BridgeQueuedMessage[];
+  cancelEnabled: boolean;
+  cancelingMessageId: string | null;
+  onCancelQueuedMessage: (messageId: string) => void;
+}) {
+  const theme = useAppTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
+  if (queuedMessages.length === 0) {
+    return null;
+  }
+
+  return (
+    <View style={styles.queuedMessageChipsDock}>
+      <Text style={styles.queuedMessageChipsLabel}>
+        {queuedMessages.length === 1
+          ? '1 message queued'
+          : `${String(queuedMessages.length)} messages queued`}
+      </Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.queuedMessageChipsRow}
+      >
+        {queuedMessages.map((item, index) => {
+          const canceling = cancelingMessageId === item.id;
+          const chipCancelEnabled = cancelEnabled && !canceling;
+          return (
+            <View
+              key={item.id}
+              style={[
+                styles.queuedMessageChip,
+                !cancelEnabled && styles.queuedMessageChipReadonly,
+                canceling && styles.queuedMessageChipDisabled,
+              ]}
+            >
+              <Text style={styles.queuedMessageChipIndex}>{String(index + 1)}</Text>
+              <Text style={styles.queuedMessageChipText} numberOfLines={1}>
+                {toQueuedMessageChipLabel(item.content)}
+              </Text>
+              {cancelEnabled ? (
+                <Pressable
+                  onPress={() => onCancelQueuedMessage(item.id)}
+                  disabled={!chipCancelEnabled}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel queued message"
+                  style={({ pressed }) => [
+                    styles.queuedMessageChipCancel,
+                    pressed && chipCancelEnabled && styles.queuedMessageChipCancelPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="close"
+                    size={12}
+                    color={chipCancelEnabled ? theme.colors.error : theme.colors.textMuted}
+                  />
+                </Pressable>
+              ) : null}
+            </View>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 }

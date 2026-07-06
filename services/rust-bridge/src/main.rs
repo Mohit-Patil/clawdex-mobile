@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
         Arc, OnceLock, RwLock as StdRwLock,
     },
     time::{Duration, Instant, SystemTime},
@@ -32,7 +32,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose, Engine as _};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use futures_util::{stream, SinkExt, StreamExt};
 use reqwest::{Client as HttpClient, Method as HttpMethod, Url};
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,12 @@ struct BridgeConfig {
     cli_bin: String,
     opencode_cli_bin: String,
     cursor_app_server_bin: String,
+    pi_cli_bin: String,
+    pi_session_dir: Option<String>,
+    claude_cli_bin: String,
+    claude_projects_dir: Option<String>,
+    claude_max_processes: usize,
+    claude_default_model: Option<String>,
     active_engine: BridgeRuntimeEngine,
     enabled_engines: Vec<BridgeRuntimeEngine>,
     opencode_host: String,
@@ -156,6 +162,15 @@ impl BridgeConfig {
             env::var("OPENCODE_CLI_BIN").unwrap_or_else(|_| "opencode".to_string());
         let cursor_app_server_bin =
             env::var("CURSOR_APP_SERVER_BIN").unwrap_or_else(|_| "cursor-app-server".to_string());
+        let pi_cli_bin = env::var("PI_CLI_BIN").unwrap_or_else(|_| "pi".to_string());
+        let pi_session_dir = read_non_empty_env("PI_SESSION_DIR");
+        let claude_cli_bin = env::var("CLAUDE_CLI_BIN").unwrap_or_else(|_| "claude".to_string());
+        let claude_projects_dir = read_non_empty_env("CLAUDE_PROJECTS_DIR");
+        let claude_max_processes = read_non_empty_env("CLAUDE_MAX_PROCESSES")
+            .and_then(|raw| raw.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(8);
+        let claude_default_model = read_non_empty_env("CLAUDE_DEFAULT_MODEL");
         let requested_active_engine = match env::var("BRIDGE_ACTIVE_ENGINE") {
             Ok(raw) => parse_bridge_runtime_engine(raw.trim())
                 .ok_or_else(|| format!("unsupported BRIDGE_ACTIVE_ENGINE value: {raw}"))?,
@@ -220,6 +235,12 @@ impl BridgeConfig {
             cli_bin,
             opencode_cli_bin,
             cursor_app_server_bin,
+            pi_cli_bin,
+            pi_session_dir,
+            claude_cli_bin,
+            claude_projects_dir,
+            claude_max_processes,
+            claude_default_model,
             active_engine,
             enabled_engines,
             opencode_host,
@@ -663,6 +684,593 @@ async fn configure_git_credential_store(
     Ok(())
 }
 
+// ---- Network git operations (pull / fetch / per-file restore) --------------
+//
+// `GitService` (services/git.rs) owns the non-network git porcelain, but the
+// network mutations live here next to the credential-store setup they depend
+// on: `configure_git_credential_store` registers a global `credential.helper`
+// (x-access-token over https://github.com), so plain `git pull` / `git fetch`
+// pick the injected GitHub token up automatically — no per-op credential
+// plumbing required (same as `clone_repo` / `push`). These run git through the
+// shared `state.terminal.execute_binary` helper, mirroring the `-C <repo>`
+// invocation style the rest of the git ops use.
+
+/// Resolve a request `cwd` to an absolute repository path, enforcing the same
+/// BRIDGE_WORKDIR containment rule `GitService::resolve_repo_path` applies (the
+/// git.rs resolver is private, so we mirror it here for the network ops).
+fn resolve_git_repo_path(
+    state: &Arc<AppState>,
+    raw_cwd: Option<&str>,
+) -> Result<PathBuf, BridgeError> {
+    let root = &state.config.workdir;
+    let normalized_root = normalize_path(root);
+    let requested = match raw_cwd {
+        Some(raw) if !raw.trim().is_empty() => {
+            let path = PathBuf::from(raw);
+            if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            }
+        }
+        _ => root.to_path_buf(),
+    };
+
+    let normalized = normalize_path(&requested);
+    if !state.config.allow_outside_root_cwd && !normalized.starts_with(&normalized_root) {
+        return Err(BridgeError::invalid_params(
+            "cwd must stay within BRIDGE_WORKDIR",
+        ));
+    }
+
+    Ok(normalized)
+}
+
+/// Resolve a request `path` to a repo-relative path, rejecting absolutes and
+/// any path that escapes the repository root (mirrors git.rs's private
+/// `resolve_repo_relative_path`).
+fn resolve_git_repo_relative_path(raw_path: &str, repo_path: &Path) -> Result<String, BridgeError> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(BridgeError::invalid_params("path must not be empty"));
+    }
+
+    let requested = PathBuf::from(trimmed);
+    if requested.is_absolute() {
+        return Err(BridgeError::invalid_params(
+            "path must be relative to repository",
+        ));
+    }
+
+    let normalized_repo = normalize_path(repo_path);
+    let normalized_target = normalize_path(&repo_path.join(&requested));
+    if !normalized_target.starts_with(&normalized_repo) {
+        return Err(BridgeError::invalid_params(
+            "path must stay within repository root",
+        ));
+    }
+
+    let relative = normalized_target
+        .strip_prefix(&normalized_repo)
+        .map_err(|_| BridgeError::invalid_params("path must stay within repository root"))?;
+    if relative.as_os_str().is_empty() {
+        return Err(BridgeError::invalid_params("path must point to a file"));
+    }
+
+    Ok(relative.to_string_lossy().to_string())
+}
+
+/// `git -C <repo> pull --ff-only` on the current branch. Credentials flow from
+/// the global credential.helper configured at startup.
+async fn git_pull_current_branch(
+    state: &Arc<AppState>,
+    raw_cwd: Option<&str>,
+) -> Result<GitPullResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, raw_cwd)?;
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "pull".to_string(),
+        "--ff-only".to_string(),
+    ];
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.clone(), Some(120_000))
+        .await?;
+
+    Ok(GitPullResponse {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        pulled: result.code == Some(0),
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
+/// `git -C <repo> fetch --all --prune`. Credentials flow from the global
+/// credential.helper configured at startup.
+async fn git_fetch_all(
+    state: &Arc<AppState>,
+    raw_cwd: Option<&str>,
+) -> Result<GitFetchResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, raw_cwd)?;
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "fetch".to_string(),
+        "--all".to_string(),
+        "--prune".to_string(),
+    ];
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.clone(), Some(120_000))
+        .await?;
+
+    Ok(GitFetchResponse {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        fetched: result.code == Some(0),
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
+/// Discard a single file's working-tree changes. Tracked files are reverted with
+/// `git restore --source=HEAD --staged --worktree -- <path>` (drops both the
+/// staged and unstaged edits back to HEAD); a path that git reports as untracked
+/// is deleted from the worktree with `git clean -f -- <path>` instead, since
+/// `restore` cannot revert a file that has no committed/index version.
+async fn git_restore_file(
+    state: &Arc<AppState>,
+    path: &str,
+    raw_cwd: Option<&str>,
+) -> Result<GitRestoreResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, raw_cwd)?;
+    let relative_path = resolve_git_repo_relative_path(path, &repo_path)?;
+
+    let is_untracked = git_path_is_untracked(state, &repo_path, &relative_path).await?;
+
+    let args = if is_untracked {
+        vec![
+            "-C".to_string(),
+            repo_path.to_string_lossy().to_string(),
+            "clean".to_string(),
+            "-f".to_string(),
+            "--".to_string(),
+            relative_path.clone(),
+        ]
+    } else {
+        vec![
+            "-C".to_string(),
+            repo_path.to_string_lossy().to_string(),
+            "restore".to_string(),
+            "--source=HEAD".to_string(),
+            "--staged".to_string(),
+            "--worktree".to_string(),
+            "--".to_string(),
+            relative_path.clone(),
+        ]
+    };
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.clone(), None)
+        .await?;
+
+    Ok(GitRestoreResponse {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        restored: result.code == Some(0),
+        path: relative_path,
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
+/// Determine whether `relative_path` is untracked (`??` in porcelain output) so
+/// `git_restore_file` can pick `clean` over `restore`.
+async fn git_path_is_untracked(
+    state: &Arc<AppState>,
+    repo_path: &Path,
+    relative_path: &str,
+) -> Result<bool, BridgeError> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "status".to_string(),
+        "--porcelain=v1".to_string(),
+        "-uall".to_string(),
+        "-z".to_string(),
+        "--".to_string(),
+        relative_path.to_string(),
+    ];
+
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await?;
+
+    if result.code != Some(0) {
+        return Err(BridgeError::server(
+            &(if !result.stderr.is_empty() {
+                result.stderr
+            } else if !result.stdout.is_empty() {
+                result.stdout
+            } else {
+                "git status for restore target failed".to_string()
+            }),
+        ));
+    }
+
+    let untracked = result
+        .stdout
+        .split('\0')
+        .filter(|token| !token.is_empty())
+        .any(|token| token.starts_with("?? "));
+    Ok(untracked)
+}
+
+/// Parse `owner` / `repo` out of a github.com remote URL. Handles the SSH
+/// (`git@github.com:owner/repo.git`), HTTPS (`https://github.com/owner/repo.git`,
+/// with or without `x-access-token@`), `ssh://`, and `git://` forms, with or
+/// without a trailing `.git`. Returns `None` for non-github remotes.
+fn parse_github_owner_repo(remote_url: &str) -> Option<(String, String)> {
+    let trimmed = remote_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Strip the scheme / userinfo and isolate "host/owner/repo..." so that both
+    // `git@github.com:owner/repo` (scp-like) and `https://github.com/owner/repo`
+    // collapse to the same `host_and_path` shape.
+    let without_scheme = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    // Drop any `user[:pass]@` userinfo segment before the host.
+    let host_and_path = without_scheme
+        .rsplit_once('@')
+        .map(|(_, rest)| rest)
+        .unwrap_or(without_scheme);
+
+    // scp-like remotes use `host:owner/repo`; normalize the first ':' to '/'.
+    let normalized = host_and_path.replacen(':', "/", 1);
+    let mut segments = normalized.split('/').filter(|segment| !segment.is_empty());
+
+    let host = segments.next()?;
+    if !host.eq_ignore_ascii_case(GITHUB_HOST) {
+        return None;
+    }
+
+    let owner = segments.next()?.to_string();
+    let repo_raw = segments.next()?;
+    let repo = repo_raw
+        .strip_suffix(".git")
+        .unwrap_or(repo_raw)
+        .to_string();
+
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+
+    Some((owner, repo))
+}
+
+/// Retrieve the stored GitHub token usable for `owner/repo` from the credential
+/// store the credential helper reads from. We reuse the exact file
+/// `write_github_credentials_file` populates: each line is
+/// `https://x-access-token:<TOKEN>@github.com/<owner>/<repo>[.git]`. We match the
+/// requested repo case-insensitively and fall back to any github.com token if no
+/// repo-specific entry exists (single-grant installs are the common case).
+async fn read_github_token_for_repo(owner: &str, repo: &str) -> Result<String, BridgeError> {
+    let credentials_file = resolve_github_credentials_file_path()?;
+    let contents = match fs::read_to_string(&credentials_file).await {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(BridgeError::forbidden(
+                "github_token_missing",
+                "No GitHub credentials are installed on this bridge. Sign in from the app to connect GitHub.",
+            ));
+        }
+        Err(error) => {
+            return Err(BridgeError::server(&format!(
+                "failed to read GitHub credentials: {error}"
+            )));
+        }
+    };
+
+    let want = format!(
+        "{}/{}",
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase()
+    );
+    let mut fallback_token: Option<String> = None;
+
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((token, repo_path)) = parse_github_credential_line(line) else {
+            continue;
+        };
+        let normalized_repo = repo_path
+            .strip_suffix(".git")
+            .unwrap_or(&repo_path)
+            .to_ascii_lowercase();
+        if normalized_repo == want {
+            return Ok(token);
+        }
+        fallback_token.get_or_insert(token);
+    }
+
+    fallback_token.ok_or_else(|| {
+        BridgeError::forbidden(
+            "github_token_missing",
+            "No GitHub token is installed for this repository. Sign in from the app and approve access to this repository.",
+        )
+    })
+}
+
+/// Parse one credential-store line into `(token, "owner/repo")`. Lines look like
+/// `https://x-access-token:<TOKEN>@github.com/<owner>/<repo>`; anything that
+/// isn't an `x-access-token` github.com entry is ignored.
+fn parse_github_credential_line(line: &str) -> Option<(String, String)> {
+    let without_scheme = line.split_once("://").map(|(_, rest)| rest)?;
+    let (userinfo, host_and_path) = without_scheme.rsplit_once('@')?;
+    let token = userinfo.strip_prefix("x-access-token:")?.to_string();
+    if token.is_empty() {
+        return None;
+    }
+    let (host, repo_path) = host_and_path.split_once('/')?;
+    if !host.eq_ignore_ascii_case(GITHUB_HOST) || repo_path.is_empty() {
+        return None;
+    }
+    Some((token, repo_path.to_string()))
+}
+
+/// `git -C <repo> rev-parse --abbrev-ref HEAD` -> the current branch name (the
+/// PR head). Errors if HEAD is detached.
+async fn git_current_branch(
+    state: &Arc<AppState>,
+    repo_path: &Path,
+) -> Result<String, BridgeError> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "rev-parse".to_string(),
+        "--abbrev-ref".to_string(),
+        "HEAD".to_string(),
+    ];
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await?;
+    if result.code != Some(0) {
+        return Err(BridgeError::server(&format!(
+            "failed to resolve current branch: {}",
+            if result.stderr.is_empty() {
+                "git rev-parse failed"
+            } else {
+                result.stderr.as_str()
+            }
+        )));
+    }
+    let branch = result.stdout.trim().to_string();
+    if branch.is_empty() || branch == "HEAD" {
+        return Err(BridgeError::invalid_params(
+            "HEAD is detached; check out a branch before opening a pull request",
+        ));
+    }
+    Ok(branch)
+}
+
+/// Resolve the repo's default branch for the PR base: prefer `origin/HEAD`
+/// (`git symbolic-ref refs/remotes/origin/HEAD` -> `origin/main`), falling back
+/// to `main` when the symbolic ref isn't set.
+async fn git_default_base_branch(state: &Arc<AppState>, repo_path: &Path) -> String {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "symbolic-ref".to_string(),
+        "--short".to_string(),
+        "refs/remotes/origin/HEAD".to_string(),
+    ];
+    if let Ok(result) = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await
+    {
+        if result.code == Some(0) {
+            let value = result.stdout.trim();
+            if let Some(branch) = value.strip_prefix("origin/") {
+                if !branch.is_empty() {
+                    return branch.to_string();
+                }
+            }
+        }
+    }
+    "main".to_string()
+}
+
+/// `git -C <repo> remote get-url origin` -> the origin remote URL.
+async fn git_origin_remote_url(
+    state: &Arc<AppState>,
+    repo_path: &Path,
+) -> Result<String, BridgeError> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "remote".to_string(),
+        "get-url".to_string(),
+        "origin".to_string(),
+    ];
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await?;
+    if result.code != Some(0) {
+        return Err(BridgeError::invalid_params(
+            "this repository has no 'origin' remote configured",
+        ));
+    }
+    let url = result.stdout.trim().to_string();
+    if url.is_empty() {
+        return Err(BridgeError::invalid_params(
+            "this repository has no 'origin' remote configured",
+        ));
+    }
+    Ok(url)
+}
+
+/// `git -C <repo> log -1 --pretty=%s <branch>` -> the head branch's last commit
+/// subject, used as the PR title fallback when no explicit title is supplied.
+async fn git_last_commit_subject(state: &Arc<AppState>, repo_path: &Path) -> Option<String> {
+    let args = vec![
+        "-C".to_string(),
+        repo_path.to_string_lossy().to_string(),
+        "log".to_string(),
+        "-1".to_string(),
+        "--pretty=%s".to_string(),
+    ];
+    let result = state
+        .terminal
+        .execute_binary("git", &args, repo_path.to_path_buf(), None)
+        .await
+        .ok()?;
+    if result.code != Some(0) {
+        return None;
+    }
+    let subject = result.stdout.trim().to_string();
+    if subject.is_empty() {
+        None
+    } else {
+        Some(subject)
+    }
+}
+
+/// Open a GitHub pull request for the repo at `request.cwd`. Resolves owner/repo
+/// from the `origin` remote, the head from the current branch, and the base from
+/// `origin/HEAD` (overridable). The PR is created via the GitHub REST API using
+/// the same stored token the git credential helper uses, so no `gh` binary is
+/// required and behavior is deterministic.
+async fn open_github_pull_request(
+    state: &Arc<AppState>,
+    request: GitPullRequestRequest,
+) -> Result<GitPullRequestResponse, BridgeError> {
+    let repo_path = resolve_git_repo_path(state, request.cwd.as_deref())?;
+
+    let remote_url = git_origin_remote_url(state, &repo_path).await?;
+    let (owner, repo) = parse_github_owner_repo(&remote_url).ok_or_else(|| {
+        BridgeError::invalid_params(&format!(
+            "origin remote is not a github.com repository: {remote_url}"
+        ))
+    })?;
+
+    let head = git_current_branch(state, &repo_path).await?;
+    let base = match request.base.as_deref().map(str::trim) {
+        Some(base) if !base.is_empty() => base.to_string(),
+        _ => git_default_base_branch(state, &repo_path).await,
+    };
+
+    if head == base {
+        return Err(BridgeError::invalid_params(&format!(
+            "head branch '{head}' is the same as the base branch; check out a feature branch first"
+        )));
+    }
+
+    let title = match request.title.as_deref().map(str::trim) {
+        Some(title) if !title.is_empty() => title.to_string(),
+        _ => git_last_commit_subject(state, &repo_path)
+            .await
+            .unwrap_or_else(|| head.clone()),
+    };
+
+    let token = read_github_token_for_repo(&owner, &repo).await?;
+
+    let mut payload = json!({
+        "title": title,
+        "head": head,
+        "base": base,
+        "draft": request.draft.unwrap_or(false),
+    });
+    if let Some(body) = request.body.as_deref() {
+        if !body.is_empty() {
+            payload["body"] = Value::String(body.to_string());
+        }
+    }
+
+    let http = HttpClient::builder()
+        .user_agent("clawdex-rust-bridge")
+        .build()
+        .map_err(|error| BridgeError::server(&format!("failed to build GitHub client: {error}")))?;
+    let response = http
+        .post(format!("{GITHUB_API_URL}/repos/{owner}/{repo}/pulls"))
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", GITHUB_API_VERSION)
+        .bearer_auth(&token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|error| BridgeError::server(&format!("GitHub pull request failed: {error}")))?;
+
+    let status = response.status();
+    let body_text = response.text().await.unwrap_or_default();
+    let body_json = serde_json::from_str::<Value>(&body_text).ok();
+
+    if !status.is_success() {
+        // Surface GitHub's own message (e.g. "A pull request already exists"
+        // or "No commits between base and head") so the app can show it.
+        let message = body_json
+            .as_ref()
+            .and_then(|value| read_string(value.get("message")))
+            .unwrap_or_else(|| format!("GitHub pull request failed ({status})"));
+        let detail = body_json
+            .as_ref()
+            .and_then(|value| value.get("errors"))
+            .and_then(|errors| errors.as_array())
+            .and_then(|errors| errors.first())
+            .and_then(|error| read_string(error.get("message")));
+        let full_message = match detail {
+            Some(detail) if !detail.is_empty() && detail != message => {
+                format!("{message}: {detail}")
+            }
+            _ => message,
+        };
+        return Err(BridgeError::server(&full_message));
+    }
+
+    let body = body_json.ok_or_else(|| {
+        BridgeError::server("GitHub returned an invalid pull request response payload")
+    })?;
+    let url = read_string(body.get("html_url"))
+        .ok_or_else(|| BridgeError::server("GitHub pull request response is missing a URL"))?;
+    let number = body
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| BridgeError::server("GitHub pull request response is missing a number"))?;
+    let state_value = read_string(body.get("state")).unwrap_or_else(|| "open".to_string());
+    let draft = body
+        .get("draft")
+        .and_then(Value::as_bool)
+        .unwrap_or(request.draft.unwrap_or(false));
+
+    Ok(GitPullRequestResponse {
+        url,
+        number,
+        title,
+        state: state_value,
+        draft,
+        head,
+        base,
+        owner,
+        repo,
+        cwd: repo_path.to_string_lossy().to_string(),
+    })
+}
+
 // ---- Push notifications ----------------------------------------------------
 //
 // The mobile app can only run JavaScript (and therefore keep its WebSocket
@@ -967,17 +1575,30 @@ impl PushService {
         if targets.is_empty() {
             return;
         }
+        // The thread id is engine-qualified (`claude:<id>`, `pi:<id>`, …), so the
+        // push copy can name the engine the event is actually for instead of
+        // hardcoding "Codex". Fall back to Codex when the prefix is absent/unknown.
+        let engine_label = thread_id
+            .as_deref()
+            .and_then(parse_engine_qualified_id)
+            .map(|(engine, _)| engine)
+            .unwrap_or(BridgeRuntimeEngine::Codex)
+            .display_label();
         let (title, body) = match event {
             PushEvent::TurnCompleted => (
                 "Turn finished".to_string(),
-                reply_preview
-                    .unwrap_or_else(|| format!("Codex finished working in {}", self.project_label)),
+                reply_preview.unwrap_or_else(|| {
+                    format!(
+                        "{} finished working in {}",
+                        engine_label, self.project_label
+                    )
+                }),
             ),
             PushEvent::ApprovalRequested => (
                 "Approval needed".to_string(),
                 format!(
-                    "Codex is waiting for your approval in {}",
-                    self.project_label
+                    "{} is waiting for your approval in {}",
+                    engine_label, self.project_label
                 ),
             ),
         };
@@ -1209,6 +1830,480 @@ fn parse_push_event_preferences(value: Option<&Value>) -> PushEventPreferences {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Scheduled / recurring agent runs
+// ---------------------------------------------------------------------------
+//
+// The bridge is the only component that stays alive after the phone disconnects,
+// so it is also the only place that can autonomously start agent turns on a
+// recurring cadence (a "routine"). SAFETY is paramount here: this machinery can
+// fire real agent turns on the user's machine without anyone watching, so it is
+// deliberately conservative:
+//   * Schedules are opt-in and user-defined; each must be individually `enabled`.
+//   * State is persisted to a JSON file next to the push registry, so a restart
+//     does not silently re-fire everything (we honor the persisted nextRunAt).
+//   * The trigger loop NEVER double-fires: a schedule is marked fired (lastRunAt
+//     + recomputed nextRunAt) the moment we decide to run it, before we await the
+//     turn-start RPC.
+//   * Runaway guard: before firing we read the thread and skip if it already has
+//     a running turn (`thread_has_running_turn`). One slow/erroring schedule can
+//     never wedge or kill the loop — every schedule is processed independently
+//     and failures are logged, not propagated.
+
+const SCHEDULE_STORE_FILE_NAME: &str = ".clawdex-schedules.json";
+// How often the trigger loop wakes up to look for due schedules. Cadences are
+// coarse (>= minutes), so a ~30s tick is plenty precise without busy-looping.
+const SCHEDULE_TICK_INTERVAL_SECS: u64 = 30;
+// Floor for interval cadences so a fat-fingered "every 1 second" can't turn into
+// a turn-firing hot loop.
+const SCHEDULE_MIN_INTERVAL_SECS: u64 = 60;
+
+/// How a schedule recurs. Serialized as a tagged object so the wire shape is
+/// self-describing and forward-compatible, e.g.
+///   { "type": "interval", "intervalSecs": 3600 }
+///   { "type": "dailyAt",  "hour": 9, "minute": 30 }   // UTC
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum ScheduleCadence {
+    /// Fire every N seconds (clamped to SCHEDULE_MIN_INTERVAL_SECS).
+    #[serde(rename_all = "camelCase")]
+    Interval { interval_secs: u64 },
+    /// Fire once per day at the given UTC wall-clock time.
+    #[serde(rename_all = "camelCase")]
+    DailyAt { hour: u32, minute: u32 },
+}
+
+impl ScheduleCadence {
+    /// Reject nonsensical cadences up front so a bad value can never be persisted
+    /// or used to compute a runaway nextRunAt.
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            ScheduleCadence::Interval { interval_secs } => {
+                if *interval_secs == 0 {
+                    return Err("intervalSecs must be greater than zero".to_string());
+                }
+                Ok(())
+            }
+            ScheduleCadence::DailyAt { hour, minute } => {
+                if *hour > 23 {
+                    return Err("hour must be in 0..=23".to_string());
+                }
+                if *minute > 59 {
+                    return Err("minute must be in 0..=59".to_string());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Compute the next epoch-seconds instant at which this cadence should fire,
+    /// strictly after `now_secs`. Pure (no clock reads) so it is unit-testable.
+    fn next_run_after(&self, now_secs: u64) -> u64 {
+        match self {
+            ScheduleCadence::Interval { interval_secs } => {
+                let step = (*interval_secs).max(SCHEDULE_MIN_INTERVAL_SECS);
+                now_secs.saturating_add(step)
+            }
+            ScheduleCadence::DailyAt { hour, minute } => {
+                let target_secs_of_day = (*hour as u64) * 3600 + (*minute as u64) * 60;
+                let now =
+                    DateTime::<Utc>::from_timestamp(now_secs as i64, 0).unwrap_or_else(Utc::now);
+                let secs_of_day =
+                    (now.hour() as u64) * 3600 + (now.minute() as u64) * 60 + now.second() as u64;
+                let start_of_day = now_secs - secs_of_day;
+                let candidate = start_of_day + target_secs_of_day;
+                if candidate > now_secs {
+                    candidate
+                } else {
+                    candidate + 86_400
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Schedule {
+    id: String,
+    name: String,
+    /// Opt-in: a schedule never fires unless this is explicitly true.
+    enabled: bool,
+    /// Target an existing thread (engine-qualified id) ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    /// ... or describe a fresh thread to mint lazily on first fire. `engine` is a
+    /// bridge engine key ("codex" | "claude" | "pi" | "opencode" | "cursor").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
+    /// The user prompt to send as the turn input each time this fires.
+    prompt: String,
+    cadence: ScheduleCadence,
+    /// RFC3339; None until the first successful fire.
+    #[serde(default)]
+    last_run_at: Option<String>,
+    /// Epoch seconds of the next intended fire. The trigger loop compares this
+    /// against the wall clock; persisting it across restarts prevents a missed
+    /// tick from re-firing everything at boot.
+    next_run_at: u64,
+    created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleStore {
+    #[serde(default)]
+    schedules: Vec<Schedule>,
+}
+
+/// Decide which enabled schedules are due at `now_secs`. Pure + testable; the
+/// trigger loop translates the returned ids into fires. A disabled schedule is
+/// never due, and `next_run_at == 0` is treated as "fire on next tick" (used when
+/// a schedule is created already-enabled with no explicit nextRunAt).
+fn due_schedule_ids(store: &ScheduleStore, now_secs: u64) -> Vec<String> {
+    store
+        .schedules
+        .iter()
+        .filter(|schedule| schedule.enabled && schedule.next_run_at <= now_secs)
+        .map(|schedule| schedule.id.clone())
+        .collect()
+}
+
+struct ScheduleService {
+    store: RwLock<ScheduleStore>,
+    store_path: PathBuf,
+    backend: Arc<RuntimeBackend>,
+    hub: Arc<ClientHub>,
+    default_cwd: PathBuf,
+}
+
+impl ScheduleService {
+    async fn load(workdir: &Path, backend: Arc<RuntimeBackend>, hub: Arc<ClientHub>) -> Arc<Self> {
+        let store_path = workdir.join(SCHEDULE_STORE_FILE_NAME);
+        let store = match tokio::fs::read_to_string(&store_path).await {
+            Ok(contents) => serde_json::from_str::<ScheduleStore>(&contents).unwrap_or_default(),
+            Err(_) => ScheduleStore::default(),
+        };
+        Arc::new(Self {
+            store: RwLock::new(store),
+            store_path,
+            backend,
+            hub,
+            default_cwd: workdir.to_path_buf(),
+        })
+    }
+
+    async fn persist(&self) {
+        let snapshot = { self.store.read().await.clone() };
+        match serde_json::to_string_pretty(&snapshot) {
+            Ok(contents) => {
+                if let Err(error) = tokio::fs::write(&self.store_path, contents).await {
+                    eprintln!("failed to persist schedule store: {error}");
+                }
+            }
+            Err(error) => eprintln!("failed to serialize schedule store: {error}"),
+        }
+    }
+
+    async fn list(&self) -> Vec<Schedule> {
+        self.store.read().await.schedules.clone()
+    }
+
+    async fn create(
+        &self,
+        name: String,
+        enabled: bool,
+        thread_id: Option<String>,
+        engine: Option<String>,
+        cwd: Option<String>,
+        prompt: String,
+        cadence: ScheduleCadence,
+    ) -> Result<Schedule, String> {
+        cadence.validate()?;
+        if prompt.trim().is_empty() {
+            return Err("prompt must not be empty".to_string());
+        }
+        if thread_id.is_none() && engine.is_none() {
+            return Err("schedule requires either threadId or engine".to_string());
+        }
+        let now_secs = now_unix_sec();
+        let schedule = Schedule {
+            id: format!("sched-{}", generate_uuid_v4()),
+            name: name.trim().to_string(),
+            enabled,
+            thread_id,
+            engine,
+            cwd,
+            prompt,
+            // First fire lands one cadence-step out, so creating an enabled
+            // schedule never instantly fires on the same tick it was created.
+            next_run_at: cadence.next_run_after(now_secs),
+            cadence,
+            last_run_at: None,
+            created_at: now_iso(),
+        };
+        {
+            let mut store = self.store.write().await;
+            store.schedules.push(schedule.clone());
+        }
+        self.persist().await;
+        Ok(schedule)
+    }
+
+    async fn update(&self, id: &str, patch: &Value) -> Result<Schedule, String> {
+        let updated = {
+            let mut store = self.store.write().await;
+            let schedule = store
+                .schedules
+                .iter_mut()
+                .find(|schedule| schedule.id == id)
+                .ok_or_else(|| format!("schedule not found: {id}"))?;
+
+            if let Some(name) = read_string(patch.get("name")) {
+                schedule.name = name.trim().to_string();
+            }
+            if let Some(enabled) = patch.get("enabled").and_then(Value::as_bool) {
+                schedule.enabled = enabled;
+            }
+            if let Some(prompt) = read_string(patch.get("prompt")) {
+                if prompt.trim().is_empty() {
+                    return Err("prompt must not be empty".to_string());
+                }
+                schedule.prompt = prompt;
+            }
+            if patch.get("threadId").is_some() {
+                schedule.thread_id =
+                    read_string(patch.get("threadId")).filter(|value| !value.trim().is_empty());
+            }
+            if patch.get("engine").is_some() {
+                schedule.engine =
+                    read_string(patch.get("engine")).filter(|value| !value.trim().is_empty());
+            }
+            if patch.get("cwd").is_some() {
+                schedule.cwd =
+                    read_string(patch.get("cwd")).filter(|value| !value.trim().is_empty());
+            }
+            if let Some(cadence_value) = patch.get("cadence") {
+                let cadence: ScheduleCadence = serde_json::from_value(cadence_value.clone())
+                    .map_err(|error| format!("invalid cadence: {error}"))?;
+                cadence.validate()?;
+                // Recompute the next fire from the new cadence so a cadence edit
+                // takes effect immediately (but still one step out, never "now").
+                schedule.next_run_at = cadence.next_run_after(now_unix_sec());
+                schedule.cadence = cadence;
+            }
+            if schedule.thread_id.is_none() && schedule.engine.is_none() {
+                return Err("schedule requires either threadId or engine".to_string());
+            }
+            schedule.clone()
+        };
+        self.persist().await;
+        Ok(updated)
+    }
+
+    async fn delete(&self, id: &str) -> bool {
+        let removed = {
+            let mut store = self.store.write().await;
+            let before = store.schedules.len();
+            store.schedules.retain(|schedule| schedule.id != id);
+            store.schedules.len() != before
+        };
+        if removed {
+            self.persist().await;
+        }
+        removed
+    }
+
+    /// Spawn the background trigger loop. Mirrors the other startup spawns
+    /// (`spawn_event_loop` / `spawn_rollout_live_sync`): detached, resilient, and
+    /// never awaited by `main`, so it cannot block startup.
+    fn spawn_trigger_loop(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut ticker =
+                tokio::time::interval(Duration::from_secs(SCHEDULE_TICK_INTERVAL_SECS));
+            // Skip the immediate first tick `interval` would otherwise emit, so we
+            // don't fire anything the instant the bridge boots.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                this.run_due_schedules().await;
+            }
+        });
+    }
+
+    /// One trigger pass: find due schedules, claim each (advance lastRunAt +
+    /// nextRunAt under the lock BEFORE firing, so a slow turn-start can't cause a
+    /// double-fire on the next tick), then fire outside the lock.
+    async fn run_due_schedules(&self) {
+        let now_secs = now_unix_sec();
+        let due_ids = {
+            let store = self.store.read().await;
+            due_schedule_ids(&store, now_secs)
+        };
+        if due_ids.is_empty() {
+            return;
+        }
+
+        for id in due_ids {
+            // Claim: re-check under the write lock (state may have changed) and
+            // advance the schedule's clocks immediately. We persist the advance so
+            // a crash mid-fire does not replay it.
+            let claimed = {
+                let mut store = self.store.write().await;
+                match store.schedules.iter_mut().find(|s| s.id == id) {
+                    Some(schedule) if schedule.enabled && schedule.next_run_at <= now_secs => {
+                        schedule.last_run_at = Some(now_iso());
+                        schedule.next_run_at = schedule.cadence.next_run_after(now_secs);
+                        Some(schedule.clone())
+                    }
+                    _ => None,
+                }
+            };
+            let Some(schedule) = claimed else { continue };
+            self.persist().await;
+
+            // Fire independently; one failure must not stop the others. Any panic
+            // would be confined to this spawned task, but we also just log errors.
+            if let Err(error) = self.fire_schedule(&schedule).await {
+                eprintln!(
+                    "schedule {} ({}) failed to fire: {error}",
+                    schedule.id, schedule.name
+                );
+            }
+        }
+    }
+
+    /// Resolve the target thread (existing or freshly minted), skip if a turn is
+    /// already running there, otherwise start a turn with the schedule's prompt
+    /// via the SAME internal turn-start path the queue uses, and notify clients.
+    async fn fire_schedule(&self, schedule: &Schedule) -> Result<(), String> {
+        let thread_id = self.resolve_thread_id(schedule).await?;
+
+        // Runaway guard: never stack a second turn onto a thread that is already
+        // working. We simply skip this fire; the next cadence tick will retry.
+        let thread_result = self
+            .backend
+            .request_internal("thread/read", Some(json!({ "threadId": thread_id })))
+            .await?;
+        if let Some(thread) = thread_result.get("thread") {
+            if thread_has_running_turn(thread) {
+                eprintln!(
+                    "schedule {} skipped: thread {thread_id} already has a running turn",
+                    schedule.id
+                );
+                return Ok(());
+            }
+        }
+
+        // Build the canonical turn/start input shape every engine understands
+        // (an array of text items), then reuse the exact dispatch the queue uses.
+        let turn_start = json!({
+            "input": [{ "type": "text", "text": schedule.prompt }],
+        });
+        let turn_id = BridgeQueueService::dispatch_turn_start_with_backend(
+            &self.backend,
+            &thread_id,
+            &turn_start,
+        )
+        .await?;
+
+        self.hub
+            .broadcast_notification(
+                "schedule/fired",
+                json!({
+                    "id": schedule.id,
+                    "threadId": thread_id,
+                    "turnId": turn_id,
+                    "firedAt": now_iso(),
+                }),
+            )
+            .await;
+        Ok(())
+    }
+
+    /// Return the thread id to fire on. If the schedule targets an existing
+    /// thread, use it. Otherwise mint a fresh thread via `thread/start` (using the
+    /// schedule's engine + cwd) and persist the new id back onto the schedule so
+    /// subsequent fires reuse the same thread.
+    async fn resolve_thread_id(&self, schedule: &Schedule) -> Result<String, String> {
+        if let Some(thread_id) = schedule
+            .thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Ok(thread_id.to_string());
+        }
+
+        let engine = schedule
+            .engine
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "schedule has neither threadId nor engine".to_string())?;
+        let cwd = schedule
+            .cwd
+            .clone()
+            .unwrap_or_else(|| self.default_cwd.to_string_lossy().to_string());
+
+        let start_result = self
+            .backend
+            .request_internal(
+                "thread/start",
+                Some(json!({
+                    "engine": engine,
+                    "cwd": cwd,
+                    "threadName": schedule.name,
+                })),
+            )
+            .await?;
+        let thread_id = read_string(
+            start_result
+                .get("thread")
+                .and_then(Value::as_object)
+                .and_then(|thread| thread.get("id")),
+        )
+        .ok_or_else(|| "thread/start did not return a thread id".to_string())?;
+
+        // Persist the minted id so the schedule keeps using the same thread.
+        {
+            let mut store = self.store.write().await;
+            if let Some(stored) = store.schedules.iter_mut().find(|s| s.id == schedule.id) {
+                stored.thread_id = Some(thread_id.clone());
+            }
+        }
+        self.persist().await;
+        Ok(thread_id)
+    }
+
+    /// Force a schedule to fire immediately (out of band of the cadence), without
+    /// disturbing its cadence clocks beyond stamping lastRunAt. Used by
+    /// 'schedule/runNow'.
+    async fn run_now(&self, id: &str) -> Result<Value, String> {
+        let schedule = {
+            let store = self.store.read().await;
+            store
+                .schedules
+                .iter()
+                .find(|schedule| schedule.id == id)
+                .cloned()
+                .ok_or_else(|| format!("schedule not found: {id}"))?
+        };
+        self.fire_schedule(&schedule).await?;
+        {
+            let mut store = self.store.write().await;
+            if let Some(stored) = store.schedules.iter_mut().find(|s| s.id == id) {
+                stored.last_run_at = Some(now_iso());
+            }
+        }
+        self.persist().await;
+        Ok(json!({ "ok": true, "id": id }))
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     config: Arc<BridgeConfig>,
@@ -1222,6 +2317,7 @@ struct AppState {
     updater: Arc<UpdateService>,
     preview: Arc<BrowserPreviewService>,
     push: Arc<PushService>,
+    schedule: Arc<ScheduleService>,
 }
 
 #[allow(dead_code)]
@@ -1231,6 +2327,13 @@ enum BridgeRuntimeEngine {
     Codex,
     Opencode,
     Cursor,
+    Pi,
+    // Serialize as "claude" to match `as_str()`, the engine-qualified id prefix
+    // (`claude:<id>`), and the mobile `ChatEngine` contract. Without this the
+    // `rename_all = "lowercase"` rule would emit "claudecode", which the app
+    // does not recognize (the engine picker would then hide Claude Code).
+    #[serde(rename = "claude")]
+    ClaudeCode,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1689,6 +2792,8 @@ struct RuntimeBackend {
     codex: Arc<StdRwLock<Option<Arc<AppServerBridge>>>>,
     opencode: Option<Arc<OpencodeBackend>>,
     cursor: Arc<StdRwLock<Option<Arc<AppServerBridge>>>>,
+    pi: Option<Arc<PiBackend>>,
+    claude_code: Option<Arc<ClaudeCodeBackend>>,
 }
 
 impl RuntimeBackend {
@@ -1701,9 +2806,15 @@ impl RuntimeBackend {
         let cursor_enabled = config
             .enabled_engines
             .contains(&BridgeRuntimeEngine::Cursor);
+        let pi_enabled = config.enabled_engines.contains(&BridgeRuntimeEngine::Pi);
+        let claude_enabled = config
+            .enabled_engines
+            .contains(&BridgeRuntimeEngine::ClaudeCode);
         let codex = Arc::new(StdRwLock::new(None));
         let mut opencode = None;
         let cursor = Arc::new(StdRwLock::new(None));
+        let mut pi = None;
+        let mut claude_code = None;
 
         match preferred_engine {
             BridgeRuntimeEngine::Codex => {
@@ -1792,6 +2903,107 @@ impl RuntimeBackend {
                     }
                 }
             }
+            BridgeRuntimeEngine::Pi => {
+                if codex_enabled {
+                    match AppServerBridge::start_codex(&config.cli_bin, hub.clone()).await {
+                        Ok(app_server) => {
+                            spawn_rollout_live_sync(hub.clone());
+                            Self::store_codex_backend(&codex, app_server);
+                        }
+                        Err(error) => eprintln!(
+                            "codex backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if opencode_enabled {
+                    match OpencodeBackend::start(config, hub.clone()).await {
+                        Ok(backend) => opencode = Some(backend),
+                        Err(error) => eprintln!(
+                            "opencode backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if cursor_enabled {
+                    match start_cursor_app_server_from_config(config, hub.clone()).await {
+                        Ok(app_server) => Self::store_cursor_backend(&cursor, app_server),
+                        Err(error) => eprintln!(
+                            "cursor backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+            }
+            BridgeRuntimeEngine::ClaudeCode => {
+                if codex_enabled {
+                    match AppServerBridge::start_codex(&config.cli_bin, hub.clone()).await {
+                        Ok(app_server) => {
+                            spawn_rollout_live_sync(hub.clone());
+                            Self::store_codex_backend(&codex, app_server);
+                        }
+                        Err(error) => eprintln!(
+                            "codex backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if opencode_enabled {
+                    match OpencodeBackend::start(config, hub.clone()).await {
+                        Ok(backend) => opencode = Some(backend),
+                        Err(error) => eprintln!(
+                            "opencode backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+
+                if cursor_enabled {
+                    match start_cursor_app_server_from_config(config, hub.clone()).await {
+                        Ok(app_server) => Self::store_cursor_backend(&cursor, app_server),
+                        Err(error) => eprintln!(
+                            "cursor backend unavailable; continuing with selected harnesses only: {error}"
+                        ),
+                    }
+                }
+            }
+        }
+
+        // Pi is a pooled stdio process. When it is merely an enabled secondary
+        // engine, a missing `pi` binary or spawn failure logs a warning and skips
+        // it (mirrors opencode/cursor). But when pi is the ACTIVE engine, failing
+        // to start must abort startup with a clear config error — otherwise the
+        // bridge would come up routing every request to a non-existent backend
+        // and return "pi backend is unavailable" at runtime (mirrors how the
+        // codex/opencode/cursor active arms hard-fail via `?`).
+        if pi_enabled {
+            match PiBackend::start(config, hub.clone()).await {
+                Ok(backend) => pi = Some(backend),
+                Err(error) => {
+                    if matches!(preferred_engine, BridgeRuntimeEngine::Pi) {
+                        return Err(format!("active engine `pi` failed to start: {error}"));
+                    }
+                    eprintln!(
+                        "pi backend unavailable; continuing with selected harnesses only: {error}"
+                    );
+                }
+            }
+        }
+
+        // Claude Code runs one child process per active thread. Same rule as pi:
+        // best-effort when it is a secondary engine, but a hard startup failure
+        // when it is the ACTIVE engine, so a missing/broken `claude` binary
+        // surfaces as a config error instead of every request failing at runtime.
+        if claude_enabled {
+            match ClaudeCodeBackend::start(config, hub.clone()).await {
+                Ok(backend) => claude_code = Some(backend),
+                Err(error) => {
+                    if matches!(preferred_engine, BridgeRuntimeEngine::ClaudeCode) {
+                        return Err(format!("active engine `claude` failed to start: {error}"));
+                    }
+                    eprintln!(
+                        "claude backend unavailable; continuing with selected harnesses only: {error}"
+                    );
+                }
+            }
         }
 
         Ok(Arc::new(Self {
@@ -1799,6 +3011,8 @@ impl RuntimeBackend {
             codex,
             opencode,
             cursor,
+            pi,
+            claude_code,
         }))
     }
 
@@ -1861,6 +3075,12 @@ impl RuntimeBackend {
         if let Some(cursor) = self.cursor_backend() {
             cursor.request_shutdown().await;
         }
+        if let Some(pi) = &self.pi {
+            pi.request_shutdown().await;
+        }
+        if let Some(claude_code) = &self.claude_code {
+            claude_code.request_shutdown().await;
+        }
     }
 
     fn engine(&self) -> BridgeRuntimeEngine {
@@ -1877,6 +3097,12 @@ impl RuntimeBackend {
         }
         if self.cursor_backend().is_some() {
             engines.push(BridgeRuntimeEngine::Cursor);
+        }
+        if self.pi.is_some() {
+            engines.push(BridgeRuntimeEngine::Pi);
+        }
+        if self.claude_code.is_some() {
+            engines.push(BridgeRuntimeEngine::ClaudeCode);
         }
         engines
     }
@@ -1901,6 +3127,22 @@ impl RuntimeBackend {
                 generic_ui_surface: true,
             },
             BridgeRuntimeEngine::Cursor => BridgeCapabilitySupport {
+                review_start: false,
+                turn_steer: false,
+                command_output_delta: false,
+                self_update: false,
+                browser_preview: false,
+                generic_ui_surface: true,
+            },
+            BridgeRuntimeEngine::Pi => BridgeCapabilitySupport {
+                review_start: false,
+                turn_steer: true,
+                command_output_delta: false,
+                self_update: false,
+                browser_preview: false,
+                generic_ui_surface: true,
+            },
+            BridgeRuntimeEngine::ClaudeCode => BridgeCapabilitySupport {
                 review_start: false,
                 turn_steer: false,
                 command_output_delta: false,
@@ -1937,6 +3179,16 @@ impl RuntimeBackend {
                 .cursor_backend()
                 .map(RuntimeBackendRef::Cursor)
                 .ok_or_else(|| "cursor backend is unavailable".to_string()),
+            BridgeRuntimeEngine::Pi => self
+                .pi
+                .as_ref()
+                .map(RuntimeBackendRef::Pi)
+                .ok_or_else(|| "pi backend is unavailable".to_string()),
+            BridgeRuntimeEngine::ClaudeCode => self
+                .claude_code
+                .as_ref()
+                .map(RuntimeBackendRef::ClaudeCode)
+                .ok_or_else(|| "claude backend is unavailable".to_string()),
         }
     }
 
@@ -1947,6 +3199,10 @@ impl RuntimeBackend {
     ) -> BridgeRuntimeEngine {
         if is_dual_engine_aggregate_method(method) {
             return self.preferred_engine;
+        }
+
+        if is_codex_only_method(method) {
+            return BridgeRuntimeEngine::Codex;
         }
 
         route_engine_from_params(raw_params).unwrap_or_else(|| self.engine())
@@ -1984,6 +3240,16 @@ impl RuntimeBackend {
                     .forward_request(client_id, client_request_id, method, normalized_params)
                     .await
             }
+            RuntimeBackendRef::Pi(backend) => {
+                backend
+                    .forward_request(client_id, client_request_id, method, normalized_params)
+                    .await
+            }
+            RuntimeBackendRef::ClaudeCode(backend) => {
+                backend
+                    .forward_request(client_id, client_request_id, method, normalized_params)
+                    .await
+            }
         }
     }
 
@@ -2008,6 +3274,12 @@ impl RuntimeBackend {
                 RuntimeBackendRef::Cursor(bridge) => {
                     bridge.request_internal(method, normalized_params).await
                 }
+                RuntimeBackendRef::Pi(backend) => {
+                    backend.request_internal(method, normalized_params).await
+                }
+                RuntimeBackendRef::ClaudeCode(backend) => {
+                    backend.request_internal(method, normalized_params).await
+                }
             };
         }
 
@@ -2022,6 +3294,12 @@ impl RuntimeBackend {
             }
             RuntimeBackendRef::Cursor(bridge) => {
                 bridge.request_internal(method, normalized_params).await
+            }
+            RuntimeBackendRef::Pi(backend) => {
+                backend.request_internal(method, normalized_params).await
+            }
+            RuntimeBackendRef::ClaudeCode(backend) => {
+                backend.request_internal(method, normalized_params).await
             }
         }
     }
@@ -2109,6 +3387,55 @@ impl RuntimeBackend {
             }
         }
 
+        if let Some(pi) = &self.pi {
+            if let Some(cursor_map) = bridge_cursor.as_ref() {
+                if let Some(cursor) = cursor_map.get(&BridgeRuntimeEngine::Pi) {
+                    results.push((
+                        BridgeRuntimeEngine::Pi,
+                        pi.request_internal(
+                            "thread/list",
+                            Some(thread_list_params_with_cursor(
+                                params.as_ref(),
+                                Some(cursor),
+                            )),
+                        )
+                        .await?,
+                    ));
+                }
+            } else {
+                results.push((
+                    BridgeRuntimeEngine::Pi,
+                    pi.request_internal("thread/list", params.clone()).await?,
+                ));
+            }
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            if let Some(cursor_map) = bridge_cursor.as_ref() {
+                if let Some(cursor) = cursor_map.get(&BridgeRuntimeEngine::ClaudeCode) {
+                    results.push((
+                        BridgeRuntimeEngine::ClaudeCode,
+                        claude_code
+                            .request_internal(
+                                "thread/list",
+                                Some(thread_list_params_with_cursor(
+                                    params.as_ref(),
+                                    Some(cursor),
+                                )),
+                            )
+                            .await?,
+                    ));
+                }
+            } else {
+                results.push((
+                    BridgeRuntimeEngine::ClaudeCode,
+                    claude_code
+                        .request_internal("thread/list", params.clone())
+                        .await?,
+                ));
+            }
+        }
+
         Ok(merge_thread_list_results(results))
     }
 
@@ -2138,6 +3465,22 @@ impl RuntimeBackend {
             ));
         }
 
+        if let Some(pi) = &self.pi {
+            results.push((
+                BridgeRuntimeEngine::Pi,
+                pi.request_internal("thread/loaded/list", None).await?,
+            ));
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            results.push((
+                BridgeRuntimeEngine::ClaudeCode,
+                claude_code
+                    .request_internal("thread/loaded/list", None)
+                    .await?,
+            ));
+        }
+
         Ok(merge_loaded_thread_ids_results(results))
     }
 
@@ -2151,6 +3494,12 @@ impl RuntimeBackend {
         }
         if let Some(cursor) = self.cursor_backend() {
             approvals.extend(cursor.list_pending_approvals().await);
+        }
+        if let Some(pi) = &self.pi {
+            approvals.extend(pi.list_pending_approvals().await);
+        }
+        if let Some(claude_code) = &self.claude_code {
+            approvals.extend(claude_code.list_pending_approvals().await);
         }
         approvals.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
         approvals
@@ -2166,6 +3515,12 @@ impl RuntimeBackend {
         }
         if let Some(cursor) = self.cursor_backend() {
             requests.extend(cursor.list_pending_user_inputs().await);
+        }
+        if let Some(pi) = &self.pi {
+            requests.extend(pi.list_pending_user_inputs().await);
+        }
+        if let Some(claude_code) = &self.claude_code {
+            requests.extend(claude_code.list_pending_user_inputs().await);
         }
         requests.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
         requests
@@ -2194,6 +3549,18 @@ impl RuntimeBackend {
             }
         }
 
+        if let Some(pi) = &self.pi {
+            if let Some(approval) = pi.resolve_approval(approval_id, decision).await? {
+                return Ok(Some(approval));
+            }
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            if let Some(approval) = claude_code.resolve_approval(approval_id, decision).await? {
+                return Ok(Some(approval));
+            }
+        }
+
         Ok(None)
     }
 
@@ -2216,6 +3583,18 @@ impl RuntimeBackend {
 
         if let Some(cursor) = self.cursor_backend() {
             if let Some(request) = cursor.resolve_user_input(request_id, answers).await? {
+                return Ok(Some(request));
+            }
+        }
+
+        if let Some(pi) = &self.pi {
+            if let Some(request) = pi.resolve_user_input(request_id, answers).await? {
+                return Ok(Some(request));
+            }
+        }
+
+        if let Some(claude_code) = &self.claude_code {
+            if let Some(request) = claude_code.resolve_user_input(request_id, answers).await? {
                 return Ok(Some(request));
             }
         }
@@ -2253,6 +3632,10 @@ impl RuntimeBackend {
             opencode.hub.send_json(client_id, payload).await;
         } else if let Some(cursor) = self.cursor_backend() {
             cursor.hub.send_json(client_id, payload).await;
+        } else if let Some(pi) = &self.pi {
+            pi.hub.send_json(client_id, payload).await;
+        } else if let Some(claude_code) = &self.claude_code {
+            claude_code.hub.send_json(client_id, payload).await;
         }
     }
 }
@@ -2261,6 +3644,50 @@ fn configure_managed_child_command(command: &mut Command) {
     command.kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
+}
+
+/// Like `configure_managed_child_command` but WITHOUT moving the child into its
+/// own process group. The Claude Code CLI (2.1.158) gates its stdio
+/// permission-prompt channel on being a child within the parent's process
+/// session: when spawned as its own process-group/session leader (the effect of
+/// `process_group(0)`), `--permission-prompt-tool stdio` is silently bypassed --
+/// claude auto-runs every tool and never emits a `can_use_tool` control_request,
+/// so `bridge/approval.requested` never fires. (Verified live: identical args,
+/// session-leader => no approval + auto-run; same-session child => approval +
+/// runs only on allow.) We keep `kill_on_drop(true)` so the child still dies
+/// with the bridge, and tear it down by PID (see `terminate_claude_child`).
+fn configure_claude_child_command(command: &mut Command) {
+    command.kill_on_drop(true);
+}
+
+/// Terminate a Claude child by PID (it is NOT a process-group leader, so the
+/// group-wide `terminate_managed_child` must not be used -- its pid is not a
+/// distinct pgid and `killpg(pid)` could hit the bridge's own group).
+async fn terminate_claude_child(pid: u32, label: &str) {
+    #[cfg(unix)]
+    {
+        let target = pid as i32;
+        if target <= 0 {
+            return;
+        }
+        let term = unsafe { libc::kill(target, libc::SIGTERM) };
+        if term != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                eprintln!("failed to terminate {label} process {target}: {error}");
+            }
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if unsafe { libc::kill(target, 0) } == 0 {
+            let _ = unsafe { libc::kill(target, libc::SIGKILL) };
+        }
+        return;
+    }
+    #[cfg(not(unix))]
+    {
+        terminate_managed_child(pid, label).await;
+    }
 }
 
 async fn terminate_managed_child(pid: u32, label: &str) {
@@ -2350,11 +3777,14 @@ enum RuntimeBackendRef<'a> {
     Codex(Arc<AppServerBridge>),
     Opencode(&'a Arc<OpencodeBackend>),
     Cursor(Arc<AppServerBridge>),
+    Pi(&'a Arc<PiBackend>),
+    ClaudeCode(&'a Arc<ClaudeCodeBackend>),
 }
 
 struct ClientHub {
     next_client_id: AtomicU64,
     next_event_id: AtomicU64,
+    next_terminal_exec_seq: AtomicU64,
     replay_capacity: usize,
     clients: RwLock<HashMap<u64, mpsc::Sender<Message>>>,
     client_infos: RwLock<HashMap<u64, BridgeDeviceConnection>>,
@@ -2434,6 +3864,7 @@ impl ClientHub {
         Self {
             next_client_id: AtomicU64::new(1),
             next_event_id: AtomicU64::new(1),
+            next_terminal_exec_seq: AtomicU64::new(1),
             replay_capacity,
             clients: RwLock::new(HashMap::new()),
             client_infos: RwLock::new(HashMap::new()),
@@ -2444,6 +3875,12 @@ impl ClientHub {
 
     fn subscribe_notifications(&self) -> broadcast::Receiver<HubNotification> {
         self.notification_tx.subscribe()
+    }
+
+    /// Monotonic counter used to mint terminal exec correlation ids when the
+    /// caller does not supply one.
+    fn next_terminal_exec_seq(&self) -> u64 {
+        self.next_terminal_exec_seq.fetch_add(1, Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -5135,6 +6572,11 @@ impl OpencodeBackend {
                 "requiresOpenaiAuth": false,
             })),
             "config/read" => Ok(json!({ "config": {} })),
+            // opencode has no MCP/skills surface the bridge can enumerate; return
+            // empty (rather than an "unsupported method" error) so the app's
+            // per-engine MCP/skills views render gracefully. Shapes match claude.
+            "mcpServerStatus/list" => Ok(json!({ "servers": [] })),
+            "skills/list" => Ok(json!({ "skills": [] })),
             "thread/list" => self.list_threads(params).await,
             "thread/loaded/list" => self.list_loaded_threads().await,
             "thread/read" => self.read_thread(params).await,
@@ -5727,6 +7169,4877 @@ impl OpencodeBackend {
     async fn broadcast_json_notification(&self, method: &str, params: Value) {
         self.hub.broadcast_notification(method, params).await;
     }
+}
+
+// ---------------------------------------------------------------------------
+// PiBackend: pooled single-session stdio process speaking pi's `{"type":...}`
+// JSONL RPC protocol (@mariozechner/pi-coding-agent). Structurally modeled on
+// OpencodeBackend (bespoke non-AppServerBridge backend): one child process,
+// stdout/stderr/wait loops, pending_approvals/pending_user_inputs maps, and the
+// same public method surface used by RuntimeBackendRef dispatch.
+// ---------------------------------------------------------------------------
+
+const PI_SWITCH_SESSION_TIMEOUT: Duration = Duration::from_secs(30);
+const PI_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Clone)]
+struct PiPendingApprovalEntry {
+    approval: PendingApproval,
+}
+
+#[derive(Clone)]
+struct PiPendingUserInputEntry {
+    request: PendingUserInputRequest,
+}
+
+/// One discovered/known pi session and the JSONL file backing it.
+#[derive(Clone)]
+struct PiSessionRecord {
+    file: PathBuf,
+}
+
+struct PiBackend {
+    child: Mutex<Child>,
+    child_pid: u32,
+    hub: Arc<ClientHub>,
+    writer: Mutex<ChildStdin>,
+    workdir: PathBuf,
+    session_root: PathBuf,
+    /// Currently-active sessionId on the shared pi process.
+    active_session: Mutex<Option<String>>,
+    /// Serializes all thread-scoped operations across the pooled process.
+    turn_lock: Mutex<()>,
+    /// sessionId -> backing JSONL file path.
+    sessions: RwLock<HashMap<String, PiSessionRecord>>,
+    /// Per-session active turn id (synthetic; one turn at a time per session).
+    active_turns: RwLock<HashMap<String, String>>,
+    /// Monotonic sequence of the current assistant message within a turn. pi's
+    /// `contentIndex` resets to 0 for each assistant message, so the streamed
+    /// item id must also carry this per-message sequence (bumped on
+    /// `message_start`, reset on `agent_start`) or a multi-step turn's later
+    /// message would collide with the first on `{session}:{contentIndex}`.
+    live_message_seq: AtomicU64,
+    /// Correlation id counter for commands that expect a `response`.
+    next_command_id: AtomicU64,
+    /// id -> oneshot resolved when `{"type":"response","id":...}` arrives.
+    command_waiters: Mutex<HashMap<String, oneshot::Sender<Value>>>,
+    pending_approvals: Mutex<HashMap<String, PiPendingApprovalEntry>>,
+    pending_user_inputs: Mutex<HashMap<String, PiPendingUserInputEntry>>,
+}
+
+impl PiBackend {
+    async fn start(config: &Arc<BridgeConfig>, hub: Arc<ClientHub>) -> Result<Arc<Self>, String> {
+        let extension_path = pi_extension_path(config)?;
+
+        let mut command = Command::new(&config.pi_cli_bin);
+        command
+            .arg("--mode")
+            .arg("rpc")
+            .arg("--extension")
+            .arg(&extension_path)
+            .current_dir(&config.workdir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        configure_managed_child_command(&mut command);
+
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("failed to start pi --mode rpc: {error}"))?;
+        let child_pid = child.id().ok_or_else(|| "pi pid unavailable".to_string())?;
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "pi stdin unavailable".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "pi stdout unavailable".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "pi stderr unavailable".to_string())?;
+
+        let session_root = resolve_pi_session_root(config);
+
+        let backend = Arc::new(Self {
+            child: Mutex::new(child),
+            child_pid,
+            hub,
+            writer: Mutex::new(stdin),
+            workdir: config.workdir.clone(),
+            session_root,
+            active_session: Mutex::new(None),
+            turn_lock: Mutex::new(()),
+            sessions: RwLock::new(HashMap::new()),
+            active_turns: RwLock::new(HashMap::new()),
+            live_message_seq: AtomicU64::new(0),
+            next_command_id: AtomicU64::new(1),
+            command_waiters: Mutex::new(HashMap::new()),
+            pending_approvals: Mutex::new(HashMap::new()),
+            pending_user_inputs: Mutex::new(HashMap::new()),
+        });
+
+        backend.spawn_stdout_loop(stdout);
+        backend.spawn_stderr_loop(stderr);
+        backend.spawn_wait_loop();
+
+        Ok(backend)
+    }
+
+    async fn request_shutdown(&self) {
+        terminate_managed_child(self.child_pid, "pi").await;
+    }
+
+    fn spawn_stdout_loop(self: &Arc<Self>, stdout: ChildStdout) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            // Decode lines lossily (see ClaudeCodeBackend::spawn_stdout_loop_from):
+            // `Lines::next_line()` errors on the first invalid UTF-8 byte and would
+            // break the reader permanently, freezing every pi thread. Reading raw
+            // bytes confines a bad byte to its own line.
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) => break, // EOF
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf);
+                        let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
+                        if trimmed.trim().is_empty() {
+                            continue;
+                        }
+                        match serde_json::from_str::<Value>(trimmed) {
+                            Ok(event) => this.handle_event(event).await,
+                            Err(error) => {
+                                eprintln!("[pi] unparseable stdout line ({error}): {trimmed}");
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("pi stdout read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_stderr_loop(self: &Arc<Self>, stderr: tokio::process::ChildStderr) {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => eprintln!("[pi] {line}"),
+                    Ok(None) => break,
+                    Err(error) => {
+                        eprintln!("pi stderr read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_wait_loop(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let status_result = {
+                let mut child = this.child.lock().await;
+                child.wait().await
+            };
+
+            match status_result {
+                Ok(status) => eprintln!("pi exited with status: {status}"),
+                Err(error) => eprintln!("failed waiting for pi exit: {error}"),
+            }
+
+            this.pending_approvals.lock().await.clear();
+            this.pending_user_inputs.lock().await.clear();
+            this.command_waiters.lock().await.clear();
+            this.active_turns.write().await.clear();
+            *this.active_session.lock().await = None;
+        });
+    }
+
+    #[allow(dead_code)]
+    async fn child_has_exited(&self) -> bool {
+        let mut child = self.child.lock().await;
+        match child.try_wait() {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(error) => {
+                eprintln!("failed to poll pi child status: {error}");
+                true
+            }
+        }
+    }
+
+    async fn write_json(&self, payload: Value) -> Result<(), String> {
+        let line = serde_json::to_string(&payload)
+            .map_err(|error| format!("failed to serialize pi command: {error}"))?;
+        let mut writer = self.writer.lock().await;
+        writer
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| format!("failed writing pi command: {error}"))?;
+        writer
+            .write_all(b"\n")
+            .await
+            .map_err(|error| format!("failed writing pi command newline: {error}"))?;
+        writer
+            .flush()
+            .await
+            .map_err(|error| format!("failed flushing pi command: {error}"))
+    }
+
+    /// Send a command tagged with a correlation `id` and await its `response`.
+    async fn send_command_awaiting_response(
+        &self,
+        mut payload: Value,
+        timeout_duration: Duration,
+    ) -> Result<Value, String> {
+        let command_id = format!(
+            "cmd-{}",
+            self.next_command_id.fetch_add(1, Ordering::Relaxed)
+        );
+        if let Some(object) = payload.as_object_mut() {
+            object.insert("id".to_string(), Value::String(command_id.clone()));
+        }
+
+        let (tx, rx) = oneshot::channel();
+        self.command_waiters
+            .lock()
+            .await
+            .insert(command_id.clone(), tx);
+
+        if let Err(error) = self.write_json(payload).await {
+            self.command_waiters.lock().await.remove(&command_id);
+            return Err(error);
+        }
+
+        match timeout(timeout_duration, rx).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(_)) => {
+                self.command_waiters.lock().await.remove(&command_id);
+                Err("pi command channel closed before response".to_string())
+            }
+            Err(_) => {
+                self.command_waiters.lock().await.remove(&command_id);
+                Err("pi command timed out waiting for response".to_string())
+            }
+        }
+    }
+
+    /// Acquire the shared turn lock and ensure `session_id` is the active
+    /// session on the pooled process, issuing a `switch_session` if needed.
+    async fn activate_session<'a>(
+        &'a self,
+        session_id: &str,
+    ) -> Result<tokio::sync::MutexGuard<'a, ()>, String> {
+        let guard = self.turn_lock.lock().await;
+
+        let already_active = {
+            let active = self.active_session.lock().await;
+            active.as_deref() == Some(session_id)
+        };
+        if already_active {
+            return Ok(guard);
+        }
+
+        // The pooled pi process serves ONE session at a time. If a turn is
+        // currently streaming on a different session, issuing `switch_session`
+        // now would yank the process off that session mid-turn and corrupt its
+        // output (and mis-attribute the trailing events to the wrong thread).
+        // Refuse rather than clobber — the caller can retry once it finishes.
+        // (Same-session operations took the `already_active` short-circuit
+        // above, so interrupting or steering the live thread is unaffected.)
+        {
+            let active_turns = self.active_turns.read().await;
+            if let Some(busy) = active_turns.keys().find(|id| id.as_str() != session_id) {
+                return Err(format!(
+                    "pi is busy streaming another thread ({busy}); retry once it finishes"
+                ));
+            }
+        }
+
+        // Resolve the target path from our own registry first (trusted), falling
+        // back to a filesystem rescan. pi's `switch_session` does NOT fail on a
+        // bogus path — it silently adopts whatever path it is handed, returns
+        // `success:true` with `cancelled:false`, and starts a brand-new empty
+        // session at that path with a fresh sessionId — so the response cannot be
+        // used to detect a bad target (verified live against pi 0.73.1).
+        let file = self
+            .session_file_for(session_id)
+            .await
+            .ok_or_else(|| format!("unknown pi session: {session_id}"))?;
+
+        // Guard against the silent-adoption behavior above: only switch to a
+        // path that actually exists on disk, otherwise the switch would
+        // fabricate a divergent session instead of restoring the requested one.
+        // A freshly-created session is registered with its intended path before
+        // pi has persisted the file, but it is also set as the active session, so
+        // the `already_active` short-circuit above means we never reach this
+        // switch for it until pi has written the file on its first turn. If a
+        // session id resolves to a path pi never persisted (and is no longer
+        // active), pi has discarded it and it cannot be restored — erroring is
+        // correct rather than spawning a bogus replacement.
+        if !fs::try_exists(&file).await.unwrap_or(false) {
+            return Err(format!(
+                "pi session file does not exist on disk: {}",
+                file.to_string_lossy()
+            ));
+        }
+
+        let response = self
+            .send_command_awaiting_response(
+                json!({
+                    "type": "switch_session",
+                    "sessionPath": file.to_string_lossy(),
+                }),
+                PI_SWITCH_SESSION_TIMEOUT,
+            )
+            .await?;
+        pi_check_response_success(&response, "switch_session")?;
+        // `cancelled == true` only happens when a `session_before_switch`
+        // extension vetoes the switch; it is no longer the primary failure
+        // signal (see above) but is still honored when present.
+        if response
+            .get("data")
+            .and_then(|data| data.get("cancelled"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            return Err("pi switch_session was cancelled".to_string());
+        }
+
+        *self.active_session.lock().await = Some(session_id.to_string());
+        Ok(guard)
+    }
+
+    async fn session_file_for(&self, session_id: &str) -> Option<PathBuf> {
+        if let Some(record) = self.sessions.read().await.get(session_id) {
+            return Some(record.file.clone());
+        }
+        // Fall back to a filesystem rescan in case the session was created
+        // outside this process lifetime.
+        self.rescan_sessions().await;
+        self.sessions
+            .read()
+            .await
+            .get(session_id)
+            .map(|record| record.file.clone())
+    }
+
+    // ---- event handling -------------------------------------------------
+
+    async fn handle_event(&self, event: Value) {
+        let Some(event_type) = event.get("type").and_then(Value::as_str) else {
+            return;
+        };
+
+        match event_type {
+            "response" => self.handle_command_response(event).await,
+            "agent_start" => self.handle_agent_start().await,
+            "agent_end" => self.handle_agent_end().await,
+            "message_update" => self.handle_message_update(&event).await,
+            "tool_execution_start" => self.handle_tool_execution_start(&event).await,
+            "tool_execution_end" => self.handle_tool_execution_end(&event).await,
+            "session_info_changed" => self.handle_session_info_changed(&event).await,
+            "extension_ui_request" => self.handle_extension_ui_request(&event).await,
+            // A new assistant message begins; advance the per-message sequence so
+            // its `contentIndex`-keyed streamed items do not collide with the
+            // previous message's (both restart `contentIndex` at 0 in one turn).
+            "message_start" => {
+                self.live_message_seq.fetch_add(1, Ordering::Relaxed);
+            }
+            // Bookkeeping-only or safely-ignored events.
+            "turn_start"
+            | "turn_end"
+            | "message_end"
+            | "queue_update"
+            | "tool_execution_update" => {}
+            _ => {}
+        }
+    }
+
+    async fn handle_command_response(&self, event: Value) {
+        if let Some(id) = event.get("id").and_then(Value::as_str) {
+            if let Some(waiter) = self.command_waiters.lock().await.remove(id) {
+                let _ = waiter.send(event);
+            }
+        }
+    }
+
+    async fn active_thread_id(&self) -> Option<String> {
+        self.active_session
+            .lock()
+            .await
+            .as_ref()
+            .map(|session_id| encode_engine_qualified_id(BridgeRuntimeEngine::Pi, session_id))
+    }
+
+    async fn handle_agent_start(&self) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let session_id = decode_engine_qualified_id(&thread_id);
+        // A fresh turn restarts message numbering so item ids stay short and
+        // stable per turn.
+        self.live_message_seq.store(0, Ordering::Relaxed);
+        let turn_id = format!("turn-{}", Utc::now().timestamp_millis());
+        self.active_turns
+            .write()
+            .await
+            .insert(session_id, turn_id.clone());
+
+        self.broadcast_json_notification(
+            "turn/started",
+            json!({ "threadId": thread_id, "turnId": turn_id }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "running" }),
+        )
+        .await;
+    }
+
+    async fn handle_agent_end(&self) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let session_id = decode_engine_qualified_id(&thread_id);
+        let turn_id = self.active_turns.write().await.remove(&session_id);
+
+        self.broadcast_json_notification(
+            "turn/completed",
+            json!({ "threadId": thread_id, "turnId": turn_id, "status": "completed" }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "idle" }),
+        )
+        .await;
+    }
+
+    async fn handle_message_update(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let Some(assistant_event) = event.get("assistantMessageEvent") else {
+            return;
+        };
+        let kind = assistant_event.get("type").and_then(Value::as_str);
+        // Read the delta defensively: prefer `delta`, fall back to `text`.
+        let delta = read_string(assistant_event.get("delta"))
+            .or_else(|| read_string(assistant_event.get("text")))
+            .unwrap_or_default();
+        if delta.is_empty() {
+            return;
+        }
+        let content_index = read_string(assistant_event.get("contentIndex"))
+            .or_else(|| {
+                assistant_event
+                    .get("contentIndex")
+                    .and_then(Value::as_u64)
+                    .map(|index| index.to_string())
+            })
+            .unwrap_or_else(|| "0".to_string());
+        // Key by the per-message sequence as well as `contentIndex`: pi restarts
+        // `contentIndex` at 0 for every assistant message within a turn, so
+        // without the sequence a later message's deltas would merge into the
+        // first message's bubble.
+        let message_seq = self.live_message_seq.load(Ordering::Relaxed);
+        let item_id = format!(
+            "{}:{message_seq}:{content_index}",
+            decode_engine_qualified_id(&thread_id)
+        );
+
+        match kind {
+            Some("text_delta") => {
+                self.broadcast_json_notification(
+                    "item/agentMessage/delta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": delta }),
+                )
+                .await;
+            }
+            Some("thinking_delta") => {
+                self.broadcast_json_notification(
+                    "item/reasoning/textDelta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": delta }),
+                )
+                .await;
+            }
+            _ => {}
+        }
+    }
+
+    async fn handle_tool_execution_start(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let Some(tool_call_id) = read_string(event.get("toolCallId")) else {
+            return;
+        };
+        let tool_name = read_string(event.get("toolName")).unwrap_or_default();
+        self.broadcast_json_notification(
+            "item/started",
+            json!({
+                "threadId": thread_id,
+                "item": {
+                    "id": tool_call_id,
+                    "type": "toolCall",
+                    "toolName": tool_name,
+                    "args": event.get("args").cloned().unwrap_or(Value::Null),
+                    "status": "running",
+                }
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_tool_execution_end(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        let Some(tool_call_id) = read_string(event.get("toolCallId")) else {
+            return;
+        };
+        let tool_name = read_string(event.get("toolName")).unwrap_or_default();
+        let is_error = read_bool(event.get("isError")).unwrap_or(false);
+        self.broadcast_json_notification(
+            "item/completed",
+            json!({
+                "threadId": thread_id,
+                "item": {
+                    "id": tool_call_id,
+                    "type": "toolCall",
+                    "toolName": tool_name,
+                    "result": event.get("result").cloned().unwrap_or(Value::Null),
+                    "status": if is_error { "failed" } else { "completed" },
+                }
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_session_info_changed(&self, event: &Value) {
+        let Some(thread_id) = self.active_thread_id().await else {
+            return;
+        };
+        self.broadcast_json_notification(
+            "thread/name/updated",
+            json!({
+                "threadId": thread_id,
+                "threadName": read_string(event.get("name")),
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_extension_ui_request(&self, event: &Value) {
+        let Some(request_id) = read_string(event.get("id")) else {
+            return;
+        };
+        let method = read_string(event.get("method")).unwrap_or_default();
+        let thread_id = self
+            .active_thread_id()
+            .await
+            .unwrap_or_else(|| encode_engine_qualified_id(BridgeRuntimeEngine::Pi, ""));
+        let session_id = decode_engine_qualified_id(&thread_id);
+
+        match method.as_str() {
+            "confirm" => {
+                let title = read_string(event.get("title")).unwrap_or_default();
+                let message = read_string(event.get("message")).unwrap_or_default();
+                let reason = if title.is_empty() {
+                    Some(message.clone())
+                } else if message.is_empty() {
+                    Some(title.clone())
+                } else {
+                    Some(format!("{title}\n{message}"))
+                };
+
+                let approval = PendingApproval {
+                    id: request_id.clone(),
+                    kind: "command".to_string(),
+                    thread_id: thread_id.clone(),
+                    turn_id: self
+                        .active_turns
+                        .read()
+                        .await
+                        .get(&session_id)
+                        .cloned()
+                        .unwrap_or_else(|| session_id.clone()),
+                    item_id: request_id.clone(),
+                    requested_at: now_iso(),
+                    reason,
+                    command: if message.is_empty() {
+                        None
+                    } else {
+                        Some(message)
+                    },
+                    cwd: Some(self.workdir.to_string_lossy().to_string()),
+                    grant_root: None,
+                    proposed_execpolicy_amendment: None,
+                };
+
+                self.pending_approvals.lock().await.insert(
+                    request_id.clone(),
+                    PiPendingApprovalEntry {
+                        approval: approval.clone(),
+                    },
+                );
+
+                self.broadcast_json_notification(
+                    "bridge/approval.requested",
+                    serde_json::to_value(approval).unwrap_or(Value::Null),
+                )
+                .await;
+            }
+            "input" => {
+                let title = read_string(event.get("title")).unwrap_or_default();
+                let message = read_string(event.get("message"))
+                    .or_else(|| read_string(event.get("prompt")))
+                    .unwrap_or_default();
+                let question = PendingUserInputQuestion {
+                    id: format!("{request_id}:0"),
+                    header: if title.is_empty() {
+                        "Input requested".to_string()
+                    } else {
+                        title
+                    },
+                    question: message,
+                    is_other: true,
+                    is_secret: false,
+                    options: None,
+                };
+                let request = PendingUserInputRequest {
+                    id: request_id.clone(),
+                    thread_id: thread_id.clone(),
+                    turn_id: self
+                        .active_turns
+                        .read()
+                        .await
+                        .get(&session_id)
+                        .cloned()
+                        .unwrap_or_else(|| session_id.clone()),
+                    item_id: request_id.clone(),
+                    requested_at: now_iso(),
+                    questions: vec![question],
+                };
+
+                self.pending_user_inputs.lock().await.insert(
+                    request_id.clone(),
+                    PiPendingUserInputEntry {
+                        request: request.clone(),
+                    },
+                );
+
+                self.broadcast_json_notification(
+                    "bridge/userInput.requested",
+                    serde_json::to_value(request).unwrap_or(Value::Null),
+                )
+                .await;
+            }
+            // notify/setStatus/setWidget/setTitle/select/editor/set_editor_text:
+            // safely acknowledged/ignored. For requests that block on a reply
+            // (select), reply with a benign cancellation so pi does not hang.
+            "select" => {
+                let _ = self
+                    .write_json(json!({
+                        "type": "extension_ui_response",
+                        "id": request_id,
+                        "value": Value::Null,
+                    }))
+                    .await;
+            }
+            _ => {}
+        }
+    }
+
+    // ---- forwarded request surface -------------------------------------
+
+    async fn forward_request(
+        &self,
+        client_id: u64,
+        client_request_id: Value,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<(), String> {
+        match self.dispatch_request(method, params).await {
+            Ok(result) => {
+                let normalized =
+                    normalize_forwarded_result(method, result, BridgeRuntimeEngine::Pi);
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({ "id": client_request_id, "result": normalized }),
+                    )
+                    .await;
+                Ok(())
+            }
+            Err(error) => {
+                let code = if error.starts_with("unsupported pi backend method:") {
+                    -32601
+                } else {
+                    -32000
+                };
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({
+                            "id": client_request_id,
+                            "error": { "code": code, "message": error }
+                        }),
+                    )
+                    .await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn request_internal(&self, method: &str, params: Option<Value>) -> Result<Value, String> {
+        self.dispatch_request(method, params).await
+    }
+
+    async fn dispatch_request(&self, method: &str, params: Option<Value>) -> Result<Value, String> {
+        match method {
+            "account/logout" => Ok(json!({})),
+            "account/rateLimits/read" => Ok(json!({})),
+            "account/read" => Ok(json!({
+                "account": Value::Null,
+                "requiresOpenaiAuth": false,
+            })),
+            "config/read" => Ok(json!({ "config": {} })),
+            // pi has no MCP/skills surface the bridge can enumerate; return empty
+            // (rather than an "unsupported method" error) so the app's per-engine
+            // MCP/skills views render gracefully. Shapes match the claude backend.
+            "mcpServerStatus/list" => Ok(json!({ "servers": [] })),
+            "skills/list" => Ok(json!({ "skills": [] })),
+            "thread/list" => self.list_threads(params).await,
+            "thread/loaded/list" => self.list_loaded_threads().await,
+            "thread/read" => self.read_thread(params).await,
+            "thread/start" => self.start_thread(params).await,
+            "thread/name/set" => self.set_thread_name(params).await,
+            "thread/fork" => self.fork_thread(params).await,
+            "thread/resume" => Ok(json!({ "model": Value::Null, "effort": Value::Null })),
+            "review/start" => Err("review/start is not supported for pi threads".to_string()),
+            "turn/start" => self.start_turn(params).await,
+            "turn/interrupt" => self.interrupt_turn(params).await,
+            "turn/steer" => self.steer_turn(params).await,
+            "thread/compact/start" => self.compact_thread(params).await,
+            "model/list" => self.list_models().await,
+            _ => Err(format!("unsupported pi backend method: {method}")),
+        }
+    }
+
+    // ---- filesystem-backed thread/list + thread/read -------------------
+
+    async fn rescan_sessions(&self) {
+        let records = pi_scan_session_files(&self.session_root, &self.workdir).await;
+        let mut sessions = self.sessions.write().await;
+        for record in records {
+            sessions.insert(record.session_id, PiSessionRecord { file: record.file });
+        }
+    }
+
+    async fn list_threads(&self, _params: Option<Value>) -> Result<Value, String> {
+        let records = pi_scan_session_files(&self.session_root, &self.workdir).await;
+
+        // Refresh the in-memory registry from disk.
+        {
+            let mut sessions = self.sessions.write().await;
+            for record in &records {
+                sessions.insert(
+                    record.session_id.clone(),
+                    PiSessionRecord {
+                        file: record.file.clone(),
+                    },
+                );
+            }
+        }
+
+        let mut data = Vec::new();
+        for record in &records {
+            data.push(json!({
+                "id": record.session_id,
+                "name": record.name,
+                "title": record.name,
+                "preview": Value::Null,
+                "createdAt": record.created_at_sec,
+                "updatedAt": record.updated_at_sec,
+                "status": { "type": "idle" },
+                "cwd": record.cwd,
+                "source": match record.parent_session.as_ref() {
+                    Some(parent) => json!({
+                        "kind": "subAgentThreadSpawn",
+                        "parentThreadId": parent,
+                    }),
+                    None => json!("appServer"),
+                },
+            }));
+        }
+
+        data.sort_by(|a, b| {
+            let left = a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            let right = b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            right.cmp(&left)
+        });
+
+        Ok(json!({ "data": data }))
+    }
+
+    async fn list_loaded_threads(&self) -> Result<Value, String> {
+        let ids = self
+            .active_session
+            .lock()
+            .await
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(json!({ "data": ids }))
+    }
+
+    async fn read_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/read requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .ok_or_else(|| "thread/read requires threadId".to_string())?;
+        let session_id = decode_engine_qualified_id(&session_id);
+        let include_turns = params_object
+            .get("includeTurns")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let file = self
+            .session_file_for(&session_id)
+            .await
+            .ok_or_else(|| format!("unknown pi session: {session_id}"))?;
+        // A known session may have no JSONL file yet (pi writes it only after the
+        // first persisted message). Tolerate that: return an empty, zero-message
+        // thread shell instead of erroring.
+        let parsed = if file.exists() {
+            pi_read_session_file(&file)
+                .await
+                .map_err(|error| format!("failed reading pi session {session_id}: {error}"))?
+        } else {
+            let now = now_unix_sec();
+            PiSessionFileParse {
+                session_id: Some(session_id.clone()),
+                name: None,
+                cwd: Some(self.workdir.to_string_lossy().to_string()),
+                parent_session: None,
+                created_at_sec: now,
+                updated_at_sec: now,
+                messages: Vec::new(),
+            }
+        };
+
+        let mut thread = json!({
+            "id": session_id,
+            "name": parsed.name,
+            "title": parsed.name,
+            "preview": Value::Null,
+            "createdAt": parsed.created_at_sec,
+            "updatedAt": parsed.updated_at_sec,
+            "status": { "type": "idle" },
+            "cwd": parsed.cwd,
+            "source": match parsed.parent_session.as_ref() {
+                Some(parent) => json!({
+                    "kind": "subAgentThreadSpawn",
+                    "parentThreadId": parent,
+                }),
+                None => json!("appServer"),
+            },
+        });
+
+        if include_turns {
+            thread["turns"] = Value::Array(pi_messages_to_turns(&session_id, &parsed.messages));
+        }
+
+        Ok(json!({ "thread": thread }))
+    }
+
+    async fn start_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params.as_ref().and_then(Value::as_object);
+        let requested_name = read_string(params_object.and_then(|params| params.get("threadName")))
+            .or_else(|| read_string(params_object.and_then(|params| params.get("name"))));
+
+        // The pooled pi process runs in a single workdir and has no per-session
+        // cwd. If the client requests a different cwd we cannot honor it, so
+        // reject loudly instead of silently creating the session in the bridge
+        // workdir while reporting a cwd the user picked (which the UI would then
+        // display, uncorrectably). A null or matching cwd is fine.
+        if let Some(requested_cwd) = read_string(params_object.and_then(|params| params.get("cwd")))
+        {
+            let requested_canonical = fs::canonicalize(&requested_cwd)
+                .await
+                .unwrap_or_else(|_| PathBuf::from(&requested_cwd));
+            let workdir_canonical = fs::canonicalize(&self.workdir)
+                .await
+                .unwrap_or_else(|_| self.workdir.clone());
+            if requested_canonical != workdir_canonical {
+                return Err(format!(
+                    "pi runs in a single workspace ({}); a per-thread cwd ({requested_cwd}) is not supported",
+                    self.workdir.to_string_lossy()
+                ));
+            }
+        }
+
+        let _guard = self.turn_lock.lock().await;
+
+        // Create a fresh session, then read state to capture id + file.
+        let response = self
+            .send_command_awaiting_response(json!({ "type": "new_session" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "new_session")?;
+
+        let state = self
+            .send_command_awaiting_response(json!({ "type": "get_state" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&state, "get_state")?;
+        let data = state.get("data").cloned().unwrap_or(Value::Null);
+        let session_id = read_string(data.get("sessionId"))
+            .ok_or_else(|| "pi get_state returned no sessionId".to_string())?;
+        // `sessionFile` is optional in get_state: it is absent in ephemeral mode,
+        // and even when present the JSONL file does not exist on disk yet (pi only
+        // writes it once the first message is persisted). The path it reports is
+        // where the file WILL be written, so we register it now — without
+        // touching the filesystem — so a subsequent thread-scoped op can
+        // switch_session to this id even before any turn has run.
+        let session_file = read_string(data.get("sessionFile")).map(PathBuf::from);
+
+        if let Some(file) = session_file.clone() {
+            self.sessions
+                .write()
+                .await
+                .insert(session_id.clone(), PiSessionRecord { file });
+        } else {
+            // Ephemeral session with no backing file path: rescan in case pi
+            // surfaces one via the filesystem, but proceed regardless — the
+            // session is the active one on the pooled process, so the immediate
+            // follow-up turn still targets it correctly.
+            self.rescan_sessions().await;
+        }
+        *self.active_session.lock().await = Some(session_id.clone());
+
+        if let Some(name) = requested_name.as_ref() {
+            let _ = self
+                .send_command_awaiting_response(
+                    json!({ "type": "set_session_name", "name": name }),
+                    PI_COMMAND_TIMEOUT,
+                )
+                .await;
+        }
+
+        let thread = json!({
+            "id": session_id,
+            "name": requested_name,
+            "title": requested_name,
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    async fn set_thread_name(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/name/set requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/name/set requires threadId".to_string())?;
+        let thread_name = read_string(params_object.get("threadName"))
+            .or_else(|| read_string(params_object.get("name")))
+            .ok_or_else(|| "thread/name/set requires threadName".to_string())?;
+
+        let _guard = self.activate_session(&session_id).await?;
+        let response = self
+            .send_command_awaiting_response(
+                json!({ "type": "set_session_name", "name": thread_name }),
+                PI_COMMAND_TIMEOUT,
+            )
+            .await?;
+        pi_check_response_success(&response, "set_session_name")?;
+        Ok(json!({}))
+    }
+
+    async fn fork_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/fork requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/fork requires threadId".to_string())?;
+        let entry_id = read_string(params_object.get("entryId"))
+            .or_else(|| read_string(params_object.get("turnId")));
+
+        let _guard = self.activate_session(&session_id).await?;
+        let mut command = json!({ "type": "fork" });
+        if let Some(entry_id) = entry_id {
+            command["entryId"] = Value::String(entry_id);
+        }
+        let response = self
+            .send_command_awaiting_response(command, PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "fork")?;
+
+        // Capture the forked session's id + file via get_state.
+        let state = self
+            .send_command_awaiting_response(json!({ "type": "get_state" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&state, "get_state")?;
+        let data = state.get("data").cloned().unwrap_or(Value::Null);
+        let new_session_id = read_string(data.get("sessionId")).unwrap_or(session_id);
+        if let Some(file) = read_string(data.get("sessionFile")).map(PathBuf::from) {
+            self.sessions
+                .write()
+                .await
+                .insert(new_session_id.clone(), PiSessionRecord { file });
+        }
+        *self.active_session.lock().await = Some(new_session_id.clone());
+
+        let thread = json!({
+            "id": new_session_id,
+            "name": read_string(data.get("sessionName")),
+            "title": read_string(data.get("sessionName")),
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    async fn start_turn(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/start requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/start requires threadId".to_string())?;
+        let message = pi_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/start requires non-empty input".to_string());
+        }
+
+        let _guard = self.activate_session(&session_id).await?;
+        // If a turn is already streaming for this session, use steering behavior.
+        let is_streaming = self.active_turns.read().await.contains_key(&session_id);
+        let mut command = json!({ "type": "prompt", "message": message });
+        if is_streaming {
+            command["streamingBehavior"] = Value::String("steer".to_string());
+        }
+        let response = self
+            .send_command_awaiting_response(command, PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "prompt")?;
+
+        // The agent_start event drives turn/started; synthesize a turn id here
+        // so the caller has something to correlate immediately.
+        let turn_id = self
+            .active_turns
+            .read()
+            .await
+            .get(&session_id)
+            .cloned()
+            .unwrap_or_else(|| format!("turn-{}", Utc::now().timestamp_millis()));
+        Ok(json!({ "turn": { "id": turn_id } }))
+    }
+
+    async fn steer_turn(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/steer requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/steer requires threadId".to_string())?;
+        let message = pi_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/steer requires non-empty input".to_string());
+        }
+
+        let _guard = self.activate_session(&session_id).await?;
+        let is_streaming = self.active_turns.read().await.contains_key(&session_id);
+        let command_type = if is_streaming { "steer" } else { "follow_up" };
+        let response = self
+            .send_command_awaiting_response(
+                json!({ "type": command_type, "message": message }),
+                PI_COMMAND_TIMEOUT,
+            )
+            .await?;
+        pi_check_response_success(&response, command_type)?;
+        Ok(json!({}))
+    }
+
+    async fn interrupt_turn(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/interrupt requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/interrupt requires threadId".to_string())?;
+
+        let _guard = self.activate_session(&session_id).await?;
+        let response = self
+            .send_command_awaiting_response(json!({ "type": "abort" }), PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "abort")?;
+        Ok(json!({}))
+    }
+
+    // ---- model catalog -------------------------------------------------
+
+    /// Fetch pi's available models via the (non-session-scoped)
+    /// `get_available_models` command and project them into the
+    /// `model/list` shape the mobile app consumes (an array under `data`,
+    /// each entry carrying at least `id`/`displayName`). On any failure or
+    /// empty result we degrade to an empty list rather than erroring the
+    /// whole call.
+    async fn list_models(&self) -> Result<Value, String> {
+        let response = match self
+            .send_command_awaiting_response(
+                json!({ "type": "get_available_models" }),
+                PI_COMMAND_TIMEOUT,
+            )
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => return Ok(json!({ "data": [] })),
+        };
+        if pi_check_response_success(&response, "get_available_models").is_err() {
+            return Ok(json!({ "data": [] }));
+        }
+
+        // Be defensive about the response shape: prefer `data.models`, but
+        // also accept `data` being the model array directly.
+        let data = response.get("data");
+        let models = data
+            .and_then(|data| data.get("models"))
+            .and_then(Value::as_array)
+            .or_else(|| data.and_then(Value::as_array));
+        let Some(models) = models else {
+            return Ok(json!({ "data": [] }));
+        };
+
+        let mut options = Vec::new();
+        for model in models {
+            let Some(model_object) = model.as_object() else {
+                continue;
+            };
+            let Some(model_id) =
+                read_string(model_object.get("id")).filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            let provider = read_string(model_object.get("provider"))
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    read_string(model_object.get("providerId")).filter(|value| !value.is_empty())
+                });
+            let qualified_id = match provider.as_ref() {
+                Some(provider) if !model_id.contains('/') => format!("{provider}/{model_id}"),
+                _ => model_id.clone(),
+            };
+            let display_name = read_string(model_object.get("name"))
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| model_id.clone());
+
+            let mut option = json!({
+                "id": qualified_id,
+                "model": model_id,
+                "displayName": display_name,
+            });
+            if let Some(provider) = provider {
+                option["providerId"] = Value::String(provider);
+            }
+            if let Some(provider_name) =
+                read_string(model_object.get("providerName")).filter(|value| !value.is_empty())
+            {
+                option["providerName"] = Value::String(provider_name);
+            }
+            if let Some(description) =
+                read_string(model_object.get("description")).filter(|value| !value.is_empty())
+            {
+                option["description"] = Value::String(description);
+            }
+            options.push(option);
+        }
+
+        Ok(json!({ "data": options }))
+    }
+
+    /// Compact the active session's context via pi's `compact` command. The
+    /// command operates on whichever session is currently active, so we must
+    /// switch to the requested thread under the turn lock before issuing it.
+    async fn compact_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/compact/start requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/compact/start requires threadId".to_string())?;
+
+        let _guard = self.activate_session(&session_id).await?;
+
+        let mut command = json!({ "type": "compact" });
+        if let Some(instructions) = read_string(params_object.get("instructions"))
+            .or_else(|| read_string(params_object.get("customInstructions")))
+            .filter(|value| !value.trim().is_empty())
+        {
+            command["customInstructions"] = Value::String(instructions);
+        }
+
+        let response = self
+            .send_command_awaiting_response(command, PI_COMMAND_TIMEOUT)
+            .await?;
+        pi_check_response_success(&response, "compact")?;
+        Ok(json!({}))
+    }
+
+    // ---- approvals / user input ----------------------------------------
+
+    async fn list_pending_approvals(&self) -> Vec<PendingApproval> {
+        let mut approvals = self
+            .pending_approvals
+            .lock()
+            .await
+            .values()
+            .map(|entry| entry.approval.clone())
+            .collect::<Vec<_>>();
+        approvals.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
+        approvals
+    }
+
+    async fn list_pending_user_inputs(&self) -> Vec<PendingUserInputRequest> {
+        let mut requests = self
+            .pending_user_inputs
+            .lock()
+            .await
+            .values()
+            .map(|entry| entry.request.clone())
+            .collect::<Vec<_>>();
+        requests.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
+        requests
+    }
+
+    async fn resolve_approval(
+        &self,
+        approval_id: &str,
+        decision: &Value,
+    ) -> Result<Option<PendingApproval>, String> {
+        let pending = self.pending_approvals.lock().await.remove(approval_id);
+        let Some(pending) = pending else {
+            return Ok(None);
+        };
+
+        let confirmed = match parse_approval_decision(decision) {
+            Some(ApprovalDecisionCanonical::Accept)
+            | Some(ApprovalDecisionCanonical::AcceptForSession)
+            | Some(ApprovalDecisionCanonical::AcceptWithExecpolicyAmendment(_)) => true,
+            Some(ApprovalDecisionCanonical::Decline) | Some(ApprovalDecisionCanonical::Cancel) => {
+                false
+            }
+            None => {
+                self.pending_approvals
+                    .lock()
+                    .await
+                    .insert(approval_id.to_string(), pending.clone());
+                return Err("invalid approval decision payload".to_string());
+            }
+        };
+
+        if let Err(error) = self
+            .write_json(json!({
+                "type": "extension_ui_response",
+                "id": approval_id,
+                "confirmed": confirmed,
+            }))
+            .await
+        {
+            self.pending_approvals
+                .lock()
+                .await
+                .insert(approval_id.to_string(), pending.clone());
+            return Err(error);
+        }
+
+        self.broadcast_json_notification(
+            "bridge/approval.resolved",
+            json!({
+                "id": pending.approval.id,
+                "threadId": pending.approval.thread_id,
+                "decision": decision,
+                "resolvedAt": now_iso(),
+            }),
+        )
+        .await;
+
+        Ok(Some(pending.approval))
+    }
+
+    async fn resolve_user_input(
+        &self,
+        request_id: &str,
+        answers: &HashMap<String, UserInputAnswerPayload>,
+    ) -> Result<Option<PendingUserInputRequest>, String> {
+        let pending = self.pending_user_inputs.lock().await.remove(request_id);
+        let Some(pending) = pending else {
+            return Ok(None);
+        };
+
+        // pi input requests carry a single value; take the first answer string.
+        let value = pending
+            .request
+            .questions
+            .first()
+            .and_then(|question| answers.get(&question.id))
+            .and_then(|answer| answer.answers.first().cloned())
+            .unwrap_or_default();
+
+        if let Err(error) = self
+            .write_json(json!({
+                "type": "extension_ui_response",
+                "id": request_id,
+                "value": value,
+            }))
+            .await
+        {
+            self.pending_user_inputs
+                .lock()
+                .await
+                .insert(request_id.to_string(), pending.clone());
+            return Err(error);
+        }
+
+        self.broadcast_json_notification(
+            "bridge/userInput.resolved",
+            json!({
+                "id": pending.request.id,
+                "threadId": pending.request.thread_id,
+                "turnId": pending.request.turn_id,
+                "resolvedAt": now_iso(),
+            }),
+        )
+        .await;
+
+        Ok(Some(pending.request))
+    }
+
+    async fn broadcast_json_notification(&self, method: &str, params: Value) {
+        self.hub.broadcast_notification(method, params).await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ClaudeCodeBackend: one long-lived `claude` child process per active thread,
+// speaking Claude Code's NDJSON stream-json protocol with the SDK
+// control-request permission channel. Unlike PiBackend (a single pooled
+// process serialized by switch_session), Claude Code is PER-THREAD: the backend
+// holds a map of sessionId -> live child handle, spawned lazily on thread/start
+// or first turn. Idle sessions can be torn down and reopened via --resume.
+// thread/list + thread/read are served purely from the filesystem
+// (~/.claude/projects/<encoded-cwd>/*.jsonl) without spawning a process.
+// Same public method surface as the other backends for RuntimeBackendRef
+// dispatch.
+// ---------------------------------------------------------------------------
+
+/// One pending `can_use_tool` approval: the surfaced approval, the owning
+/// sessionId so resolve can find the right child's stdin, and the original tool
+/// input that must be echoed back as `updatedInput` on allow.
+#[derive(Clone)]
+struct ClaudePendingApprovalEntry {
+    approval: PendingApproval,
+    session_id: String,
+    original_input: Value,
+    /// claude re-emits the SAME logical `can_use_tool` permission request
+    /// several times with incrementing top-level `request_id`s (req_0_, req_1_,
+    /// ...) for one tool while it waits, and does not populate a stable
+    /// `tool_use_id` on the request. We collapse these into one surfaced
+    /// approval (keyed by session+tool+input) and keep the most recent
+    /// `request_id` here so resolve replies to a request claude still honors.
+    latest_request_id: String,
+}
+
+/// A single live `claude` child process backing one thread.
+struct ClaudeSession {
+    session_id: String,
+    child_pid: u32,
+    child: Mutex<Child>,
+    writer: Mutex<ChildStdin>,
+    /// The reasoning effort the live child was spawned with (the value passed to
+    /// claude's `--effort` flag), or `None` if spawned without one. `--effort` is
+    /// a spawn-time flag, so changing effort requires respawning the child; this
+    /// records what the running process is using so start_turn can detect a
+    /// mismatch and respawn.
+    effort: Option<String>,
+    /// The `--permission-mode` value the live child was spawned with (one of
+    /// "default" / "plan"). `--permission-mode` is a spawn-time flag, so changing
+    /// the requested collaboration mode (plan vs default/ask) requires respawning
+    /// the child -- this records what the running process is using so start_turn
+    /// can detect a mismatch and respawn (mirroring the `effort` precedent).
+    permission_mode: String,
+    /// The model id reported on the most recent `system/init` line (e.g.
+    /// `claude-opus-4-8[1m]`). Used to derive the context window for token/context
+    /// metering when claude does not carry one in the stream. `None` until the
+    /// first init line is seen.
+    model: std::sync::Mutex<Option<String>>,
+    /// Unix-seconds timestamp of the last time this session was used to start a
+    /// turn. Used to pick the least-recently-active IDLE session to evict when
+    /// the concurrent-process cap is hit (see `spawn_session_mode`). Updated on
+    /// every turn that reuses or (re)spawns the session.
+    last_active: AtomicI64,
+}
+
+impl ClaudeSession {
+    /// Stamp this session as used right now, for LRU eviction ordering.
+    fn touch(&self) {
+        self.last_active
+            .store(now_unix_sec() as i64, Ordering::Relaxed);
+    }
+}
+
+/// Validate/clamp a requested reasoning-effort string to a value claude's
+/// `--effort` flag accepts. claude supports low/medium/high/xhigh/max, but the
+/// mobile app never sends "max" (its ReasoningEffort type drops it); we still
+/// map "max" -> "xhigh" defensively and drop anything else so we never pass
+/// claude an invalid flag. Returns `None` for unknown/absent input.
+fn claude_normalize_effort(effort: Option<&str>) -> Option<String> {
+    let raw = effort?;
+    match raw.trim().to_lowercase().as_str() {
+        "low" => Some("low".to_string()),
+        "medium" => Some("medium".to_string()),
+        "high" => Some("high".to_string()),
+        "xhigh" => Some("xhigh".to_string()),
+        "max" => Some("xhigh".to_string()),
+        _ => None,
+    }
+}
+
+/// Map a turn's requested collaboration mode to the `--permission-mode` value
+/// claude is spawned with. The mobile app attaches `collaborationMode` to every
+/// turn as `{ mode: "plan" | "default" | "ask", settings: {...} }`. claude's
+/// headless `--permission-mode` flag accepts `plan` (read-only planning; edits
+/// blocked) and `default` (the gated-approval mode the bridge already drives via
+/// `--permission-prompt-tool stdio`). claude has no distinct "ask" headless
+/// mode, so "ask" -- like "default" and any unknown/absent value -- maps to
+/// `default`. Returns a value safe to pass to `--permission-mode`.
+fn claude_permission_mode_for_collaboration(mode: Option<&str>) -> String {
+    match mode.map(|value| value.trim().to_lowercase()).as_deref() {
+        Some("plan") => "plan".to_string(),
+        _ => "default".to_string(),
+    }
+}
+
+/// Read the collaboration mode (`collaborationMode.mode`) from a turn's params.
+/// Tolerates either the object shape the app sends (`{ mode, settings }`) or a
+/// bare string, and returns `None` when absent so callers fall back to default.
+fn claude_collaboration_mode_from_params(
+    params_object: &serde_json::Map<String, Value>,
+) -> Option<String> {
+    let value = params_object.get("collaborationMode")?;
+    match value {
+        Value::String(mode) => Some(mode.clone()),
+        Value::Object(object) => read_string(object.get("mode")),
+        _ => None,
+    }
+}
+
+/// Best-effort context-window (max input tokens) for a claude model id as
+/// reported on the `system/init` line. claude appends a `[1m]` suffix to the
+/// model id when the 1M-token context variant is active (e.g.
+/// `claude-opus-4-8[1m]`); everything else uses the standard 200k window. Used
+/// to derive `modelContextWindow` for token/context metering when the stream
+/// itself does not carry a window.
+fn claude_model_context_window(model: Option<&str>) -> u64 {
+    match model {
+        Some(id) if id.contains("[1m]") || id.contains("[1M]") => 1_000_000,
+        _ => 200_000,
+    }
+}
+
+/// How a `claude` child should be launched. `New` mints a fresh session under a
+/// bridge-chosen id (`--session-id`); `Resume` reopens an existing session
+/// (`--resume`). When `fork` is `Some(new_id)`, `--fork-session` plus an
+/// explicit `--session-id <new_id>` makes claude continue the conversation under
+/// the bridge-chosen id (the CLI permits `--session-id` with `--resume` only
+/// when `--fork-session` is also present). A plain resume keeps the source id.
+enum ClaudeSpawnMode {
+    New(String),
+    Resume {
+        source: String,
+        fork: Option<String>,
+    },
+}
+
+impl ClaudeSession {
+    async fn write_json(&self, payload: Value) -> Result<(), String> {
+        let line = serde_json::to_string(&payload)
+            .map_err(|error| format!("failed to serialize claude command: {error}"))?;
+        let mut writer = self.writer.lock().await;
+        writer
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| format!("failed writing claude command: {error}"))?;
+        writer
+            .write_all(b"\n")
+            .await
+            .map_err(|error| format!("failed writing claude command newline: {error}"))?;
+        writer
+            .flush()
+            .await
+            .map_err(|error| format!("failed flushing claude command: {error}"))
+    }
+}
+
+struct ClaudeCodeBackend {
+    hub: Arc<ClientHub>,
+    cli_bin: String,
+    workdir: PathBuf,
+    projects_root: PathBuf,
+    default_model: Option<String>,
+    max_processes: usize,
+    /// sessionId -> live child handle.
+    sessions: RwLock<HashMap<String, Arc<ClaudeSession>>>,
+    /// sessionId -> synthetic active turn id (claude returns none).
+    active_turns: RwLock<HashMap<String, String>>,
+    /// Live streaming item ids that have already had an `item/started` emitted
+    /// this turn, so deltas attach to a bubble. Tracked as `<sid>\u{1}<item_id>`
+    /// composite keys (the broadcast item id itself is `<message_id>:<block>`,
+    /// which carries no session prefix). Cleared per turn (on turn/result) and on
+    /// shutdown.
+    streamed_items: RwLock<HashSet<String>>,
+    /// sessionId -> claude `message.id` of the assistant message currently being
+    /// streamed (captured from the `message_start` stream event). Used so the
+    /// live `item/agentMessage/delta` / `item/reasoning/textDelta` item ids match
+    /// the ids `claude_assistant_record_items` derives at thread/read time
+    /// (`<message_id>:<block_index>`), collapsing the streamed bubble and the
+    /// reloaded bubble into ONE item. Reset on each `message_start`.
+    live_message_ids: RwLock<HashMap<String, String>>,
+    /// (sessionId|messageId) -> next content-block index. Reconstructs the API
+    /// content-block index for the split-per-block `assistant` records claude
+    /// persists (each record carries one block, so its own `enumerate()` is
+    /// always 0). Incremented once per block seen in `handle_assistant`, matching
+    /// the `index` the live `content_block_delta` events carry.
+    live_block_indices: RwLock<HashMap<String, usize>>,
+    /// approval key (session|tool|input) -> pending approval entry. Collapses
+    /// claude's repeated `can_use_tool` re-emissions into one approval.
+    pending_approvals: Mutex<HashMap<String, ClaudePendingApprovalEntry>>,
+    /// Approval keys resolved very recently, with (decision_allow, resolved_at).
+    /// claude can emit a couple more `can_use_tool` duplicates for a tool just
+    /// AFTER we answer; we auto-ack those (matching the prior decision) instead
+    /// of surfacing a stale card. Entries are pruned opportunistically after a
+    /// few seconds.
+    recently_resolved: Mutex<HashMap<String, (bool, Instant)>>,
+    /// Monotonic counter for bridge-generated control request ids (interrupts).
+    next_control_id: AtomicU64,
+    /// sessionId -> bridge-side display-name override. claude has no live-rename
+    /// RPC, so thread/name/set records the override here; thread/list and
+    /// thread/read consult it. Persisted best-effort to `name_overrides_path`.
+    name_overrides: RwLock<HashMap<String, String>>,
+    /// JSON file the `name_overrides` map is persisted to (under projects_root).
+    name_overrides_path: PathBuf,
+}
+
+/// Filename for the persisted claude name-override map, stored under the claude
+/// projects root for this cwd.
+const CLAUDE_NAME_OVERRIDES_FILE: &str = ".clawdex-claude-names.json";
+
+impl ClaudeCodeBackend {
+    async fn start(config: &Arc<BridgeConfig>, hub: Arc<ClientHub>) -> Result<Arc<Self>, String> {
+        // Validate the binary is resolvable so a missing `claude` is reported as
+        // a startup warning (best-effort) rather than failing the first turn.
+        // `claude --version` is cheap and does not spawn a session.
+        let mut probe = Command::new(&config.claude_cli_bin);
+        probe
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_managed_child_command(&mut probe);
+        probe
+            .status()
+            .await
+            .map_err(|error| format!("failed to launch {}: {error}", config.claude_cli_bin))?;
+
+        let projects_root = resolve_claude_projects_root(config);
+
+        // Load any persisted name overrides (best-effort; absent/corrupt file
+        // simply yields an empty map).
+        let name_overrides_path = projects_root.join(CLAUDE_NAME_OVERRIDES_FILE);
+        let name_overrides = match tokio::fs::read_to_string(&name_overrides_path).await {
+            Ok(contents) => {
+                serde_json::from_str::<HashMap<String, String>>(&contents).unwrap_or_default()
+            }
+            Err(_) => HashMap::new(),
+        };
+
+        Ok(Arc::new(Self {
+            hub,
+            cli_bin: config.claude_cli_bin.clone(),
+            workdir: config.workdir.clone(),
+            projects_root,
+            default_model: config.claude_default_model.clone(),
+            max_processes: config.claude_max_processes,
+            sessions: RwLock::new(HashMap::new()),
+            active_turns: RwLock::new(HashMap::new()),
+            streamed_items: RwLock::new(HashSet::new()),
+            live_message_ids: RwLock::new(HashMap::new()),
+            live_block_indices: RwLock::new(HashMap::new()),
+            pending_approvals: Mutex::new(HashMap::new()),
+            recently_resolved: Mutex::new(HashMap::new()),
+            next_control_id: AtomicU64::new(1),
+            name_overrides: RwLock::new(name_overrides),
+            name_overrides_path,
+        }))
+    }
+
+    /// Best-effort persist the name-override map to disk so renames survive a
+    /// bridge restart. Failures are logged but never propagated; the in-memory
+    /// map remains the source of truth for the running process.
+    async fn persist_name_overrides(&self) {
+        let snapshot = { self.name_overrides.read().await.clone() };
+        match serde_json::to_string_pretty(&snapshot) {
+            Ok(contents) => {
+                // Ensure the projects dir exists before writing (a brand-new cwd
+                // may not have a session file yet).
+                if let Some(parent) = self.name_overrides_path.parent() {
+                    let _ = tokio::fs::create_dir_all(parent).await;
+                }
+                if let Err(error) = tokio::fs::write(&self.name_overrides_path, contents).await {
+                    eprintln!("failed to persist claude name overrides: {error}");
+                }
+            }
+            Err(error) => eprintln!("failed to serialize claude name overrides: {error}"),
+        }
+    }
+
+    async fn request_shutdown(&self) {
+        let sessions: Vec<Arc<ClaudeSession>> = self
+            .sessions
+            .write()
+            .await
+            .drain()
+            .map(|(_, s)| s)
+            .collect();
+        for session in sessions {
+            terminate_claude_child(session.child_pid, "claude").await;
+        }
+        self.pending_approvals.lock().await.clear();
+        self.active_turns.write().await.clear();
+        self.streamed_items.write().await.clear();
+        self.live_message_ids.write().await.clear();
+        self.live_block_indices.write().await.clear();
+    }
+
+    // ---- process lifecycle ---------------------------------------------
+
+    /// Spawn a `claude` child for `session_id`. If `resume` is true the process
+    /// is started with `--resume` to reopen an existing session; otherwise a new
+    /// session is created with `--session-id`.
+    async fn spawn_session(
+        self: &Arc<Self>,
+        session_id: &str,
+        resume: bool,
+        effort: Option<&str>,
+        permission_mode: &str,
+    ) -> Result<Arc<ClaudeSession>, String> {
+        {
+            let sessions = self.sessions.read().await;
+            if let Some(existing) = sessions.get(session_id) {
+                return Ok(existing.clone());
+            }
+        }
+        let mode = if resume {
+            ClaudeSpawnMode::Resume {
+                source: session_id.to_string(),
+                fork: None,
+            }
+        } else {
+            ClaudeSpawnMode::New(session_id.to_string())
+        };
+        self.spawn_session_mode(mode, effort, permission_mode).await
+    }
+
+    /// Pick the least-recently-active IDLE session to evict so a new spawn can
+    /// fit under the concurrent-process cap. "Idle" = NOT present in
+    /// `active_turns` (no in-flight turn). Among idle sessions, the one with the
+    /// oldest `last_active` wins. Returns `None` when every live session is busy
+    /// (so the caller can report a genuine at-capacity error). Pure/sync so it
+    /// is unit-testable without spawning processes.
+    fn pick_lru_idle_victim(
+        sessions: &HashMap<String, Arc<ClaudeSession>>,
+        active_turns: &HashMap<String, String>,
+    ) -> Option<String> {
+        let candidates = sessions.values().map(|session| {
+            (
+                session.session_id.clone(),
+                session.last_active.load(Ordering::Relaxed),
+            )
+        });
+        Self::lru_idle_victim_from(candidates, |id| active_turns.contains_key(id))
+    }
+
+    /// Core LRU victim selection, decoupled from `ClaudeSession` so it is
+    /// unit-testable without spawning processes. Given `(session_id,
+    /// last_active)` candidates and an `is_busy` predicate, returns the idle
+    /// (not-busy) id with the smallest `last_active`, or `None` if all are busy.
+    fn lru_idle_victim_from<I, F>(candidates: I, is_busy: F) -> Option<String>
+    where
+        I: IntoIterator<Item = (String, i64)>,
+        F: Fn(&str) -> bool,
+    {
+        candidates
+            .into_iter()
+            .filter(|(id, _)| !is_busy(id))
+            .min_by_key(|(_, last_active)| *last_active)
+            .map(|(id, _)| id)
+    }
+
+    /// Unified spawn used by `start_thread` (new), `ensure_session` (resume),
+    /// and `fork_thread` (resume + fork). Builds the shared arg list, spawns the
+    /// child, registers a `ClaudeSession`, and wires the stdout/stderr/wait
+    /// reader loops. Returns the registered session; for a fork the session's
+    /// `session_id` is the NEW id claude assigned (read from its system/init
+    /// line) rather than the source id.
+    async fn spawn_session_mode(
+        self: &Arc<Self>,
+        mode: ClaudeSpawnMode,
+        effort: Option<&str>,
+        permission_mode: &str,
+    ) -> Result<Arc<ClaudeSession>, String> {
+        // Enforce the concurrent-process cap, but LRU-evict an IDLE session to
+        // make room rather than failing outright. Only when EVERY live session
+        // is busy (mid-turn) is the bridge genuinely at capacity. Collect the
+        // victim under a short read/write lock, release it, then await the
+        // (async) terminate -- never hold the sessions lock across the kill.
+        loop {
+            let victim = {
+                let sessions = self.sessions.read().await;
+                if sessions.len() < self.max_processes {
+                    None
+                } else {
+                    let active = self.active_turns.read().await;
+                    match Self::pick_lru_idle_victim(&sessions, &active) {
+                        Some(id) => Some(id),
+                        None => {
+                            return Err(format!(
+                                "All {} Claude sessions are busy; wait for a turn to finish or close a chat before starting another",
+                                self.max_processes
+                            ));
+                        }
+                    }
+                }
+            };
+            let Some(victim_id) = victim else { break };
+            // Remove the victim from the live map (if still the same/idle) and
+            // capture its pid to terminate after releasing the lock.
+            let victim_pid = {
+                let mut sessions = self.sessions.write().await;
+                let active = self.active_turns.read().await;
+                // Re-check idleness under the write lock: a turn may have started
+                // on the chosen victim between selection and now. If so, loop and
+                // pick again.
+                match sessions.get(&victim_id) {
+                    Some(session) if !active.contains_key(&victim_id) => {
+                        let pid = session.child_pid;
+                        sessions.remove(&victim_id);
+                        Some(pid)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(pid) = victim_pid {
+                terminate_claude_child(pid, "claude").await;
+            }
+            // Re-check the cap (the victim may have already been below it, or a
+            // concurrent spawn refilled it); loop until there is room.
+        }
+
+        let mut command = Command::new(&self.cli_bin);
+        command
+            .arg("--print")
+            .arg("--input-format")
+            .arg("stream-json")
+            .arg("--output-format")
+            .arg("stream-json")
+            .arg("--verbose")
+            .arg("--include-partial-messages")
+            // `--permission-mode` selects the collaboration mode for this child:
+            // "default" is the gated-approval mode (every not-pre-approved tool
+            // prompts via the stdio channel below); "plan" is read-only planning
+            // (edits/execution blocked until the user accepts a plan). The value
+            // is derived from the turn's requested collaborationMode; a change
+            // mid-session triggers a respawn (see start_turn), exactly like the
+            // `--effort` flag, since `--permission-mode` is spawn-time only.
+            .arg("--permission-mode")
+            .arg(permission_mode)
+            // Route tool-permission prompts over the SDK control protocol's
+            // stdin/stdout channel. WITHOUT this flag, claude in
+            // `--permission-mode default` only prompts for tools NOT already
+            // allow-listed in settings, and even then suppresses the prompt in
+            // non-interactive `--print` mode -- so `can_use_tool` control_requests
+            // (and therefore bridge/approval.requested) never fire. With `stdio`,
+            // every not-pre-approved tool emits a `can_use_tool` control_request
+            // the bridge can surface and resolve. (Verified live: WITHOUT this
+            // flag, Write/non-allowlisted Bash auto-run; WITH it they prompt.)
+            .arg("--permission-prompt-tool")
+            .arg("stdio");
+        match &mode {
+            ClaudeSpawnMode::New(id) => {
+                command.arg("--session-id").arg(id);
+            }
+            ClaudeSpawnMode::Resume { source, fork } => {
+                // `--session-id` together with `--resume` is rejected by the
+                // claude CLI ("--session-id can only be used with --continue or
+                // --resume if --fork-session is also specified"). On a plain
+                // resume, pass only --resume <id> to reopen the SAME session id.
+                // On a fork, add --fork-session AND pass our pre-chosen new id via
+                // --session-id: claude continues the conversation under THAT id,
+                // so we never have to block reading its init line to learn it.
+                command.arg("--resume").arg(source);
+                if let Some(new_id) = fork {
+                    command.arg("--fork-session");
+                    command.arg("--session-id").arg(new_id);
+                }
+            }
+        }
+        if let Some(model) = self.default_model.as_deref() {
+            command.arg("--model").arg(model);
+        }
+        // `--effort` is a spawn-time flag (validated/clamped to a level claude
+        // accepts). Only pass it when an effort is provided; the resolved value
+        // is recorded on the ClaudeSession so a later effort change can trigger a
+        // respawn.
+        let normalized_effort = claude_normalize_effort(effort);
+        if let Some(level) = normalized_effort.as_deref() {
+            command.arg("--effort").arg(level);
+        }
+        command.arg("--add-dir").arg(&self.workdir);
+        command
+            .current_dir(&self.workdir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // NOTE: claude must stay in the bridge's process session (no
+        // process_group(0)) or it silently bypasses --permission-prompt-tool
+        // stdio. See configure_claude_child_command for the full rationale.
+        configure_claude_child_command(&mut command);
+
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("failed to start claude: {error}"))?;
+        let child_pid = child
+            .id()
+            .ok_or_else(|| "claude pid unavailable".to_string())?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "claude stdin unavailable".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "claude stdout unavailable".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "claude stderr unavailable".to_string())?;
+
+        // The session id we register under is always known up front -- New uses
+        // its --session-id, a plain Resume keeps the source id, and a fork uses
+        // the pre-chosen id we passed via --session-id. We therefore never block
+        // reading claude's init line (in stream-json input mode claude emits
+        // nothing until it receives a user message on stdin, so blocking here
+        // would deadlock the fork against the not-yet-sent first turn).
+        let reader = BufReader::new(stdout);
+        let session_id = match &mode {
+            ClaudeSpawnMode::New(id) => id.clone(),
+            ClaudeSpawnMode::Resume { source, fork: None } => source.clone(),
+            ClaudeSpawnMode::Resume {
+                source: _,
+                fork: Some(new_id),
+            } => new_id.clone(),
+        };
+
+        let session = Arc::new(ClaudeSession {
+            session_id: session_id.clone(),
+            child_pid,
+            child: Mutex::new(child),
+            writer: Mutex::new(stdin),
+            effort: normalized_effort,
+            permission_mode: permission_mode.to_string(),
+            model: std::sync::Mutex::new(None),
+            last_active: AtomicI64::new(now_unix_sec() as i64),
+        });
+
+        self.sessions
+            .write()
+            .await
+            .insert(session_id.clone(), session.clone());
+
+        self.spawn_stdout_loop_from(session_id.clone(), reader);
+        self.spawn_stderr_loop(session_id.clone(), stderr);
+        self.spawn_wait_loop(session.clone());
+
+        Ok(session)
+    }
+
+    /// Return the live child for `session_id`, lazily spawning (resuming) it if
+    /// it is not currently running.
+    async fn ensure_session(
+        self: &Arc<Self>,
+        session_id: &str,
+        effort: Option<&str>,
+        permission_mode: &str,
+    ) -> Result<Arc<ClaudeSession>, String> {
+        if let Some(existing) = self.sessions.read().await.get(session_id) {
+            return Ok(existing.clone());
+        }
+        // Not live; reopen the session, applying the requested effort. Pick the
+        // spawn mode by whether claude has persisted a conversation for this id.
+        // A `--resume <id>` against an id with no persisted conversation fails
+        // ("No conversation found with session ID") and the turn produces no
+        // output -- this is exactly what happens when a child died before its
+        // first turn was persisted. So mirror the effort-change branch's guard:
+        //   * session file exists -> --resume to continue the conversation.
+        //   * no session file yet -> respawn as New(<same id>): a fresh
+        //     `--session-id <id>` session keeps the id and has nothing to lose.
+        let has_conversation = tokio::fs::metadata(self.session_file_path(session_id))
+            .await
+            .is_ok();
+        let mode = if has_conversation {
+            ClaudeSpawnMode::Resume {
+                source: session_id.to_string(),
+                fork: None,
+            }
+        } else {
+            ClaudeSpawnMode::New(session_id.to_string())
+        };
+        self.spawn_session_mode(mode, effort, permission_mode).await
+    }
+
+    fn spawn_stdout_loop_from(
+        self: &Arc<Self>,
+        session_id: String,
+        mut reader: BufReader<ChildStdout>,
+    ) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            // Read raw bytes and decode each line lossily rather than using
+            // `Lines` (whose `next_line()` returns Err on the first invalid UTF-8
+            // byte and would then break the loop permanently, dropping every
+            // later event and stranding the turn as "running"). A stray non-UTF-8
+            // byte now corrupts only its own line.
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) => break, // EOF
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf);
+                        let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
+                        if trimmed.trim().is_empty() {
+                            continue;
+                        }
+                        match serde_json::from_str::<Value>(trimmed) {
+                            Ok(event) => this.handle_event(&session_id, event).await,
+                            Err(error) => {
+                                eprintln!("[claude] unparseable stdout line ({error}): {trimmed}");
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("claude stdout read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_stderr_loop(
+        self: &Arc<Self>,
+        session_id: String,
+        stderr: tokio::process::ChildStderr,
+    ) {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => eprintln!("[claude {session_id}] {line}"),
+                    Ok(None) => break,
+                    Err(error) => {
+                        eprintln!("claude stderr read error: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn spawn_wait_loop(self: &Arc<Self>, session: Arc<ClaudeSession>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let status_result = {
+                let mut child = session.child.lock().await;
+                child.wait().await
+            };
+            match status_result {
+                Ok(status) => eprintln!("claude session {} exited: {status}", session.session_id),
+                Err(error) => {
+                    eprintln!(
+                        "failed waiting for claude session {}: {error}",
+                        session.session_id
+                    )
+                }
+            }
+
+            // Drop the session from the live map only if it is still the same
+            // handle (a resume/effort-respawn may have replaced it). When a
+            // different handle now owns this id, THIS child was deliberately
+            // torn down and the replacement owns the turn -- do not emit a
+            // turn end for it below.
+            let is_live_handle = {
+                let mut sessions = this.sessions.write().await;
+                let same = sessions
+                    .get(&session.session_id)
+                    .map(|s| Arc::ptr_eq(s, &session))
+                    .unwrap_or(false);
+                if same {
+                    sessions.remove(&session.session_id);
+                }
+                same
+            };
+            // When a replacement handle now owns this id (resume / effort
+            // respawn), it -- not this torn-down child -- owns the live turn,
+            // streamed-item state, and pending approvals for the session. Only
+            // tear those down when THIS child is still the live handle; touching
+            // them otherwise would wipe the replacement turn's state mid-stream
+            // (active_turns.remove would delete the new turn id, so its `result`
+            // would report turnId:null and the thread could hang "running").
+            if is_live_handle {
+                // If the child exited while a turn was still open (crash, kill,
+                // or a clean exit that never emitted a `result`), the mobile
+                // client never got turn/completed and the thread would be stuck
+                // "running" forever. Close it out so it always returns to idle.
+                let stranded_turn = this.active_turns.write().await.remove(&session.session_id);
+                this.clear_streamed_items_for(&session.session_id).await;
+                if let Some(turn_id) = stranded_turn {
+                    let thread_id = Self::thread_id_for(&session.session_id);
+                    this.broadcast_json_notification(
+                        "turn/completed",
+                        json!({
+                            "threadId": thread_id,
+                            "turnId": turn_id,
+                            "status": "failed",
+                        }),
+                    )
+                    .await;
+                    this.broadcast_json_notification(
+                        "thread/status/changed",
+                        json!({ "threadId": thread_id, "status": "idle" }),
+                    )
+                    .await;
+                }
+                // Drop any pending approvals owned by this session.
+                this.pending_approvals
+                    .lock()
+                    .await
+                    .retain(|_, entry| entry.session_id != session.session_id);
+            }
+        });
+    }
+
+    // ---- event handling -------------------------------------------------
+
+    async fn handle_event(self: &Arc<Self>, session_id: &str, event: Value) {
+        let Some(event_type) = event.get("type").and_then(Value::as_str) else {
+            return;
+        };
+        match event_type {
+            // init: capture the model id (for context-window derivation in token
+            // metering); tools are captured implicitly; thread stays idle.
+            "system" => self.handle_system(session_id, &event).await,
+            "assistant" => self.handle_assistant(session_id, &event).await,
+            "user" => self.handle_user(session_id, &event).await,
+            "stream_event" => self.handle_stream_event(session_id, &event).await,
+            "control_request" => self.handle_control_request(session_id, &event).await,
+            "result" => self.handle_result(session_id, &event).await,
+            _ => {}
+        }
+    }
+
+    /// Record the model id from a `system/init` line onto the live session so the
+    /// context window can be derived for token/context metering. Only the `init`
+    /// subtype carries a `model`; other system subtypes (e.g. status updates) are
+    /// ignored. claude re-emits init on every user turn, so this stays current
+    /// if the model is switched mid-session.
+    async fn handle_system(&self, session_id: &str, event: &Value) {
+        let Some(model) = read_string(event.get("model")) else {
+            return;
+        };
+        if let Some(session) = self.sessions.read().await.get(session_id).cloned() {
+            if let Ok(mut slot) = session.model.lock() {
+                *slot = Some(model);
+            }
+        }
+    }
+
+    fn thread_id_for(session_id: &str) -> String {
+        encode_engine_qualified_id(BridgeRuntimeEngine::ClaudeCode, session_id)
+    }
+
+    /// Ensure a synthetic turn is open for this session, emitting turn/started +
+    /// thread/status/changed(working) on the first activity after a user turn.
+    async fn ensure_turn_started(&self, session_id: &str) -> String {
+        if let Some(turn_id) = self.active_turns.read().await.get(session_id).cloned() {
+            return turn_id;
+        }
+        let turn_id = format!("turn-{}", Utc::now().timestamp_millis());
+        self.active_turns
+            .write()
+            .await
+            .insert(session_id.to_string(), turn_id.clone());
+        let thread_id = Self::thread_id_for(session_id);
+        self.broadcast_json_notification(
+            "turn/started",
+            json!({ "threadId": thread_id, "turnId": turn_id }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "running" }),
+        )
+        .await;
+        turn_id
+    }
+
+    /// Drop all tracked streamed-item ids belonging to `session_id`. The tracking
+    /// keys are `<session_id>\u{1}<item_id>` composites, so a session prefix match
+    /// still works even though broadcast item ids (`<message_id>:<block>`) carry no
+    /// session prefix. Also drops this session's live message-id / block-index
+    /// reconstruction state.
+    async fn clear_streamed_items_for(&self, session_id: &str) {
+        let prefix = format!("{session_id}\u{1}");
+        self.streamed_items
+            .write()
+            .await
+            .retain(|key| !key.starts_with(&prefix));
+        self.live_message_ids.write().await.remove(session_id);
+        self.live_block_indices
+            .write()
+            .await
+            .retain(|key, _| !key.starts_with(&prefix));
+    }
+
+    /// Emit a single `item/started` for a streamed message item the first time it
+    /// is seen this turn, so the streamed deltas have a bubble to attach to. The
+    /// param shape mirrors Codex/OpenCode `item/started`: `{ threadId, item: {
+    /// id, type, content/text } }`. Returns true if a started event was emitted.
+    async fn ensure_item_started(&self, session_id: &str, item_id: &str, item_type: &str) -> bool {
+        let track_key = format!("{session_id}\u{1}{item_id}");
+        {
+            let started = self.streamed_items.read().await;
+            if started.contains(&track_key) {
+                return false;
+            }
+        }
+        let newly_inserted = self.streamed_items.write().await.insert(track_key);
+        if !newly_inserted {
+            return false;
+        }
+        let thread_id = Self::thread_id_for(session_id);
+        self.broadcast_json_notification(
+            "item/started",
+            json!({
+                "threadId": thread_id,
+                "item": {
+                    "id": item_id,
+                    "type": item_type,
+                    "text": "",
+                }
+            }),
+        )
+        .await;
+        true
+    }
+
+    async fn handle_assistant(&self, session_id: &str, event: &Value) {
+        self.ensure_turn_started(session_id).await;
+        let thread_id = Self::thread_id_for(session_id);
+        let message = event.get("message");
+        // Each assistant message carries an incremental `usage` snapshot; surface
+        // it as a live token/context-metering update so the meter advances during
+        // the turn (the result line later emits the authoritative final total).
+        if let Some(usage) = message.and_then(|message| message.get("usage")) {
+            self.broadcast_token_usage(session_id, usage).await;
+        }
+        let message_id = message.and_then(|message| read_string(message.get("id")));
+        let Some(content) = message
+            .and_then(|message| message.get("content"))
+            .and_then(Value::as_array)
+        else {
+            return;
+        };
+
+        // Reconstruct the per-message content-block index so the live item ids
+        // match `claude_assistant_record_items` byte-for-byte. claude streams each
+        // block as its own single-block `assistant` record (so this record's own
+        // enumerate always starts at 0); we thread a per-(session, message_id)
+        // counter that mirrors the API `index` carried by `content_block_delta`.
+        let block_index_base = if let Some(mid) = message_id.as_deref() {
+            let key = format!("{session_id}\u{1}{mid}");
+            let mut indices = self.live_block_indices.write().await;
+            let base = *indices.get(&key).unwrap_or(&0);
+            indices.insert(key, base + content.len());
+            base
+        } else {
+            0
+        };
+
+        for (offset, block) in content.iter().enumerate() {
+            let index = block_index_base + offset;
+            let block_type = block.get("type").and_then(Value::as_str);
+            match block_type {
+                Some("text") => {
+                    let text = read_string(block.get("text")).unwrap_or_default();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let item_id =
+                        claude_block_item_id(session_id, 0, block, message_id.as_deref(), index);
+                    // Open the bubble if streaming deltas never fired (e.g.
+                    // non-streaming mode); idempotent if they did. The return is
+                    // true ONLY when this call first opened the item, i.e. the
+                    // incremental `stream_event`/`content_block_delta` path never
+                    // ran for it. In that case we must deliver the full text once
+                    // as a delta; otherwise the deltas already carried the text and
+                    // re-emitting it here would double the bubble ("ECHOECHO").
+                    let newly_started = self
+                        .ensure_item_started(session_id, &item_id, "agentMessage")
+                        .await;
+                    if newly_started {
+                        self.broadcast_json_notification(
+                            "item/agentMessage/delta",
+                            json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                        )
+                        .await;
+                    }
+                    // Close the bubble with the authoritative final text.
+                    self.broadcast_json_notification(
+                        "item/completed",
+                        json!({
+                            "threadId": thread_id,
+                            "item": {
+                                "id": item_id,
+                                "type": "agentMessage",
+                                "text": text,
+                            }
+                        }),
+                    )
+                    .await;
+                }
+                Some("thinking") => {
+                    let text = read_string(block.get("thinking")).unwrap_or_default();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let item_id =
+                        claude_block_item_id(session_id, 0, block, message_id.as_deref(), index);
+                    // Same double-emit guard as the text arm: only deliver the
+                    // full reasoning text as a delta when the incremental
+                    // `thinking_delta` stream events never opened this item.
+                    let newly_started = self
+                        .ensure_item_started(session_id, &item_id, "reasoning")
+                        .await;
+                    if newly_started {
+                        self.broadcast_json_notification(
+                            "item/reasoning/textDelta",
+                            json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                        )
+                        .await;
+                    }
+                    self.broadcast_json_notification(
+                        "item/completed",
+                        json!({
+                            "threadId": thread_id,
+                            "item": {
+                                "id": item_id,
+                                "type": "reasoning",
+                                "text": text,
+                            }
+                        }),
+                    )
+                    .await;
+                }
+                Some("tool_use") => {
+                    let tool_id =
+                        claude_block_item_id(session_id, 0, block, message_id.as_deref(), index);
+                    let tool_name = read_string(block.get("name")).unwrap_or_default();
+                    self.broadcast_json_notification(
+                        "item/started",
+                        json!({
+                            "threadId": thread_id,
+                            "item": {
+                                "id": tool_id,
+                                "type": "toolCall",
+                                "toolName": tool_name,
+                                "args": block.get("input").cloned().unwrap_or(Value::Null),
+                                "status": "running",
+                            }
+                        }),
+                    )
+                    .await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn handle_user(&self, session_id: &str, event: &Value) {
+        let thread_id = Self::thread_id_for(session_id);
+        let Some(content) = event
+            .get("message")
+            .and_then(|message| message.get("content"))
+            .and_then(Value::as_array)
+        else {
+            return;
+        };
+        for block in content {
+            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+                continue;
+            }
+            let Some(tool_id) = read_string(block.get("tool_use_id")) else {
+                continue;
+            };
+            let is_error = read_bool(block.get("is_error")).unwrap_or(false);
+            self.broadcast_json_notification(
+                "item/completed",
+                json!({
+                    "threadId": thread_id,
+                    "item": {
+                        "id": tool_id,
+                        "type": "toolCall",
+                        "result": block.get("content").cloned().unwrap_or(Value::Null),
+                        "status": if is_error { "failed" } else { "completed" },
+                    }
+                }),
+            )
+            .await;
+        }
+    }
+
+    async fn handle_stream_event(&self, session_id: &str, event: &Value) {
+        let Some(inner) = event.get("event") else {
+            return;
+        };
+        let inner_type = inner.get("type").and_then(Value::as_str);
+        // Capture the claude `message.id` for the message currently streaming so
+        // live delta item ids can be built as `<message_id>:<block_index>`, exactly
+        // matching the ids `claude_assistant_record_items` emits at thread/read.
+        // The message_start `index` resets to 0, so we also clear the
+        // `handle_assistant` block-index counter for this new message id.
+        if inner_type == Some("message_start") {
+            if let Some(message_id) = inner
+                .get("message")
+                .and_then(|message| read_string(message.get("id")))
+            {
+                self.live_message_ids
+                    .write()
+                    .await
+                    .insert(session_id.to_string(), message_id.clone());
+                self.live_block_indices
+                    .write()
+                    .await
+                    .remove(&format!("{session_id}\u{1}{message_id}"));
+            }
+            return;
+        }
+        if inner_type != Some("content_block_delta") {
+            return;
+        }
+        let Some(delta) = inner.get("delta") else {
+            return;
+        };
+        let index = inner.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let message_id = self.live_message_ids.read().await.get(session_id).cloned();
+        let thread_id = Self::thread_id_for(session_id);
+        match delta.get("type").and_then(Value::as_str) {
+            Some("text_delta") => {
+                let text = read_string(delta.get("text")).unwrap_or_default();
+                if text.is_empty() {
+                    return;
+                }
+                self.ensure_turn_started(session_id).await;
+                let item_id = claude_live_block_item_id(session_id, message_id.as_deref(), index);
+                self.ensure_item_started(session_id, &item_id, "agentMessage")
+                    .await;
+                self.broadcast_json_notification(
+                    "item/agentMessage/delta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                )
+                .await;
+            }
+            Some("thinking_delta") => {
+                let text = read_string(delta.get("thinking")).unwrap_or_default();
+                if text.is_empty() {
+                    return;
+                }
+                self.ensure_turn_started(session_id).await;
+                let item_id = claude_live_block_item_id(session_id, message_id.as_deref(), index);
+                self.ensure_item_started(session_id, &item_id, "reasoning")
+                    .await;
+                self.broadcast_json_notification(
+                    "item/reasoning/textDelta",
+                    json!({ "threadId": thread_id, "itemId": item_id, "delta": text }),
+                )
+                .await;
+            }
+            // input_json_delta (tool-call argument streaming) is optional sugar;
+            // the full assistant tool_use block carries the final input.
+            _ => {}
+        }
+    }
+
+    async fn handle_control_request(&self, session_id: &str, event: &Value) {
+        let Some(request_id) = read_string(event.get("request_id")) else {
+            return;
+        };
+        let request = event.get("request");
+        let subtype = request
+            .and_then(|request| request.get("subtype"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        match subtype {
+            "can_use_tool" => {
+                let request = request.cloned().unwrap_or(Value::Null);
+                let tool_name = read_string(request.get("tool_name")).unwrap_or_default();
+                let input = request.get("input").cloned().unwrap_or(Value::Null);
+                // claude re-sends this permission request several times (req_0_,
+                // req_1_, ...) for one tool while waiting, with no stable
+                // `tool_use_id`. Collapse duplicates by session+tool+input so the
+                // mobile client sees ONE approval; just refresh the request_id to
+                // reply to on repeats. claude honors a response to any of these
+                // request_ids (verified live), so the latest is always safe.
+                let approval_key = format!(
+                    "{session_id}|{tool_name}|{}",
+                    serde_json::to_string(&input).unwrap_or_default()
+                );
+
+                {
+                    let mut pending = self.pending_approvals.lock().await;
+                    if let Some(existing) = pending.get_mut(&approval_key) {
+                        existing.latest_request_id = request_id.clone();
+                        existing.original_input = input;
+                        return;
+                    }
+                }
+
+                // A late duplicate arriving just after the user resolved this
+                // tool: auto-answer with the same decision so the child never
+                // blocks, and do not surface another approval card.
+                let recent_decision = {
+                    let mut recent = self.recently_resolved.lock().await;
+                    recent.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+                    recent.get(&approval_key).map(|(allow, _)| *allow)
+                };
+                if let Some(allow) = recent_decision {
+                    if let Some(session) = self.sessions.read().await.get(session_id).cloned() {
+                        let inner = if allow {
+                            json!({ "behavior": "allow", "updatedInput": input })
+                        } else {
+                            json!({ "behavior": "deny", "message": "Denied from Clawdex Mobile" })
+                        };
+                        let _ = session
+                            .write_json(json!({
+                                "type": "control_response",
+                                "response": {
+                                    "subtype": "success",
+                                    "request_id": request_id,
+                                    "response": inner,
+                                }
+                            }))
+                            .await;
+                    }
+                    return;
+                }
+
+                let thread_id = Self::thread_id_for(session_id);
+                let turn_id = self
+                    .active_turns
+                    .read()
+                    .await
+                    .get(session_id)
+                    .cloned()
+                    .unwrap_or_else(|| session_id.to_string());
+                let command = claude_describe_tool_input(&tool_name, &input);
+                let reason = if tool_name.is_empty() {
+                    command.clone()
+                } else {
+                    Some(match command.as_ref() {
+                        Some(detail) => format!("{tool_name}: {detail}"),
+                        None => tool_name.clone(),
+                    })
+                };
+
+                let approval = PendingApproval {
+                    id: approval_key.clone(),
+                    kind: "command".to_string(),
+                    thread_id: thread_id.clone(),
+                    turn_id,
+                    item_id: approval_key.clone(),
+                    requested_at: now_iso(),
+                    reason,
+                    command,
+                    cwd: Some(self.workdir.to_string_lossy().to_string()),
+                    grant_root: None,
+                    proposed_execpolicy_amendment: None,
+                };
+
+                self.pending_approvals.lock().await.insert(
+                    approval_key.clone(),
+                    ClaudePendingApprovalEntry {
+                        approval: approval.clone(),
+                        session_id: session_id.to_string(),
+                        original_input: input,
+                        latest_request_id: request_id.clone(),
+                    },
+                );
+
+                self.broadcast_json_notification(
+                    "bridge/approval.requested",
+                    serde_json::to_value(approval).unwrap_or(Value::Null),
+                )
+                .await;
+            }
+            // "initialize" and any other control subtypes: acknowledge with a
+            // benign success so the child never blocks; never crash on unknowns.
+            _ => {
+                if let Some(session) = self.sessions.read().await.get(session_id).cloned() {
+                    let _ = session
+                        .write_json(json!({
+                            "type": "control_response",
+                            "response": {
+                                "subtype": "success",
+                                "request_id": request_id,
+                                "response": {},
+                            }
+                        }))
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// Parse a claude stream-json `usage` object into the total context tokens it
+    /// represents. claude reports `input_tokens` EXCLUSIVE of cached tokens, so
+    /// the true input context size is input + cache_read + cache_creation; adding
+    /// output_tokens yields the full tokens this turn occupied. Returns `None`
+    /// when no token field is present (so callers skip emitting a usage event).
+    fn claude_usage_total_tokens(usage: &Value) -> Option<u64> {
+        let field = |name: &str| usage.get(name).and_then(Value::as_u64);
+        let input = field("input_tokens");
+        let cache_read = field("cache_read_input_tokens");
+        let cache_creation = field("cache_creation_input_tokens");
+        let output = field("output_tokens");
+        // Require at least one token field; an all-absent usage object is noise.
+        if input.is_none() && cache_read.is_none() && cache_creation.is_none() && output.is_none() {
+            return None;
+        }
+        Some(
+            input.unwrap_or(0)
+                + cache_read.unwrap_or(0)
+                + cache_creation.unwrap_or(0)
+                + output.unwrap_or(0),
+        )
+    }
+
+    /// Broadcast a `thread/tokenUsage/updated` notification derived from a claude
+    /// `usage` object. The param shape matches what the mobile context-metering
+    /// render path reads (MainScreen `readThreadContextUsage`): a `tokenUsage`
+    /// object carrying `total.totalTokens`, `last.totalTokens`, and
+    /// `modelContextWindow` (the latter derived from the session's model id, with
+    /// `model_context_window` mirrored at top level for the alternate key path).
+    /// No-ops when the usage object has no token fields.
+    async fn broadcast_token_usage(&self, session_id: &str, usage: &Value) {
+        let Some(total_tokens) = Self::claude_usage_total_tokens(usage) else {
+            return;
+        };
+        let model = self
+            .sessions
+            .read()
+            .await
+            .get(session_id)
+            .and_then(|session| session.model.lock().ok().and_then(|slot| slot.clone()));
+        let context_window = claude_model_context_window(model.as_deref());
+        let thread_id = Self::thread_id_for(session_id);
+        self.broadcast_json_notification(
+            "thread/tokenUsage/updated",
+            json!({
+                "threadId": thread_id,
+                "modelContextWindow": context_window,
+                "model_context_window": context_window,
+                "tokenUsage": {
+                    "total": { "totalTokens": total_tokens },
+                    "last": { "totalTokens": total_tokens },
+                    "modelContextWindow": context_window,
+                },
+            }),
+        )
+        .await;
+    }
+
+    async fn handle_result(&self, session_id: &str, event: &Value) {
+        // Emit token/context metering from the result's authoritative cumulative
+        // usage before closing out the turn (the mobile context meter reads
+        // thread/tokenUsage/updated). claude carries `usage` on the result line.
+        if let Some(usage) = event.get("usage") {
+            self.broadcast_token_usage(session_id, usage).await;
+        }
+
+        let thread_id = Self::thread_id_for(session_id);
+        let turn_id = self.active_turns.write().await.remove(session_id);
+        // Reset per-turn streamed-item tracking so the next turn re-opens bubbles.
+        self.clear_streamed_items_for(session_id).await;
+        self.broadcast_json_notification(
+            "turn/completed",
+            json!({ "threadId": thread_id, "turnId": turn_id, "status": "completed" }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": "idle" }),
+        )
+        .await;
+    }
+
+    // ---- forwarded request surface -------------------------------------
+
+    async fn forward_request(
+        self: &Arc<Self>,
+        client_id: u64,
+        client_request_id: Value,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<(), String> {
+        match self.dispatch_request(method, params).await {
+            Ok(result) => {
+                let normalized =
+                    normalize_forwarded_result(method, result, BridgeRuntimeEngine::ClaudeCode);
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({ "id": client_request_id, "result": normalized }),
+                    )
+                    .await;
+                Ok(())
+            }
+            Err(error) => {
+                let code = if error.starts_with("unsupported claude backend method:") {
+                    -32601
+                } else {
+                    -32000
+                };
+                self.hub
+                    .send_json(
+                        client_id,
+                        json!({
+                            "id": client_request_id,
+                            "error": { "code": code, "message": error }
+                        }),
+                    )
+                    .await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn request_internal(
+        self: &Arc<Self>,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<Value, String> {
+        self.dispatch_request(method, params).await
+    }
+
+    async fn dispatch_request(
+        self: &Arc<Self>,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<Value, String> {
+        match method {
+            "account/logout" => Ok(json!({})),
+            "account/rateLimits/read" => Ok(json!({})),
+            "account/read" => Ok(json!({
+                "account": Value::Null,
+                "requiresOpenaiAuth": false,
+            })),
+            // Read-only config surfacing for claude: instead of the empty `{}` the
+            // other non-codex backends return, derive a useful config snapshot
+            // (model, permission mode, cwd, mcp server count) from the live session
+            // and claude's on-disk config. See `read_config`.
+            "config/read" => self.read_config(params).await,
+            // Read-only MCP/skills surfacing for claude. The method names mirror
+            // codex's app-server (`mcpServerStatus/list`, `skills/list`) so the
+            // mobile app can call them uniformly across engines.
+            "mcpServerStatus/list" => self.list_mcp_servers(params).await,
+            "skills/list" => self.list_skills(params).await,
+            "thread/list" => self.list_threads(params).await,
+            "thread/loaded/list" => self.list_loaded_threads().await,
+            "thread/read" => self.read_thread(params).await,
+            "thread/start" => self.start_thread(params).await,
+            "thread/resume" => Ok(json!({ "model": Value::Null, "effort": Value::Null })),
+            "thread/name/set" => self.set_thread_name(params).await,
+            "thread/fork" => self.fork_thread(params).await,
+            "review/start" => Err("review/start is not supported for claude threads".to_string()),
+            // Compaction is unavailable in claude's headless stream-json mode:
+            // the `/compact` slash command exists only in the interactive UI, and
+            // the SDK control protocol's headless print loop rejects a `compact`
+            // control_request with "Unsupported control request subtype: compact"
+            // (verified live against claude 2.1.160). The mobile app already gates
+            // /compact off for Claude chats (supportsCompaction = engine !==
+            // 'claude'); this arm makes the limitation explicit rather than
+            // faking a no-op. Auto-compaction still runs inside claude itself.
+            "thread/compact/start" => {
+                Err("thread/compact/start is not supported for claude threads".to_string())
+            }
+            "turn/start" => self.start_turn(params).await,
+            "turn/steer" => self.steer_turn(params).await,
+            "turn/interrupt" => self.interrupt_turn(params).await,
+            "model/list" => self.list_models().await,
+            _ => Err(format!("unsupported claude backend method: {method}")),
+        }
+    }
+
+    // ---- filesystem-backed thread/list + thread/read -------------------
+
+    async fn list_threads(&self, _params: Option<Value>) -> Result<Value, String> {
+        let records = claude_scan_session_files(&self.projects_root, &self.workdir).await;
+        let overrides = self.name_overrides.read().await;
+        let mut data = Vec::new();
+        for record in &records {
+            // A bridge-side rename (thread/name/set) wins over the disk-derived
+            // title for both `name` and `title`.
+            let title = overrides
+                .get(&record.session_id)
+                .cloned()
+                .or_else(|| record.title.clone());
+            data.push(json!({
+                "id": record.session_id,
+                "name": title,
+                "title": title,
+                "preview": Value::Null,
+                "createdAt": record.updated_at_sec,
+                "updatedAt": record.updated_at_sec,
+                "messageCount": record.message_count,
+                "status": { "type": "idle" },
+                "cwd": self.workdir.to_string_lossy().to_string(),
+                "source": json!("appServer"),
+            }));
+        }
+        data.sort_by(|a, b| {
+            let left = a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            let right = b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            right.cmp(&left)
+        });
+        Ok(json!({ "data": data }))
+    }
+
+    async fn list_loaded_threads(&self) -> Result<Value, String> {
+        let ids = self
+            .sessions
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(json!({ "data": ids }))
+    }
+
+    async fn read_thread(&self, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/read requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/read requires threadId".to_string())?;
+        let include_turns = params_object
+            .get("includeTurns")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let file = self.session_file_path(&session_id);
+        // A freshly-started session has no JSONL file yet: return an empty shell.
+        // But if the file exists and the read fails, surface the error instead of
+        // silently returning an empty transcript that hides real history.
+        let parsed = if file.exists() {
+            claude_read_session_file(&file)
+                .await
+                .map_err(|error| format!("failed reading claude session {session_id}: {error}"))?
+        } else {
+            ClaudeSessionFileParse {
+                title: None,
+                updated_at_sec: now_unix_sec(),
+                messages: Vec::new(),
+            }
+        };
+
+        // A bridge-side rename (thread/name/set) wins over the disk title.
+        let title = self
+            .name_overrides
+            .read()
+            .await
+            .get(&session_id)
+            .cloned()
+            .or_else(|| parsed.title.clone());
+
+        let mut thread = json!({
+            "id": session_id,
+            "name": title,
+            "title": title,
+            "preview": Value::Null,
+            "createdAt": parsed.updated_at_sec,
+            "updatedAt": parsed.updated_at_sec,
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        if include_turns {
+            thread["turns"] = Value::Array(claude_messages_to_turns(&session_id, &parsed.messages));
+        }
+        Ok(json!({ "thread": thread }))
+    }
+
+    fn session_file_path(&self, session_id: &str) -> PathBuf {
+        self.projects_root.join(format!("{session_id}.jsonl"))
+    }
+
+    async fn start_thread(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let session_id = generate_uuid_v4();
+        // If thread/start carries an effort, spawn with it; otherwise spawn
+        // without --effort. Either way the first turn's effort (if it differs)
+        // triggers a respawn, so a missing value here is harmless.
+        let requested_effort = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|object| {
+                read_string(object.get("effort"))
+                    .or_else(|| read_string(object.get("reasoningEffort")))
+            });
+        let effort = claude_normalize_effort(requested_effort.as_deref());
+        // Honor a collaboration mode supplied at thread/start (the app usually
+        // attaches it per-turn, but a missing value here is harmless -- the first
+        // turn respawns if its requested mode differs from the spawned child's).
+        let permission_mode = claude_permission_mode_for_collaboration(
+            params
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(claude_collaboration_mode_from_params)
+                .as_deref(),
+        );
+        // Spawn the child eagerly so the session is live and ready for the first
+        // turn. claude echoes the session id on system/init; we keep the id we
+        // requested via --session-id (claude honors it for fresh sessions).
+        self.spawn_session(&session_id, false, effort.as_deref(), &permission_mode)
+            .await?;
+
+        let thread = json!({
+            "id": session_id,
+            "name": Value::Null,
+            "title": Value::Null,
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    /// thread/name/set: claude has no live-rename RPC (`-n/--name` is spawn-only
+    /// and cosmetic), so record a bridge-side override that thread/list and
+    /// thread/read consult. Persisted best-effort to disk.
+    async fn set_thread_name(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/name/set requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/name/set requires threadId".to_string())?;
+        let thread_name = read_string(params_object.get("threadName"))
+            .or_else(|| read_string(params_object.get("name")))
+            .ok_or_else(|| "thread/name/set requires threadName".to_string())?;
+
+        self.name_overrides
+            .write()
+            .await
+            .insert(session_id, thread_name);
+        self.persist_name_overrides().await;
+        Ok(json!({}))
+    }
+
+    /// thread/fork: continue an existing conversation under a NEW claude session
+    /// id via `--resume <source> --fork-session --session-id <new>`. We mint the
+    /// new id here and hand it to claude, so the live child is registered under a
+    /// known id immediately -- no blocking on claude's init line, which (in
+    /// stream-json input mode) would never arrive until the first user turn.
+    async fn fork_thread(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "thread/fork requires params".to_string())?;
+        let source_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "thread/fork requires threadId".to_string())?;
+
+        let new_id = generate_uuid_v4();
+        let session = self
+            .spawn_session_mode(
+                ClaudeSpawnMode::Resume {
+                    source: source_id.clone(),
+                    fork: Some(new_id),
+                },
+                // Fork without a specific effort; the first turn on the new
+                // thread will respawn at the requested effort if it differs.
+                None,
+                // Likewise spawn in the default collaboration mode; the first
+                // turn respawns into plan mode if the requested mode differs.
+                &claude_permission_mode_for_collaboration(None),
+            )
+            .await?;
+        let new_session_id = session.session_id.clone();
+
+        // Carry any rename on the source over to the fork so the new thread keeps
+        // a recognizable name (best-effort).
+        let name = {
+            let mut overrides = self.name_overrides.write().await;
+            if let Some(source_name) = overrides.get(&source_id).cloned() {
+                overrides.insert(new_session_id.clone(), source_name.clone());
+                Some(source_name)
+            } else {
+                None
+            }
+        };
+        if name.is_some() {
+            self.persist_name_overrides().await;
+        }
+
+        let thread = json!({
+            "id": new_session_id,
+            "name": name,
+            "title": name,
+            "preview": Value::Null,
+            "createdAt": now_unix_sec(),
+            "updatedAt": now_unix_sec(),
+            "status": { "type": "idle" },
+            "cwd": self.workdir.to_string_lossy().to_string(),
+            "source": json!("appServer"),
+        });
+        Ok(json!({ "thread": thread }))
+    }
+
+    /// model/list: claude has no headless model-list source, so return the
+    /// well-known aliases the `claude --model <alias>` flag accepts. Shape
+    /// matches pi's list_models (`{ data: [ { id, model, displayName,
+    /// providerName } ] }`); the mobile picker reads id/displayName from these.
+    async fn list_models(self: &Arc<Self>) -> Result<Value, String> {
+        // claude's `--effort` flag accepts low/medium/high/xhigh/max, but the
+        // mobile app's ReasoningEffort type drops "max" (normalizeEffort), so we
+        // advertise only low/medium/high/xhigh. Field names + array-of-objects
+        // shape match OpenCode's model/list (supportedReasoningEfforts /
+        // defaultReasoningEffort) so the picker renders for Claude chats.
+        let supported_efforts = json!([
+            { "effort": "low", "description": "Faster, less thinking" },
+            { "effort": "medium", "description": "Balanced" },
+            { "effort": "high", "description": "More thorough" },
+            { "effort": "xhigh", "description": "Maximum thinking" },
+        ]);
+        let default_effort = json!("medium");
+        Ok(json!({
+            "data": [
+                {
+                    "id": "opus",
+                    "model": "opus",
+                    "displayName": "Claude Opus 4.8",
+                    "providerName": "Anthropic",
+                    "supportedReasoningEfforts": supported_efforts,
+                    "defaultReasoningEffort": default_effort,
+                },
+                {
+                    "id": "sonnet",
+                    "model": "sonnet",
+                    "displayName": "Claude Sonnet 4.6",
+                    "providerName": "Anthropic",
+                    "supportedReasoningEfforts": supported_efforts,
+                    "defaultReasoningEffort": default_effort,
+                },
+                {
+                    "id": "haiku",
+                    "model": "haiku",
+                    "displayName": "Claude Haiku 4.5",
+                    "providerName": "Anthropic",
+                    "supportedReasoningEfforts": supported_efforts,
+                    "defaultReasoningEffort": default_effort,
+                },
+            ]
+        }))
+    }
+
+    // ---- read-only config / MCP / skills surfacing --------------------
+
+    /// Resolve the cwd a read-only config/MCP/skills request applies to. Prefers
+    /// an explicit `cwd` param (the app passes one for codex's `config/read`);
+    /// otherwise falls back to the backend's own workdir. The returned path is
+    /// canonicalized best-effort so it matches the per-cwd keys claude stores in
+    /// `~/.claude.json#projects` and the `.claude` dir layout.
+    fn resolve_request_cwd(&self, params: Option<&Value>) -> PathBuf {
+        let raw = params
+            .and_then(Value::as_object)
+            .and_then(|object| read_string(object.get("cwd")))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.workdir.clone());
+        std::fs::canonicalize(&raw).unwrap_or(raw)
+    }
+
+    /// Read-only `config/read` for claude. Returns the `{ config: {...} }`
+    /// container the mobile app already consumes (it reads `service_tier` from
+    /// it), enriched with claude-specific fields the app can surface: the model
+    /// (from the live session's most-recent `system/init`, else the configured
+    /// default), the permission mode the live session was spawned with, the cwd,
+    /// and the count of MCP servers configured for that cwd. Everything is
+    /// derived from data the bridge already holds plus claude's on-disk config
+    /// (`~/.claude.json`, `~/.claude/settings.json`, project `.mcp.json` /
+    /// `.claude/settings.json`); no process is spawned and nothing is mutated.
+    async fn read_config(&self, params: Option<Value>) -> Result<Value, String> {
+        let cwd = self.resolve_request_cwd(params.as_ref());
+
+        // Prefer the model/permission-mode the live session is actually running
+        // with; if no session is live for this cwd, fall back to the configured
+        // default model and claude's default permission mode.
+        let (live_model, live_permission_mode) = {
+            let sessions = self.sessions.read().await;
+            let mut model = None;
+            let mut permission_mode = None;
+            // Any live session reflects the current claude config for this bridge
+            // (sessions are per-cwd since the bridge runs in a single workdir).
+            if let Some(session) = sessions.values().next() {
+                model = session.model.lock().ok().and_then(|slot| slot.clone());
+                permission_mode = Some(session.permission_mode.clone());
+            }
+            (model, permission_mode)
+        };
+
+        let model = live_model.or_else(|| self.default_model.clone());
+        let permission_mode =
+            live_permission_mode.unwrap_or_else(|| claude_permission_mode_for_collaboration(None));
+
+        let servers = claude_collect_mcp_servers(&cwd).await;
+
+        let mut config = serde_json::Map::new();
+        config.insert("engine".to_string(), json!("claude"));
+        config.insert(
+            "model".to_string(),
+            model.map(Value::String).unwrap_or(Value::Null),
+        );
+        config.insert("permissionMode".to_string(), json!(permission_mode));
+        config.insert("cwd".to_string(), json!(cwd.to_string_lossy()));
+        config.insert("mcpServerCount".to_string(), json!(servers.len()));
+
+        Ok(json!({ "config": Value::Object(config) }))
+    }
+
+    /// Read-only `mcpServerStatus/list` for claude. Enumerates the MCP servers
+    /// configured for the request cwd by parsing claude's JSON config files (no
+    /// `claude mcp list` subprocess — reading the config is deterministic). See
+    /// `claude_collect_mcp_servers` for the precise source precedence. Returns
+    /// `{ servers: [{ name, scope, transport, command?, url? }] }`; an absent or
+    /// empty config yields an empty array (never an error).
+    async fn list_mcp_servers(&self, params: Option<Value>) -> Result<Value, String> {
+        let cwd = self.resolve_request_cwd(params.as_ref());
+        let servers = claude_collect_mcp_servers(&cwd).await;
+        Ok(json!({ "servers": servers }))
+    }
+
+    /// Read-only `skills/list` for claude. Enumerates skills from the user dir
+    /// (`~/.claude/skills/`) and the project dir (`<cwd>/.claude/skills/`), each a
+    /// directory containing a `SKILL.md` whose YAML frontmatter carries `name` /
+    /// `description`. Returns `{ skills: [{ name, description, path, scope }] }`
+    /// with `scope` "user" | "project". Missing dirs yield an empty array.
+    async fn list_skills(&self, params: Option<Value>) -> Result<Value, String> {
+        let cwd = self.resolve_request_cwd(params.as_ref());
+        let skills = claude_collect_skills(&cwd).await;
+        Ok(json!({ "skills": skills }))
+    }
+
+    async fn start_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/start requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/start requires threadId".to_string())?;
+        let message = claude_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/start requires non-empty input".to_string());
+        }
+
+        // Both claude's `--effort` and `--permission-mode` are spawn-time flags,
+        // so a change in EITHER the requested reasoning effort OR the requested
+        // collaboration mode (plan vs default/ask) requires respawning the
+        // (long-lived) child. Resolve both desired values, then pick the live
+        // session strategy:
+        //   * no live session -> spawn/resume WITH the requested effort+mode.
+        //   * live session whose effort OR permission mode differs -> respawn it
+        //     via --resume so the conversation is reopened under the SAME session
+        //     id at the new effort+mode (gracefully terminating the old child).
+        //   * live session whose effort AND permission mode both match -> reuse.
+        let requested_effort = claude_normalize_effort(
+            read_string(params_object.get("effort"))
+                .or_else(|| read_string(params_object.get("reasoningEffort")))
+                .as_deref(),
+        );
+        let requested_permission_mode = claude_permission_mode_for_collaboration(
+            claude_collaboration_mode_from_params(params_object).as_deref(),
+        );
+
+        let existing = self.sessions.read().await.get(&session_id).cloned();
+        let session = match existing {
+            None => {
+                // Not live; spawn/resume with the requested effort+mode.
+                self.ensure_session(
+                    &session_id,
+                    requested_effort.as_deref(),
+                    &requested_permission_mode,
+                )
+                .await?
+            }
+            Some(existing)
+                if existing.effort == requested_effort
+                    && existing.permission_mode == requested_permission_mode =>
+            {
+                existing
+            }
+            Some(existing) => {
+                // Effort and/or collaboration mode changed: tear down the live
+                // child and respawn the SAME session id at the new effort+mode.
+                // Reuse spawn_session_mode so every other flag
+                // (permission-prompt-tool, model, add-dir, process-group) stays
+                // identical to a normal spawn.
+                //
+                // Pick the spawn mode by whether claude has persisted a
+                // conversation for this id yet. A child spawned by thread/start
+                // is live but, until its FIRST user turn completes, has written
+                // nothing to ~/.claude/projects/<cwd>/<id>.jsonl. `--resume <id>`
+                // against that empty session fails ("No conversation found with
+                // session ID") and the turn produces no output. So:
+                //   * no session file yet -> respawn as New(<same id>): a fresh
+                //     `--session-id <id> --effort <level> --permission-mode <m>`
+                //     session keeps the id and there is no conversation to lose.
+                //   * session file exists -> --resume to preserve the
+                //     conversation at the new effort+mode.
+                let has_conversation = tokio::fs::metadata(self.session_file_path(&session_id))
+                    .await
+                    .is_ok();
+                self.sessions.write().await.remove(&session_id);
+                terminate_claude_child(existing.child_pid, "claude").await;
+                let mode = if has_conversation {
+                    ClaudeSpawnMode::Resume {
+                        source: session_id.clone(),
+                        fork: None,
+                    }
+                } else {
+                    ClaudeSpawnMode::New(session_id.clone())
+                };
+                self.spawn_session_mode(
+                    mode,
+                    requested_effort.as_deref(),
+                    &requested_permission_mode,
+                )
+                .await?
+            }
+        };
+        // Stamp the session as just-used so LRU eviction never targets a session
+        // that is actively starting a turn (covers reuse and (re)spawn paths).
+        session.touch();
+        session
+            .write_json(json!({
+                "type": "user",
+                "message": { "role": "user", "content": message },
+            }))
+            .await?;
+
+        // The first assistant/tool activity drives turn/started; synthesize a
+        // turn id here so the caller has something to correlate immediately.
+        let turn_id = self
+            .active_turns
+            .read()
+            .await
+            .get(&session_id)
+            .cloned()
+            .unwrap_or_else(|| format!("turn-{}", Utc::now().timestamp_millis()));
+
+        // Surface the user's prompt bubble immediately (claude does not echo the
+        // user message back as an event). Emit item/started + item/completed in
+        // the Codex/OpenCode shape with the user text as `content`.
+        let thread_id = Self::thread_id_for(&session_id);
+        let user_item_id = format!("{session_id}:user:{turn_id}");
+        self.broadcast_json_notification(
+            "item/started",
+            json!({
+                "threadId": thread_id,
+                "turnId": turn_id,
+                "item": {
+                    "id": user_item_id,
+                    "type": "userMessage",
+                    "content": [{ "type": "text", "text": message }],
+                }
+            }),
+        )
+        .await;
+        self.broadcast_json_notification(
+            "item/completed",
+            json!({
+                "threadId": thread_id,
+                "turnId": turn_id,
+                "item": {
+                    "id": user_item_id,
+                    "type": "userMessage",
+                    "content": [{ "type": "text", "text": message }],
+                }
+            }),
+        )
+        .await;
+
+        Ok(json!({ "turn": { "id": turn_id } }))
+    }
+
+    /// turn/steer: feed an additional user message into a LIVE, mid-turn claude
+    /// child. claude queues the extra user line and steers the in-flight turn.
+    /// Unlike turn/start this never spawns a process and never synthesizes a new
+    /// turn id -- the session MUST already be running.
+    async fn steer_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/steer requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/steer requires threadId".to_string())?;
+        let message = claude_prompt_text_from_turn_input(params_object.get("input"));
+        if message.trim().is_empty() {
+            return Err("turn/steer requires non-empty input".to_string());
+        }
+
+        let Some(session) = self.sessions.read().await.get(&session_id).cloned() else {
+            return Err("no active claude session to steer".to_string());
+        };
+        session
+            .write_json(json!({
+                "type": "user",
+                "message": { "role": "user", "content": message },
+            }))
+            .await?;
+        Ok(json!({}))
+    }
+
+    async fn interrupt_turn(self: &Arc<Self>, params: Option<Value>) -> Result<Value, String> {
+        let params_object = params
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or_else(|| "turn/interrupt requires params".to_string())?;
+        let session_id = read_string(params_object.get("threadId"))
+            .map(|id| decode_engine_qualified_id(&id))
+            .ok_or_else(|| "turn/interrupt requires threadId".to_string())?;
+
+        let Some(session) = self.sessions.read().await.get(&session_id).cloned() else {
+            return Ok(json!({}));
+        };
+        let control_id = format!(
+            "bridge-interrupt-{}",
+            self.next_control_id.fetch_add(1, Ordering::Relaxed)
+        );
+        let child_pid = session.child_pid;
+        let write_result = session
+            .write_json(json!({
+                "type": "control_request",
+                "request_id": control_id,
+                "request": { "subtype": "interrupt" },
+            }))
+            .await;
+        match write_result {
+            Err(_) => {
+                // The write itself failed (stdin closed/child gone): terminate the
+                // child directly (not its group; the claude child is not a
+                // process-group leader).
+                terminate_claude_child(child_pid, "claude").await;
+            }
+            Ok(()) => {
+                // The interrupt was delivered, but a client-originated interrupt
+                // control_request is not guaranteed to be honored by claude. Arm a
+                // watchdog: if the SAME child is still live and its turn is still
+                // open a few seconds later, terminate it as a fallback so Stop is
+                // never a silent no-op. The session stays recoverable via --resume
+                // on the next turn, and the wait loop closes out the stuck turn.
+                let this = Arc::clone(self);
+                let watch_session_id = session_id.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    let still_live = this
+                        .sessions
+                        .read()
+                        .await
+                        .get(&watch_session_id)
+                        .map(|live| Arc::ptr_eq(live, &session))
+                        .unwrap_or(false);
+                    let still_running = this
+                        .active_turns
+                        .read()
+                        .await
+                        .contains_key(&watch_session_id);
+                    if still_live && still_running {
+                        eprintln!(
+                            "claude interrupt not honored for session {watch_session_id}; terminating child as fallback"
+                        );
+                        terminate_claude_child(child_pid, "claude").await;
+                    }
+                });
+            }
+        }
+        Ok(json!({}))
+    }
+
+    // ---- approvals / user input ----------------------------------------
+
+    async fn list_pending_approvals(&self) -> Vec<PendingApproval> {
+        let mut approvals = self
+            .pending_approvals
+            .lock()
+            .await
+            .values()
+            .map(|entry| entry.approval.clone())
+            .collect::<Vec<_>>();
+        approvals.sort_by(|a, b| b.requested_at.cmp(&a.requested_at));
+        approvals
+    }
+
+    async fn list_pending_user_inputs(&self) -> Vec<PendingUserInputRequest> {
+        // claude has no question protocol; never any pending user inputs.
+        Vec::new()
+    }
+
+    async fn resolve_approval(
+        &self,
+        approval_id: &str,
+        decision: &Value,
+    ) -> Result<Option<PendingApproval>, String> {
+        let pending = self.pending_approvals.lock().await.remove(approval_id);
+        let Some(pending) = pending else {
+            return Ok(None);
+        };
+
+        let allow = match parse_approval_decision(decision) {
+            Some(ApprovalDecisionCanonical::Accept)
+            | Some(ApprovalDecisionCanonical::AcceptForSession)
+            | Some(ApprovalDecisionCanonical::AcceptWithExecpolicyAmendment(_)) => true,
+            Some(ApprovalDecisionCanonical::Decline) | Some(ApprovalDecisionCanonical::Cancel) => {
+                false
+            }
+            None => {
+                self.pending_approvals
+                    .lock()
+                    .await
+                    .insert(approval_id.to_string(), pending.clone());
+                return Err("invalid approval decision payload".to_string());
+            }
+        };
+
+        // Reply to the latest request_id claude sent for this tool (it re-emits
+        // the same permission request with new request_ids while streaming).
+        let response_request_id = pending.latest_request_id.clone();
+        let response = if allow {
+            json!({
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": response_request_id,
+                    "response": {
+                        "behavior": "allow",
+                        "updatedInput": pending.original_input,
+                    },
+                }
+            })
+        } else {
+            json!({
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": response_request_id,
+                    "response": {
+                        "behavior": "deny",
+                        "message": "Denied from Clawdex Mobile",
+                    },
+                }
+            })
+        };
+
+        // Remember the decision BEFORE writing the response. claude re-emits the
+        // same `can_use_tool` with new request_ids while streaming, and the write
+        // below has an `.await`; if we recorded the decision only afterwards, a
+        // duplicate arriving in that window would find neither the (already
+        // removed) pending entry nor a recently_resolved one and would surface a
+        // second approval card for a tool the user already answered. Recording it
+        // first makes such duplicates auto-answer instead.
+        {
+            let mut recent = self.recently_resolved.lock().await;
+            recent.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+            recent.insert(approval_id.to_string(), (allow, Instant::now()));
+        }
+
+        let session = self.sessions.read().await.get(&pending.session_id).cloned();
+        let Some(session) = session else {
+            // The owning child is gone; nothing to write to, but surface the
+            // resolution so mobile state stays consistent.
+            self.broadcast_json_notification(
+                "bridge/approval.resolved",
+                json!({
+                    "id": pending.approval.id,
+                    "threadId": pending.approval.thread_id,
+                    "decision": decision,
+                    "resolvedAt": now_iso(),
+                }),
+            )
+            .await;
+            return Ok(Some(pending.approval));
+        };
+
+        if let Err(error) = session.write_json(response).await {
+            // The write failed, so the decision never reached claude: roll back
+            // both the pending entry and the recently_resolved marker so a retry
+            // (or a re-emitted request) surfaces the approval again.
+            self.pending_approvals
+                .lock()
+                .await
+                .insert(approval_id.to_string(), pending.clone());
+            self.recently_resolved.lock().await.remove(approval_id);
+            return Err(error);
+        }
+
+        self.broadcast_json_notification(
+            "bridge/approval.resolved",
+            json!({
+                "id": pending.approval.id,
+                "threadId": pending.approval.thread_id,
+                "decision": decision,
+                "resolvedAt": now_iso(),
+            }),
+        )
+        .await;
+
+        Ok(Some(pending.approval))
+    }
+
+    async fn resolve_user_input(
+        &self,
+        _request_id: &str,
+        _answers: &HashMap<String, UserInputAnswerPayload>,
+    ) -> Result<Option<PendingUserInputRequest>, String> {
+        // claude has no user-input/question protocol.
+        Ok(None)
+    }
+
+    async fn broadcast_json_notification(&self, method: &str, params: Value) {
+        self.hub.broadcast_notification(method, params).await;
+    }
+}
+
+/// Resolve `$HOME` (or `$USERPROFILE`) as a `PathBuf` for locating claude's
+/// per-user config under `~/.claude`. Returns `None` when neither is set, so
+/// callers degrade to project-scoped config only (never erroring).
+fn claude_home_dir() -> Option<PathBuf> {
+    read_non_empty_env("HOME")
+        .or_else(|| read_non_empty_env("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// Best-effort read+parse of a JSON file into a `Value`. Returns `None` when the
+/// file is absent, unreadable, or not valid JSON — every config source the
+/// read-only surfacing reads is optional, so a missing/corrupt file simply
+/// contributes nothing rather than failing the RPC.
+async fn claude_read_json_file(path: &Path) -> Option<Value> {
+    let contents = fs::read_to_string(path).await.ok()?;
+    serde_json::from_str::<Value>(&contents).ok()
+}
+
+/// Normalize one entry from a claude `mcpServers` map into the bridge's
+/// MCP-server response shape. claude/`.mcp.json` entries are either stdio
+/// (`{ type?: "stdio", command, args?, env? }`, `type` optional + defaulting to
+/// stdio) or remote (`{ type: "sse"|"http", url, headers? }`). Returns
+/// `{ name, scope, transport, command?, url? }`. `command` joins `command` +
+/// `args` for display; `url` is set for remote transports. Read-only: secrets
+/// like `env`/`headers` are intentionally NOT surfaced.
+fn claude_mcp_server_entry(name: &str, scope: &str, value: &Value) -> Value {
+    let object = value.as_object();
+    let transport = object
+        .and_then(|entry| read_string(entry.get("type")))
+        .map(|raw| raw.trim().to_lowercase())
+        .filter(|raw| !raw.is_empty())
+        .unwrap_or_else(|| {
+            // No explicit type: a `url` implies a remote server (claude treats a
+            // bare `url` as http), otherwise it is a stdio command server.
+            if object.and_then(|entry| entry.get("url")).is_some() {
+                "http".to_string()
+            } else {
+                "stdio".to_string()
+            }
+        });
+
+    let url = object.and_then(|entry| read_string(entry.get("url")));
+
+    let command = object
+        .and_then(|entry| read_string(entry.get("command")))
+        .map(
+            |base| match object.and_then(|entry| read_string_array(entry.get("args"))) {
+                Some(args) if !args.is_empty() => format!("{base} {}", args.join(" ")),
+                _ => base,
+            },
+        );
+
+    json!({
+        "name": name,
+        "scope": scope,
+        "transport": transport,
+        "command": command.map(Value::String).unwrap_or(Value::Null),
+        "url": url.map(Value::String).unwrap_or(Value::Null),
+    })
+}
+
+/// Extract `mcpServers` entries from a config `Value` (e.g. `~/.claude.json`, a
+/// per-project block, `.mcp.json`, or `.claude/settings.json`), tagging each
+/// with `scope`. Accepts both a top-level `mcpServers` object and a bare object
+/// (used for the `projects[<cwd>]` block, which is itself the per-project
+/// config). Names already seen (in `seen`) are skipped so higher-precedence
+/// sources win. Appends normalized entries to `out`.
+fn claude_extract_mcp_servers(
+    source: &Value,
+    scope: &str,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) {
+    let Some(servers) = source
+        .as_object()
+        .and_then(|object| object.get("mcpServers"))
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    // Deterministic ordering: sort server names so the list is stable across
+    // calls (serde_json preserves insertion order, which JSON object iteration
+    // does not otherwise guarantee semantically).
+    let mut names: Vec<&String> = servers.keys().collect();
+    names.sort();
+    for name in names {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if let Some(value) = servers.get(name) {
+            out.push(claude_mcp_server_entry(name, scope, value));
+        }
+    }
+}
+
+/// Enumerate the MCP servers configured for `cwd` by parsing claude's JSON
+/// config (deterministic — no `claude mcp list` subprocess). Source precedence
+/// (first wins on duplicate names):
+///   1. project `<cwd>/.mcp.json#mcpServers`            (scope "project")
+///   2. project `<cwd>/.claude/settings.json#mcpServers` (scope "project")
+///   3. `~/.claude.json#projects[<cwd>].mcpServers`      (scope "local")
+///   4. `~/.claude.json#mcpServers` (top-level/global)   (scope "user")
+///   5. `~/.claude/settings.json#mcpServers`             (scope "user")
+/// Every source is optional; absent files contribute nothing and an empty
+/// result is returned (never an error).
+async fn claude_collect_mcp_servers(cwd: &Path) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut servers = Vec::new();
+
+    // 1. project .mcp.json
+    if let Some(value) = claude_read_json_file(&cwd.join(".mcp.json")).await {
+        claude_extract_mcp_servers(&value, "project", &mut seen, &mut servers);
+    }
+    // 2. project .claude/settings.json
+    if let Some(value) = claude_read_json_file(&cwd.join(".claude").join("settings.json")).await {
+        claude_extract_mcp_servers(&value, "project", &mut seen, &mut servers);
+    }
+
+    if let Some(home) = claude_home_dir() {
+        let claude_json = claude_read_json_file(&home.join(".claude.json")).await;
+        if let Some(value) = claude_json.as_ref() {
+            // 3. per-project block keyed by the cwd string claude stores.
+            if let Some(project_block) = value
+                .get("projects")
+                .and_then(Value::as_object)
+                .and_then(|projects| projects.get(&cwd.to_string_lossy().to_string()))
+            {
+                claude_extract_mcp_servers(project_block, "local", &mut seen, &mut servers);
+            }
+            // 4. top-level (global) mcpServers.
+            claude_extract_mcp_servers(value, "user", &mut seen, &mut servers);
+        }
+        // 5. ~/.claude/settings.json
+        if let Some(value) =
+            claude_read_json_file(&home.join(".claude").join("settings.json")).await
+        {
+            claude_extract_mcp_servers(&value, "user", &mut seen, &mut servers);
+        }
+    }
+
+    servers
+}
+
+/// Parse `name` / `description` from a `SKILL.md`'s leading YAML frontmatter
+/// (the `--- ... ---` block at the top of the file). This is a deliberately
+/// minimal scalar-only reader (claude skill frontmatter uses flat `key: value`
+/// pairs for these fields); it does not pull in a YAML dependency. Strips
+/// surrounding single/double quotes from values. Returns `(name, description)`,
+/// either of which may be `None` if absent.
+fn claude_parse_skill_frontmatter(contents: &str) -> (Option<String>, Option<String>) {
+    let trimmed = contents.trim_start_matches('\u{feff}');
+    let mut lines = trimmed.lines();
+    // Frontmatter must open with a `---` fence on the first non-empty line.
+    if lines.next().map(str::trim) != Some("---") {
+        return (None, None);
+    }
+
+    let mut name = None;
+    let mut description = None;
+    for line in lines {
+        let line_trimmed = line.trim_end();
+        if line_trimmed.trim() == "---" {
+            break;
+        }
+        let Some((key, value)) = line_trimmed.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().to_lowercase();
+        let value = value
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .to_string();
+        if value.is_empty() {
+            continue;
+        }
+        match key.as_str() {
+            "name" => name = Some(value),
+            "description" => description = Some(value),
+            _ => {}
+        }
+    }
+    (name, description)
+}
+
+/// Enumerate skills from a single `<base>/skills` directory, tagging each with
+/// `scope`. Each immediate subdirectory containing a `SKILL.md` is one skill;
+/// `name` defaults to the directory name when frontmatter omits it. Names
+/// already in `seen` are skipped (project shadows user, matching claude's own
+/// precedence). Missing/empty dirs contribute nothing. Appends to `out`.
+async fn claude_collect_skills_from(
+    skills_dir: &Path,
+    scope: &str,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<Value>,
+) {
+    let Ok(mut entries) = fs::read_dir(skills_dir).await else {
+        return;
+    };
+    // Collect directory names first so the listing is deterministically ordered.
+    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        let is_dir = entry
+            .file_type()
+            .await
+            .map(|file_type| file_type.is_dir())
+            .unwrap_or(false);
+        if !is_dir {
+            continue;
+        }
+        if let Some(dir_name) = path.file_name().and_then(|name| name.to_str()) {
+            dirs.push((dir_name.to_string(), path));
+        }
+    }
+    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (dir_name, path) in dirs {
+        let skill_md = path.join("SKILL.md");
+        let Ok(contents) = fs::read_to_string(&skill_md).await else {
+            // No SKILL.md -> not a skill directory; skip.
+            continue;
+        };
+        let (fm_name, description) = claude_parse_skill_frontmatter(&contents);
+        let name = fm_name.unwrap_or(dir_name);
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        out.push(json!({
+            "name": name,
+            "description": description.map(Value::String).unwrap_or(Value::Null),
+            "path": path.to_string_lossy(),
+            "scope": scope,
+        }));
+    }
+}
+
+/// Enumerate claude skills for `cwd` from the project dir
+/// (`<cwd>/.claude/skills/`, scope "project") and the user dir
+/// (`~/.claude/skills/`, scope "user"). Project skills take precedence on a
+/// name clash (matching claude). Missing dirs yield an empty list (never an
+/// error).
+async fn claude_collect_skills(cwd: &Path) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut skills = Vec::new();
+
+    claude_collect_skills_from(
+        &cwd.join(".claude").join("skills"),
+        "project",
+        &mut seen,
+        &mut skills,
+    )
+    .await;
+
+    if let Some(home) = claude_home_dir() {
+        claude_collect_skills_from(
+            &home.join(".claude").join("skills"),
+            "user",
+            &mut seen,
+            &mut skills,
+        )
+        .await;
+    }
+
+    skills
+}
+
+/// Resolve the projects subdir for this bridge's workdir under
+/// `<projects_root>/<encoded-cwd>`, where encoded-cwd is the canonicalized
+/// absolute cwd with BOTH `/` and `.` replaced by `-` (no wrapper). Distinct
+/// from pi's `--…--` rule. Canonicalize first (macOS `/tmp` -> `/private/tmp`).
+fn resolve_claude_projects_root(config: &Arc<BridgeConfig>) -> PathBuf {
+    let base = if let Some(dir) = config.claude_projects_dir.as_deref() {
+        PathBuf::from(dir)
+    } else {
+        let home = read_non_empty_env("HOME")
+            .or_else(|| read_non_empty_env("USERPROFILE"))
+            .unwrap_or_else(|| ".".to_string());
+        PathBuf::from(home).join(".claude").join("projects")
+    };
+    let canonical =
+        std::fs::canonicalize(&config.workdir).unwrap_or_else(|_| config.workdir.clone());
+    let encoded = claude_encode_cwd_subdir(&canonical.to_string_lossy());
+    base.join(encoded)
+}
+
+/// Encode a cwd into claude's per-cwd projects subdir name: replace BOTH `/`
+/// and `.` with `-`. E.g. `/private/tmp/cc/ws` -> `-private-tmp-cc-ws`.
+fn claude_encode_cwd_subdir(cwd: &str) -> String {
+    cwd.chars()
+        .map(|ch| match ch {
+            '/' | '\\' | '.' => '-',
+            other => other,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod claude_cwd_encoding_tests {
+    use super::{claude_encode_cwd_subdir, generate_uuid_v4};
+
+    #[test]
+    fn encodes_cwd_replacing_slash_and_dot() {
+        // Both `/` and `.` map to `-`, with no leading/trailing wrapper (unlike
+        // pi). Canonicalized macOS path example.
+        assert_eq!(
+            claude_encode_cwd_subdir("/private/tmp/cc/ws"),
+            "-private-tmp-cc-ws"
+        );
+        assert_eq!(
+            claude_encode_cwd_subdir("/Users/a/proj.dir/sub"),
+            "-Users-a-proj-dir-sub"
+        );
+    }
+
+    #[test]
+    fn generated_ids_are_uuid_v4_shaped_and_unique() {
+        let a = generate_uuid_v4();
+        let b = generate_uuid_v4();
+        assert_ne!(a, b);
+        // 8-4-4-4-12 hex layout.
+        let parts: Vec<&str> = a.split('-').collect();
+        assert_eq!(parts.len(), 5);
+        assert_eq!(
+            parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+            vec![8, 4, 4, 4, 12]
+        );
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+        // version nibble == 4, variant nibble in {8,9,a,b}.
+        assert_eq!(parts[2].chars().next(), Some('4'));
+        let variant = parts[3].chars().next().unwrap();
+        assert!(matches!(variant, '8' | '9' | 'a' | 'b'));
+    }
+}
+
+#[cfg(test)]
+mod claude_config_surface_tests {
+    use super::{
+        claude_collect_mcp_servers, claude_collect_skills, claude_mcp_server_entry,
+        claude_parse_skill_frontmatter,
+    };
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "clawdex-claude-surface-{label}-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn mcp_entry_normalizes_stdio_and_remote() {
+        // stdio with explicit type + args -> command joins args; url null.
+        let stdio = claude_mcp_server_entry(
+            "fs",
+            "project",
+            &json!({ "type": "stdio", "command": "npx", "args": ["-y", "server"] }),
+        );
+        assert_eq!(stdio["name"], "fs");
+        assert_eq!(stdio["scope"], "project");
+        assert_eq!(stdio["transport"], "stdio");
+        assert_eq!(stdio["command"], "npx -y server");
+        assert!(stdio["url"].is_null());
+
+        // No explicit type but a command present -> defaults to stdio.
+        let implicit_stdio =
+            claude_mcp_server_entry("bare", "user", &json!({ "command": "/bin/srv" }));
+        assert_eq!(implicit_stdio["transport"], "stdio");
+        assert_eq!(implicit_stdio["command"], "/bin/srv");
+
+        // Remote sse -> transport sse, url surfaced, command null. Secrets
+        // (headers) are intentionally not surfaced.
+        let remote = claude_mcp_server_entry(
+            "api",
+            "user",
+            &json!({ "type": "sse", "url": "https://x/sse", "headers": { "k": "secret" } }),
+        );
+        assert_eq!(remote["transport"], "sse");
+        assert_eq!(remote["url"], "https://x/sse");
+        assert!(remote["command"].is_null());
+        assert!(remote.get("headers").is_none());
+
+        // Bare url, no type -> inferred http.
+        let inferred = claude_mcp_server_entry("h", "user", &json!({ "url": "https://x" }));
+        assert_eq!(inferred["transport"], "http");
+    }
+
+    #[tokio::test]
+    async fn collects_project_mcp_servers_from_dot_mcp_json() {
+        let cwd = scratch_dir("mcp");
+        std::fs::write(
+            cwd.join(".mcp.json"),
+            json!({
+                "mcpServers": {
+                    "beta": { "command": "b" },
+                    "alpha": { "type": "http", "url": "https://a" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let servers = claude_collect_mcp_servers(&cwd).await;
+        assert_eq!(servers.len(), 2);
+        // Deterministic sort by name -> alpha before beta.
+        assert_eq!(servers[0]["name"], "alpha");
+        assert_eq!(servers[0]["scope"], "project");
+        assert_eq!(servers[0]["transport"], "http");
+        assert_eq!(servers[1]["name"], "beta");
+        assert_eq!(servers[1]["transport"], "stdio");
+
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[tokio::test]
+    async fn missing_config_yields_empty_mcp_servers() {
+        // A cwd with no config files contributes nothing and never errors.
+        let cwd = scratch_dir("mcp-empty");
+        let servers = claude_collect_mcp_servers(&cwd).await;
+        assert!(servers.is_empty());
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn parses_skill_frontmatter() {
+        let md = "---\nname: My Skill\ndescription: \"Does a thing\"\nother: ignored\n---\nbody\n";
+        let (name, description) = claude_parse_skill_frontmatter(md);
+        assert_eq!(name.as_deref(), Some("My Skill"));
+        assert_eq!(description.as_deref(), Some("Does a thing"));
+
+        // No frontmatter fence -> nothing parsed.
+        let (none_name, none_desc) = claude_parse_skill_frontmatter("no frontmatter here");
+        assert!(none_name.is_none());
+        assert!(none_desc.is_none());
+    }
+
+    #[tokio::test]
+    async fn collects_project_skills_with_frontmatter_and_dirname_fallback() {
+        let cwd = scratch_dir("skills");
+        let skills_root = cwd.join(".claude").join("skills");
+
+        // Skill with frontmatter name/description.
+        let documented = skills_root.join("documented");
+        std::fs::create_dir_all(&documented).unwrap();
+        std::fs::write(
+            documented.join("SKILL.md"),
+            "---\nname: Documented\ndescription: A documented skill\n---\n",
+        )
+        .unwrap();
+
+        // Skill without a name in frontmatter -> falls back to dir name.
+        let bare = skills_root.join("bare-skill");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(bare.join("SKILL.md"), "no frontmatter").unwrap();
+
+        // Directory without SKILL.md -> ignored.
+        std::fs::create_dir_all(skills_root.join("not-a-skill")).unwrap();
+
+        let skills = claude_collect_skills(&cwd).await;
+        let names: Vec<&str> = skills
+            .iter()
+            .map(|skill| skill["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"bare-skill"));
+        assert!(names.contains(&"Documented"));
+        assert!(!names.contains(&"not-a-skill"));
+
+        let documented_entry = skills
+            .iter()
+            .find(|skill| skill["name"] == "Documented")
+            .unwrap();
+        assert_eq!(documented_entry["scope"], "project");
+        assert_eq!(documented_entry["description"], "A documented skill");
+
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+}
+
+struct ClaudeSessionScanRecord {
+    session_id: String,
+    title: Option<String>,
+    updated_at_sec: u64,
+    message_count: u64,
+}
+
+struct ClaudeSessionFileParse {
+    title: Option<String>,
+    updated_at_sec: u64,
+    messages: Vec<Value>,
+}
+
+/// Scan claude's per-cwd projects dir for `*.jsonl` session files. Robust:
+/// ignores unparseable files, returns empty when the dir is missing, never
+/// panics.
+async fn claude_scan_session_files(root: &Path, _workdir: &Path) -> Vec<ClaudeSessionScanRecord> {
+    let mut records = Vec::new();
+    let Ok(mut entries) = fs::read_dir(root).await else {
+        return records;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(session_id) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        // Skip a file we cannot read rather than dropping a misleading
+        // zero-message entry into the list.
+        let Ok(parsed) = claude_read_session_file(&path).await else {
+            continue;
+        };
+        let message_count = parsed.messages.len() as u64;
+        records.push(ClaudeSessionScanRecord {
+            session_id,
+            title: parsed.title,
+            updated_at_sec: parsed.updated_at_sec,
+            message_count,
+        });
+    }
+    records
+}
+
+/// Read and parse a claude session JSONL file: title (from a `summary` line if
+/// present, else the first user message text), file mtime, and the raw records.
+/// Robust to junk lines; never panics. Returns `Err` on an I/O read failure so
+/// callers can distinguish "unreadable" from "genuinely empty" — `thread/read`
+/// surfaces the error instead of rendering an empty transcript, while the
+/// thread/list scan skips the file.
+async fn claude_read_session_file(path: &Path) -> Result<ClaudeSessionFileParse, std::io::Error> {
+    let contents = fs::read_to_string(path).await?;
+    let mtime_sec = fs::metadata(path)
+        .await
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+
+    let mut summary_title = None;
+    let mut first_user_text = None;
+    let mut messages = Vec::new();
+
+    for line in contents.lines() {
+        let trimmed = line.trim_end_matches('\r').trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("summary") => {
+                if summary_title.is_none() {
+                    summary_title = read_string(value.get("summary"));
+                }
+            }
+            Some("user") => {
+                if first_user_text.is_none() {
+                    first_user_text = claude_message_text(value.get("message"));
+                }
+                messages.push(value);
+            }
+            _ => {
+                messages.push(value);
+            }
+        }
+    }
+
+    let title = summary_title.or(first_user_text);
+    Ok(ClaudeSessionFileParse {
+        title,
+        updated_at_sec: mtime_sec,
+        messages,
+    })
+}
+
+/// Extract plain text from a claude `message` field whose `content` is either a
+/// string or an array of content blocks.
+fn claude_message_text(message: Option<&Value>) -> Option<String> {
+    let content = message.and_then(|message| message.get("content"))?;
+    if let Some(text) = content.as_str() {
+        let trimmed = text.trim();
+        return if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+    let array = content.as_array()?;
+    let mut parts = Vec::new();
+    for block in array {
+        if block.get("type").and_then(Value::as_str) == Some("text") {
+            if let Some(text) = read_string(block.get("text")) {
+                parts.push(text);
+            }
+        }
+    }
+    let joined = parts.join("\n");
+    let trimmed = joined.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Project raw claude `.jsonl` records into the mobile transcript turn shape:
+/// `[{ id, status, items: [...] }]`, mirroring `opencode_messages_to_turns`.
+///
+/// The mobile renderer (`chatMapping.ts::mapMessages`) only renders
+/// `turns[].items[]` whose `type` it recognizes (`userMessage`/`agentMessage`/
+/// `reasoning`/tool types). Raw claude records have no `items` array and use
+/// `type: "user"/"assistant"/...`, so they must be rewritten here.
+///
+/// Grouping: each `type == "user"` record begins a new turn (with a
+/// `userMessage` item); subsequent `type == "assistant"` records append their
+/// content blocks (text -> `agentMessage`, thinking -> `reasoning`,
+/// tool_use -> `toolCall`) to the current turn. All other record types
+/// (`summary`, `system`, `queue-operation`, `attachment`, `ai-title`, ...) are
+/// skipped so they never become turns or items.
+///
+/// Item field shapes match `opencode_*` field-for-field: `userMessage` carries
+/// `content: [{type:"text",text}]`; `agentMessage`/`reasoning` carry a flat
+/// `text` field (both forms are accepted by the renderer).
+fn claude_messages_to_turns(session_id: &str, messages: &[Value]) -> Vec<Value> {
+    let mut turns: Vec<Value> = Vec::new();
+    // Running content-block index per claude `message.id`. claude persists each
+    // block of one logical assistant message as its own single-block record, so
+    // this recovers the true API content-block index (matching the live stream's
+    // `content_block_delta` index) to keep thread/read item ids byte-identical to
+    // the streamed ones.
+    let mut block_index_by_message: HashMap<String, usize> = HashMap::new();
+
+    for (index, record) in messages.iter().enumerate() {
+        let record_type = record.get("type").and_then(Value::as_str);
+        match record_type {
+            Some("user") => {
+                let Some(text) = claude_message_text(record.get("message"))
+                    .filter(|text| !text.trim().is_empty())
+                else {
+                    // Skip user records with no renderable text (e.g. tool_result
+                    // only) so we don't emit an empty turn.
+                    continue;
+                };
+                let turn_id = read_string(record.get("uuid"))
+                    .unwrap_or_else(|| format!("{session_id}:{index}"));
+                turns.push(json!({
+                    "id": turn_id.clone(),
+                    "status": "completed",
+                    "items": [
+                        {
+                            "type": "userMessage",
+                            "id": turn_id,
+                            "content": [{ "type": "text", "text": text }],
+                        }
+                    ],
+                }));
+            }
+            Some("assistant") => {
+                let message_id = record
+                    .get("message")
+                    .and_then(|message| read_string(message.get("id")));
+                let base = message_id
+                    .as_ref()
+                    .map(|id| *block_index_by_message.get(id).unwrap_or(&0))
+                    .unwrap_or(0);
+                let (items, next_base) =
+                    claude_assistant_record_items(session_id, index, record, base);
+                if let Some(id) = message_id {
+                    block_index_by_message.insert(id, next_base);
+                }
+                if items.is_empty() {
+                    continue;
+                }
+                // Append to the current (last) turn, creating one if a stray
+                // assistant record arrives before any user record.
+                if turns.is_empty() {
+                    turns.push(json!({
+                        "id": format!("{session_id}:{index}"),
+                        "status": "completed",
+                        "items": [],
+                    }));
+                }
+                if let Some(turn_items) = turns
+                    .last_mut()
+                    .and_then(|turn| turn.get_mut("items"))
+                    .and_then(Value::as_array_mut)
+                {
+                    turn_items.extend(items);
+                }
+            }
+            // summary / system / queue-operation / attachment / ai-title /
+            // last-prompt / model_change / anything else: never a turn or item.
+            _ => {}
+        }
+    }
+
+    turns
+}
+
+/// Derive the stable transcript item id for one claude assistant content block.
+/// This is the SINGLE source of truth shared by the live stream
+/// (`ClaudeCodeBackend::handle_assistant` / `handle_stream_event`) and the
+/// thread/read reconstruction (`claude_assistant_record_items`), so a streamed
+/// bubble and the reloaded bubble for the same block collapse into one item
+/// instead of rendering twice.
+///
+/// - `tool_use` blocks carry their own `toolu_…` id, which is identical in both
+///   paths, so it is always preferred when present.
+/// - text / thinking blocks use `<message_id>:<block_index>`, where
+///   `block_index` is the block's position within its claude message
+///   (`message.id`). claude persists each block as its own single-block
+///   `assistant` record, so the reader reconstructs this index with a
+///   per-`message_id` running counter that matches the API `index` the live
+///   `content_block_delta` events carry.
+/// - Only when claude omits a `message.id` does this fall back to a
+///   session/record-scoped id (both paths fall back identically given the same
+///   record, so they still match).
+fn claude_block_item_id(
+    session_id: &str,
+    record_index: usize,
+    block: &Value,
+    message_id: Option<&str>,
+    block_index: usize,
+) -> String {
+    read_string(block.get("id"))
+        .or_else(|| message_id.map(|id| format!("{id}:{block_index}")))
+        .unwrap_or_else(|| format!("{session_id}:{record_index}:{block_index}"))
+}
+
+/// Live-delta variant of `claude_block_item_id` for the streaming path, where the
+/// raw block `Value` (and thus a `tool_use` `toolu_…` id) is not in hand — only
+/// the captured `message.id` and the API content-block `index`. text/thinking
+/// blocks always take the `<message_id>:<block_index>` branch of
+/// `claude_block_item_id`, so this stays byte-identical for them. (tool deltas
+/// are not streamed, so the `toolu_…` branch never applies here.) When no
+/// `message.id` was captured yet, both paths fall back to the same
+/// session/record-scoped id (`record_index` 0 here mirrors `handle_assistant`).
+fn claude_live_block_item_id(
+    session_id: &str,
+    message_id: Option<&str>,
+    block_index: usize,
+) -> String {
+    claude_block_item_id(session_id, 0, &Value::Null, message_id, block_index)
+}
+
+/// Build the transcript items for a single claude `assistant` record. The
+/// record's `message.content` is an array of blocks; text -> `agentMessage`,
+/// thinking -> `reasoning` (skipped when empty/redacted), tool_use -> `toolCall`.
+///
+/// `block_index_base` is the running content-block index for this record's
+/// `message.id` (claude splits one logical message across several single-block
+/// records, so each record's own `enumerate()` always starts at 0; the caller
+/// threads a per-`message_id` counter to recover the true API index). The
+/// updated counter (base + blocks consumed) is returned so the caller can
+/// advance it for the next record sharing the same `message_id`.
+fn claude_assistant_record_items(
+    session_id: &str,
+    record_index: usize,
+    record: &Value,
+    block_index_base: usize,
+) -> (Vec<Value>, usize) {
+    let Some(content) = record
+        .get("message")
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_array)
+    else {
+        return (Vec::new(), block_index_base);
+    };
+    let message_id = record
+        .get("message")
+        .and_then(|message| read_string(message.get("id")));
+
+    let mut items = Vec::new();
+    for (offset, block) in content.iter().enumerate() {
+        let block_index = block_index_base + offset;
+        let block_type = block.get("type").and_then(Value::as_str);
+        let item_id = claude_block_item_id(
+            session_id,
+            record_index,
+            block,
+            message_id.as_deref(),
+            block_index,
+        );
+        match block_type {
+            Some("text") => {
+                if let Some(text) =
+                    read_string(block.get("text")).filter(|text| !text.trim().is_empty())
+                {
+                    items.push(json!({
+                        "type": "agentMessage",
+                        "id": item_id,
+                        "text": text,
+                    }));
+                }
+            }
+            Some("thinking") => {
+                // claude often redacts thinking text; skip when empty.
+                if let Some(text) =
+                    read_string(block.get("thinking")).filter(|text| !text.trim().is_empty())
+                {
+                    items.push(json!({
+                        "type": "reasoning",
+                        "id": item_id,
+                        "text": text,
+                    }));
+                }
+            }
+            Some("tool_use") => {
+                let tool_name = read_string(block.get("name")).unwrap_or_default();
+                items.push(json!({
+                    "type": "toolCall",
+                    "id": item_id,
+                    "toolName": tool_name.clone(),
+                    "name": tool_name,
+                    "args": block.get("input").cloned().unwrap_or(Value::Null),
+                    "status": "completed",
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    (items, block_index_base + content.len())
+}
+
+/// Flatten the bridge's `turn/start` input array into a single prompt string
+/// (mirrors pi's flattening).
+fn claude_prompt_text_from_turn_input(input: Option<&Value>) -> String {
+    let Some(items) = input.and_then(Value::as_array) else {
+        return input
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+    };
+    let mut parts = Vec::new();
+    for item in items {
+        if let Some(text) = item.as_str() {
+            parts.push(text.to_string());
+            continue;
+        }
+        if let Some(object) = item.as_object() {
+            if let Some(text) = read_string(object.get("text")) {
+                parts.push(text);
+            }
+        }
+    }
+    parts.join("\n")
+}
+
+/// Produce a human-readable one-line summary of a tool's input for the approval
+/// card: bash -> command, edit/write -> path, else compact JSON.
+fn claude_describe_tool_input(tool_name: &str, input: &Value) -> Option<String> {
+    let lowered = tool_name.to_lowercase();
+    if lowered.contains("bash") || lowered.contains("shell") || lowered.contains("exec") {
+        if let Some(command) = read_string(input.get("command")) {
+            return Some(command);
+        }
+    }
+    if lowered.contains("edit")
+        || lowered.contains("write")
+        || lowered.contains("read")
+        || lowered.contains("multiedit")
+    {
+        if let Some(path) =
+            read_string(input.get("file_path")).or_else(|| read_string(input.get("path")))
+        {
+            return Some(path);
+        }
+    }
+    if input.is_null() {
+        return None;
+    }
+    let rendered = serde_json::to_string(input).unwrap_or_default();
+    if rendered.trim().is_empty() || rendered == "{}" {
+        None
+    } else {
+        Some(rendered)
+    }
+}
+
+/// Generate a RFC 4122 v4-shaped UUID string using the OS clock + a process
+/// counter as entropy (no `uuid` crate dependency). Sufficient for session ids.
+fn generate_uuid_v4() -> String {
+    use std::sync::atomic::AtomicU64 as Counter;
+    static COUNTER: Counter = Counter::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed) as u128;
+    let pid = std::process::id() as u128;
+    // Mix the sources into 128 bits via a splitmix64-style scramble.
+    let mut hi = (nanos ^ (pid.wrapping_mul(0x9E3779B97F4A7C15))) as u64;
+    let mut lo = ((nanos >> 64) ^ count.wrapping_mul(0xD1B54A32D192ED03)) as u64;
+    hi = splitmix64(hi ^ nanos as u64);
+    lo = splitmix64(lo ^ (count as u64));
+    let bytes = [hi.to_be_bytes(), lo.to_be_bytes()].concat();
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&bytes);
+    // Set version (4) and variant (RFC 4122) bits.
+    b[6] = (b[6] & 0x0F) | 0x40;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+        b[14], b[15]
+    )
+}
+
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E3779B97F4A7C15);
+    let mut z = x;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    z ^ (z >> 31)
+}
+
+fn now_unix_sec() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn pi_extension_path(config: &Arc<BridgeConfig>) -> Result<PathBuf, String> {
+    // The bundled shim lives next to the bridge sources at
+    // services/rust-bridge/pi-extensions/clawdex-approval.ts. Resolve it from
+    // the crate manifest dir so it works regardless of cwd.
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let path = PathBuf::from(manifest_dir)
+        .join("pi-extensions")
+        .join("clawdex-approval.ts");
+    if path.exists() {
+        return Ok(path);
+    }
+    // Fallback: relative to the configured workdir.
+    let fallback = config
+        .workdir
+        .join("services/rust-bridge/pi-extensions/clawdex-approval.ts");
+    if fallback.exists() {
+        return Ok(fallback);
+    }
+    Err(format!(
+        "pi approval extension not found at {} (or workdir fallback)",
+        path.to_string_lossy()
+    ))
+}
+
+/// Encode a cwd into pi's per-cwd session subdir name, mirroring pi's JS:
+///   const safePath = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+/// i.e. strip a single leading `/` or `\`, replace each of `/ \ :` with `-`,
+/// then wrap in leading + trailing `--`.
+fn pi_encode_cwd_subdir(cwd: &str) -> String {
+    let without_leading = cwd
+        .strip_prefix('/')
+        .or_else(|| cwd.strip_prefix('\\'))
+        .unwrap_or(cwd);
+    let replaced: String = without_leading
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' => '-',
+            other => other,
+        })
+        .collect();
+    format!("--{replaced}--")
+}
+
+/// Base session dir (replaces `~/.pi/agent/sessions` when PI_SESSION_DIR is set).
+fn resolve_pi_session_base(config: &Arc<BridgeConfig>) -> PathBuf {
+    if let Some(dir) = config.pi_session_dir.as_deref() {
+        return PathBuf::from(dir);
+    }
+    let home = read_non_empty_env("HOME")
+        .or_else(|| read_non_empty_env("USERPROFILE"))
+        .unwrap_or_else(|| ".".to_string());
+    PathBuf::from(home)
+        .join(".pi")
+        .join("agent")
+        .join("sessions")
+}
+
+fn resolve_pi_session_root(config: &Arc<BridgeConfig>) -> PathBuf {
+    let base = resolve_pi_session_base(config);
+    // pi stores per-cwd sessions under an encoded subdir; the cwd must be
+    // canonicalized first (macOS `/tmp` -> `/private/tmp`, etc).
+    let canonical =
+        std::fs::canonicalize(&config.workdir).unwrap_or_else(|_| config.workdir.clone());
+    let encoded = pi_encode_cwd_subdir(&canonical.to_string_lossy());
+    base.join(encoded)
+}
+
+#[cfg(test)]
+mod pi_cwd_encoding_tests {
+    use super::pi_encode_cwd_subdir;
+
+    #[test]
+    fn encodes_cwd_into_pi_session_subdir() {
+        // Mirrors pi's JS:
+        //   `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`
+        assert_eq!(
+            pi_encode_cwd_subdir("/private/tmp/foo"),
+            "--private-tmp-foo--"
+        );
+        // Only a single leading separator is stripped.
+        assert_eq!(pi_encode_cwd_subdir("//a/b"), "---a-b--");
+        // Backslash and colon are also replaced; leading backslash stripped once.
+        assert_eq!(pi_encode_cwd_subdir("\\C:\\Users\\x"), "--C--Users-x--");
+        // No leading separator: nothing stripped, separators still replaced.
+        assert_eq!(pi_encode_cwd_subdir("a/b:c"), "--a-b-c--");
+    }
+}
+
+struct PiSessionScanRecord {
+    session_id: String,
+    file: PathBuf,
+    name: Option<String>,
+    cwd: Option<String>,
+    parent_session: Option<String>,
+    created_at_sec: u64,
+    updated_at_sec: u64,
+}
+
+struct PiSessionFileParse {
+    /// Session id from the `session` header record (the file's uuid).
+    session_id: Option<String>,
+    name: Option<String>,
+    cwd: Option<String>,
+    parent_session: Option<String>,
+    created_at_sec: u64,
+    updated_at_sec: u64,
+    messages: Vec<Value>,
+}
+
+/// Scan pi's session directory for JSONL session files whose cwd matches this
+/// bridge's workdir. Robust: ignores unparseable files, never panics.
+async fn pi_scan_session_files(root: &Path, workdir: &Path) -> Vec<PiSessionScanRecord> {
+    let mut records = Vec::new();
+    if !root.is_dir() {
+        return records;
+    }
+    let workdir_canonical = fs::canonicalize(workdir)
+        .await
+        .unwrap_or_else(|_| workdir.to_path_buf());
+
+    // Sessions live under per-cwd subdirs; walk one level of subdirs plus the
+    // root itself for *.jsonl files.
+    let mut dirs_to_scan = vec![root.to_path_buf()];
+    if let Ok(mut entries) = fs::read_dir(root).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs_to_scan.push(path);
+            }
+        }
+    }
+
+    for dir in dirs_to_scan {
+        let Ok(mut entries) = fs::read_dir(&dir).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(parsed) = pi_read_session_file(&path).await else {
+                continue;
+            };
+            // Filter to this workdir when the header carries a cwd.
+            if let Some(cwd) = parsed.cwd.as_deref() {
+                let cwd_canonical = fs::canonicalize(cwd)
+                    .await
+                    .unwrap_or_else(|_| PathBuf::from(cwd));
+                if cwd_canonical != workdir_canonical {
+                    continue;
+                }
+            }
+            // Reuse the session id captured by the parse above instead of reading
+            // and reparsing the whole file a second time.
+            let Some(session_id) = parsed.session_id.clone() else {
+                continue;
+            };
+            records.push(PiSessionScanRecord {
+                session_id,
+                file: path,
+                name: parsed.name,
+                cwd: parsed.cwd,
+                parent_session: parsed.parent_session,
+                created_at_sec: parsed.created_at_sec,
+                updated_at_sec: parsed.updated_at_sec,
+            });
+        }
+    }
+
+    records
+}
+
+/// Read and parse a pi session JSONL file: header (cwd/parent/created), the
+/// latest session_info name, file mtime, and message records. Robust to junk.
+async fn pi_read_session_file(path: &Path) -> Result<PiSessionFileParse, std::io::Error> {
+    let contents = fs::read_to_string(path).await?;
+    let mtime_sec = fs::metadata(path)
+        .await
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+
+    let mut session_id = None;
+    let mut name = None;
+    let mut cwd = None;
+    let mut parent_session = None;
+    let mut created_at_sec = 0u64;
+    let mut messages = Vec::new();
+
+    for line in contents.lines() {
+        let trimmed = line.trim_end_matches('\r').trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        match value.get("type").and_then(Value::as_str) {
+            Some("session") => {
+                session_id = read_string(value.get("id")).or(session_id);
+                cwd = read_string(value.get("cwd")).or(cwd);
+                parent_session = read_string(value.get("parentSession")).or(parent_session);
+                if let Some(ts) = read_string(value.get("timestamp")) {
+                    created_at_sec = parse_iso_to_unix_sec(&ts).unwrap_or(created_at_sec);
+                }
+            }
+            Some("session_info") => {
+                if let Some(value_name) = read_string(value.get("name")) {
+                    name = Some(value_name);
+                }
+            }
+            _ => {
+                messages.push(value);
+            }
+        }
+    }
+
+    let updated_at_sec = mtime_sec.max(created_at_sec);
+    if created_at_sec == 0 {
+        created_at_sec = updated_at_sec;
+    }
+
+    Ok(PiSessionFileParse {
+        session_id,
+        name,
+        cwd,
+        parent_session,
+        created_at_sec,
+        updated_at_sec,
+        messages,
+    })
+}
+
+fn parse_iso_to_unix_sec(value: &str) -> Option<u64> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|dt| dt.timestamp().max(0) as u64)
+}
+
+/// Concatenate the `text` blocks of a pi `message.content` array into a single
+/// string (used for user prompts and tool-result output, both of which pi
+/// persists as `content:[{type:"text", text}]`).
+fn pi_message_text(message: &Value) -> String {
+    let Some(blocks) = message.get("content").and_then(Value::as_array) else {
+        return String::new();
+    };
+    blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| read_string(block.get("text")))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// Project pi's persisted JSONL records into the mobile transcript turn shape
+/// `[{ id, status, items: [...] }]`, mirroring `claude_messages_to_turns` /
+/// `opencode_messages_to_turns`. Without this, `read_thread` would hand the
+/// mobile client raw pi records, whose `turn.items` is undefined, so reopening
+/// any pi thread renders every historical message blank.
+///
+/// `records` is what `pi_read_session_file` collected (every line except the
+/// `session` header and `session_info`). Only `type:"message"` records map to
+/// transcript content; bookkeeping records (thinking_level_change, model_change,
+/// …) are ignored. `message.role` drives the shape:
+///   * `user`       -> a new turn whose single item is a `userMessage`.
+///   * `assistant`  -> `text` -> `agentMessage`, `thinking` -> `reasoning`,
+///                     `toolCall` -> `toolCall`, appended to the current turn.
+///   * `toolResult` -> patches the matching `toolCall` item's status/result.
+fn pi_messages_to_turns(session_id: &str, records: &[Value]) -> Vec<Value> {
+    let mut turns: Vec<Value> = Vec::new();
+    // toolCall id -> (turn index, item index) so a later `toolResult` record can
+    // attach its output to the `toolCall` item emitted by the assistant record.
+    let mut tool_item_index: HashMap<String, (usize, usize)> = HashMap::new();
+
+    for (index, record) in records.iter().enumerate() {
+        if record.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(message) = record.get("message") else {
+            continue;
+        };
+        let record_id =
+            read_string(record.get("id")).unwrap_or_else(|| format!("{session_id}:{index}"));
+
+        match message.get("role").and_then(Value::as_str) {
+            Some("user") => {
+                let text = pi_message_text(message);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                turns.push(json!({
+                    "id": record_id.clone(),
+                    "status": "completed",
+                    "items": [
+                        {
+                            "type": "userMessage",
+                            "id": record_id,
+                            "content": [{ "type": "text", "text": text }],
+                        }
+                    ],
+                }));
+            }
+            Some("assistant") => {
+                let Some(content) = message.get("content").and_then(Value::as_array) else {
+                    continue;
+                };
+                // Append to the current turn, creating one if a stray assistant
+                // record arrives before any user record.
+                if turns.is_empty() {
+                    turns.push(json!({
+                        "id": format!("{session_id}:{index}"),
+                        "status": "completed",
+                        "items": [],
+                    }));
+                }
+                let turn_index = turns.len() - 1;
+                let Some(items) = turns[turn_index]
+                    .get_mut("items")
+                    .and_then(Value::as_array_mut)
+                else {
+                    continue;
+                };
+                for (offset, block) in content.iter().enumerate() {
+                    let item_id = format!("{record_id}:{offset}");
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if let Some(text) =
+                                read_string(block.get("text")).filter(|t| !t.trim().is_empty())
+                            {
+                                items.push(json!({
+                                    "type": "agentMessage",
+                                    "id": item_id,
+                                    "text": text,
+                                }));
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(text) = read_string(block.get("text"))
+                                .or_else(|| read_string(block.get("thinking")))
+                                .filter(|t| !t.trim().is_empty())
+                            {
+                                items.push(json!({
+                                    "type": "reasoning",
+                                    "id": item_id,
+                                    "text": text,
+                                }));
+                            }
+                        }
+                        Some("toolCall") => {
+                            let tool_name = read_string(block.get("name")).unwrap_or_default();
+                            let tool_id =
+                                read_string(block.get("id")).unwrap_or_else(|| item_id.clone());
+                            tool_item_index.insert(tool_id.clone(), (turn_index, items.len()));
+                            items.push(json!({
+                                "type": "toolCall",
+                                "id": tool_id,
+                                "toolName": tool_name.clone(),
+                                "name": tool_name,
+                                "args": block.get("arguments").cloned().unwrap_or(Value::Null),
+                                "status": "completed",
+                            }));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("toolResult") => {
+                let Some(tool_call_id) = read_string(message.get("toolCallId")) else {
+                    continue;
+                };
+                let Some(&(turn_index, item_index)) = tool_item_index.get(&tool_call_id) else {
+                    continue;
+                };
+                let is_error = read_bool(message.get("isError")).unwrap_or(false);
+                let result_text = pi_message_text(message);
+                if let Some(item) = turns
+                    .get_mut(turn_index)
+                    .and_then(|turn| turn.get_mut("items"))
+                    .and_then(Value::as_array_mut)
+                    .and_then(|items| items.get_mut(item_index))
+                {
+                    item["status"] = json!(if is_error { "failed" } else { "completed" });
+                    if !result_text.is_empty() {
+                        item["result"] = json!(result_text);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    turns
+}
+
+/// Flatten the bridge's `turn/start` input array into a single prompt string.
+fn pi_prompt_text_from_turn_input(input: Option<&Value>) -> String {
+    let Some(items) = input.and_then(Value::as_array) else {
+        // Allow a bare string input too.
+        return input
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default();
+    };
+    let mut parts = Vec::new();
+    for item in items {
+        if let Some(text) = item.as_str() {
+            parts.push(text.to_string());
+            continue;
+        }
+        if let Some(object) = item.as_object() {
+            if let Some(text) = read_string(object.get("text")) {
+                parts.push(text);
+            }
+        }
+    }
+    parts.join("\n")
+}
+
+fn pi_check_response_success(response: &Value, command: &str) -> Result<(), String> {
+    if response.get("success").and_then(Value::as_bool) == Some(false) {
+        let error = read_string(response.get("error"))
+            .unwrap_or_else(|| format!("pi {command} command failed"));
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -6753,6 +13066,31 @@ struct TerminalExecResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TerminalExecStreamRequest {
+    command: String,
+    cwd: Option<String>,
+    timeout_ms: Option<u64>,
+    /// Optional caller-supplied id used to correlate the
+    /// `bridge/terminal/output` / `bridge/terminal/exit` notifications with this
+    /// request. A unique id is generated when omitted (also echoed in the RPC
+    /// result so the caller can subscribe before the first chunk).
+    exec_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalExecStreamResponse {
+    exec_id: String,
+    command: String,
+    cwd: String,
+    code: Option<i32>,
+    timed_out: bool,
+    truncated: bool,
+    duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BridgeUpdateStartRequest {
     version: Option<String>,
 }
@@ -6900,6 +13238,35 @@ struct GitPushResponse {
     cwd: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GitPullResponse {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    pulled: bool,
+    cwd: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GitFetchResponse {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    fetched: bool,
+    cwd: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitRestoreResponse {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    restored: bool,
+    path: String,
+    cwd: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GitQueryRequest {
@@ -6930,6 +13297,31 @@ struct GitHubAuthInstallResponse {
     scopes: Vec<String>,
     credential_file: String,
     grants_installed: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitPullRequestRequest {
+    cwd: Option<String>,
+    title: Option<String>,
+    body: Option<String>,
+    base: Option<String>,
+    draft: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitPullRequestResponse {
+    url: String,
+    number: u64,
+    title: String,
+    state: String,
+    draft: bool,
+    head: String,
+    base: String,
+    owner: String,
+    repo: String,
+    cwd: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -7436,6 +13828,12 @@ async fn main() {
     let push = PushService::load(&config.workdir, project_label).await;
     push.spawn_event_loop(&hub);
 
+    // Recurring agent runs (routines): load persisted schedules and start the
+    // resilient trigger loop. Loading never blocks startup (missing/corrupt file
+    // falls back to an empty store) and the loop is detached.
+    let schedule = ScheduleService::load(&config.workdir, backend.clone(), hub.clone()).await;
+    schedule.spawn_trigger_loop();
+
     let state = Arc::new(AppState {
         config: config.clone(),
         started_at: Instant::now(),
@@ -7448,6 +13846,7 @@ async fn main() {
         updater,
         preview,
         push,
+        schedule,
     });
 
     let app = Router::new()
@@ -8293,6 +14692,21 @@ async fn handle_client_message(client_id: u64, text: String, state: &Arc<AppStat
         return;
     }
 
+    if method.starts_with("schedule/") {
+        match handle_schedule_method(method, params, state).await {
+            Ok(result) => {
+                state
+                    .hub
+                    .send_json(client_id, json!({ "id": id, "result": result }))
+                    .await;
+            }
+            Err(error) => {
+                send_rpc_error(state, client_id, id, error.code, &error.message, error.data).await;
+            }
+        }
+        return;
+    }
+
     if !is_forwarded_method(method) {
         send_rpc_error(
             state,
@@ -8609,6 +15023,71 @@ async fn handle_bridge_method(
 
             Ok(result_value)
         }
+        "bridge/terminal/exec/stream" => {
+            let request: TerminalExecStreamRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            // Correlation id: use the caller's if supplied, otherwise mint a
+            // unique one from the hub's monotonic event counter so every chunk /
+            // exit notification can be matched back to this exec.
+            let exec_id = match request.exec_id.as_deref().map(str::trim) {
+                Some(value) if !value.is_empty() => value.to_string(),
+                _ => format!("term-{}", state.hub.next_terminal_exec_seq()),
+            };
+
+            let exec_request = TerminalExecRequest {
+                command: request.command,
+                cwd: request.cwd,
+                timeout_ms: request.timeout_ms,
+            };
+
+            let hub = state.hub.clone();
+            let chunk_exec_id = exec_id.clone();
+            let result = state
+                .terminal
+                .execute_shell_streaming(exec_request, move |chunk| {
+                    let hub = hub.clone();
+                    let exec_id = chunk_exec_id.clone();
+                    async move {
+                        hub.broadcast_notification(
+                            "bridge/terminal/output",
+                            json!({
+                                "execId": exec_id,
+                                "stream": chunk.stream,
+                                "chunk": chunk.chunk,
+                            }),
+                        )
+                        .await;
+                    }
+                })
+                .await?;
+
+            state
+                .hub
+                .broadcast_notification(
+                    "bridge/terminal/exit",
+                    json!({
+                        "execId": exec_id,
+                        "code": result.code,
+                        "timedOut": result.timed_out,
+                        "truncated": result.truncated,
+                        "durationMs": result.duration_ms,
+                    }),
+                )
+                .await;
+
+            let response = TerminalExecStreamResponse {
+                exec_id,
+                command: result.command,
+                cwd: result.cwd,
+                code: result.code,
+                timed_out: result.timed_out,
+                truncated: result.truncated,
+                duration_ms: result.duration_ms,
+            };
+            serde_json::to_value(response).map_err(|error| BridgeError::server(&error.to_string()))
+        }
         "bridge/github/auth/install" => {
             let request: GitHubAuthInstallRequest =
                 serde_json::from_value(params.unwrap_or_else(|| json!({})))
@@ -8851,6 +15330,85 @@ async fn handle_bridge_method(
 
             Ok(push_value)
         }
+        "bridge/git/pr" => {
+            let request: GitPullRequestRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let pull_request = open_github_pull_request(state, request).await?;
+            serde_json::to_value(pull_request)
+                .map_err(|error| BridgeError::server(&error.to_string()))
+        }
+        "bridge/git/pull" => {
+            let request: GitQueryRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let pull = git_pull_current_branch(state, request.cwd.as_deref()).await?;
+            let pull_value = serde_json::to_value(&pull)
+                .map_err(|error| BridgeError::server(&error.to_string()))?;
+
+            if pull.pulled {
+                if let Ok(status) = state.git.get_status(request.cwd.as_deref()).await {
+                    let status_value = serde_json::to_value(status)
+                        .map_err(|error| BridgeError::server(&error.to_string()))?;
+                    state
+                        .hub
+                        .broadcast_notification("bridge/git/updated", status_value)
+                        .await;
+                }
+            }
+
+            Ok(pull_value)
+        }
+        "bridge/git/fetch" => {
+            let request: GitQueryRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let fetch = git_fetch_all(state, request.cwd.as_deref()).await?;
+            let fetch_value = serde_json::to_value(&fetch)
+                .map_err(|error| BridgeError::server(&error.to_string()))?;
+
+            if fetch.fetched {
+                if let Ok(status) = state.git.get_status(request.cwd.as_deref()).await {
+                    let status_value = serde_json::to_value(status)
+                        .map_err(|error| BridgeError::server(&error.to_string()))?;
+                    state
+                        .hub
+                        .broadcast_notification("bridge/git/updated", status_value)
+                        .await;
+                }
+            }
+
+            Ok(fetch_value)
+        }
+        "bridge/git/restore" => {
+            let request: GitFileRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+            let GitFileRequest { path, cwd } = request;
+            if path.trim().is_empty() {
+                return Err(BridgeError::invalid_params("path must not be empty"));
+            }
+
+            let restored = git_restore_file(state, &path, cwd.as_deref()).await?;
+            let restored_value = serde_json::to_value(&restored)
+                .map_err(|error| BridgeError::server(&error.to_string()))?;
+
+            if restored.restored {
+                if let Ok(status) = state.git.get_status(cwd.as_deref()).await {
+                    let status_value = serde_json::to_value(status)
+                        .map_err(|error| BridgeError::server(&error.to_string()))?;
+                    state
+                        .hub
+                        .broadcast_notification("bridge/git/updated", status_value)
+                        .await;
+                }
+            }
+
+            Ok(restored_value)
+        }
         "bridge/approvals/list" => {
             let list = state.backend.list_pending_approvals().await;
             serde_json::to_value(list).map_err(|error| BridgeError::server(&error.to_string()))
@@ -8930,6 +15488,87 @@ async fn handle_bridge_method(
         }
         _ => Err(BridgeError::method_not_found(&format!(
             "Unknown bridge method: {method}"
+        ))),
+    }
+}
+
+/// CRUD + run-now RPCs for recurring agent runs. Mirrors the `bridge/*` handler
+/// shape: serde camelCase in/out, `BridgeError` for failures. Firing happens in
+/// the background trigger loop, not here.
+async fn handle_schedule_method(
+    method: &str,
+    params: Option<Value>,
+    state: &Arc<AppState>,
+) -> Result<Value, BridgeError> {
+    match method {
+        "schedule/list" => Ok(json!({ "schedules": state.schedule.list().await })),
+        "schedule/create" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let name = read_string(params.get("name")).unwrap_or_default();
+            // Conservative default: a schedule created without an explicit
+            // `enabled` flag is OFF, so it never fires until the user turns it on.
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let thread_id =
+                read_string(params.get("threadId")).filter(|value| !value.trim().is_empty());
+            let engine = read_string(params.get("engine")).filter(|value| !value.trim().is_empty());
+            let cwd = read_string(params.get("cwd")).filter(|value| !value.trim().is_empty());
+            let prompt = read_string(params.get("prompt"))
+                .ok_or_else(|| BridgeError::invalid_params("prompt is required"))?;
+            let cadence: ScheduleCadence = serde_json::from_value(
+                params
+                    .get("cadence")
+                    .cloned()
+                    .ok_or_else(|| BridgeError::invalid_params("cadence is required"))?,
+            )
+            .map_err(|error| BridgeError::invalid_params(&format!("invalid cadence: {error}")))?;
+            let schedule = state
+                .schedule
+                .create(name, enabled, thread_id, engine, cwd, prompt, cadence)
+                .await
+                .map_err(|error| BridgeError::invalid_params(&error))?;
+            serde_json::to_value(json!({ "schedule": schedule }))
+                .map_err(|error| BridgeError::server(&error.to_string()))
+        }
+        "schedule/update" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = read_string(params.get("id"))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| BridgeError::invalid_params("id is required"))?;
+            let schedule = state
+                .schedule
+                .update(&id, &params)
+                .await
+                .map_err(|error| BridgeError::invalid_params(&error))?;
+            serde_json::to_value(json!({ "schedule": schedule }))
+                .map_err(|error| BridgeError::server(&error.to_string()))
+        }
+        "schedule/delete" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = read_string(params.get("id"))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| BridgeError::invalid_params("id is required"))?;
+            let removed = state.schedule.delete(&id).await;
+            Ok(json!({ "ok": true, "removed": removed }))
+        }
+        "schedule/runNow" => {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = read_string(params.get("id"))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| BridgeError::invalid_params("id is required"))?;
+            state
+                .schedule
+                .run_now(&id)
+                .await
+                .map_err(|error| BridgeError::server(&error))
+        }
+        _ => Err(BridgeError::method_not_found(&format!(
+            "Unknown schedule method: {method}"
         ))),
     }
 }
@@ -12020,7 +18659,7 @@ fn parse_enabled_bridge_engines_csv(raw: &str) -> Result<Vec<BridgeRuntimeEngine
 
     if parsed.is_empty() {
         return Err(
-            "BRIDGE_ENABLED_ENGINES must include one or more of: codex, opencode, cursor"
+            "BRIDGE_ENABLED_ENGINES must include one or more of: codex, opencode, cursor, pi, claude"
                 .to_string(),
         );
     }
@@ -12050,6 +18689,12 @@ fn legacy_default_enabled_engines(
         BridgeRuntimeEngine::Cursor => {
             vec![BridgeRuntimeEngine::Cursor, BridgeRuntimeEngine::Codex]
         }
+        BridgeRuntimeEngine::Pi => {
+            vec![BridgeRuntimeEngine::Pi, BridgeRuntimeEngine::Codex]
+        }
+        BridgeRuntimeEngine::ClaudeCode => {
+            vec![BridgeRuntimeEngine::ClaudeCode, BridgeRuntimeEngine::Codex]
+        }
     }
 }
 
@@ -12059,6 +18704,19 @@ impl BridgeRuntimeEngine {
             Self::Codex => "codex",
             Self::Opencode => "opencode",
             Self::Cursor => "cursor",
+            Self::Pi => "pi",
+            Self::ClaudeCode => "claude",
+        }
+    }
+
+    /// Human-facing engine name, used in user-visible copy such as push bodies.
+    fn display_label(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Opencode => "OpenCode",
+            Self::Cursor => "Cursor",
+            Self::Pi => "pi",
+            Self::ClaudeCode => "Claude Code",
         }
     }
 }
@@ -12068,18 +18726,24 @@ fn parse_bridge_runtime_engine(value: &str) -> Option<BridgeRuntimeEngine> {
         "codex" => Some(BridgeRuntimeEngine::Codex),
         "opencode" => Some(BridgeRuntimeEngine::Opencode),
         "cursor" => Some(BridgeRuntimeEngine::Cursor),
+        "pi" => Some(BridgeRuntimeEngine::Pi),
+        "claude" | "claude-code" => Some(BridgeRuntimeEngine::ClaudeCode),
         _ => None,
     }
 }
 
 fn is_known_engine(value: &str) -> bool {
-    matches!(value, "codex" | "opencode" | "cursor")
+    matches!(value, "codex" | "opencode" | "cursor" | "pi" | "claude")
 }
 
 fn decode_engine_qualified_id(value: &str) -> String {
     let trimmed = value.trim();
     match trimmed.split_once(':') {
-        Some(("codex", raw)) | Some(("opencode", raw)) | Some(("cursor", raw))
+        Some(("codex", raw))
+        | Some(("opencode", raw))
+        | Some(("cursor", raw))
+        | Some(("pi", raw))
+        | Some(("claude", raw))
             if !raw.trim().is_empty() =>
         {
             raw.trim().to_string()
@@ -12267,6 +18931,15 @@ fn is_dual_engine_aggregate_method(method: &str) -> bool {
     matches!(method, "thread/list" | "thread/loaded/list")
 }
 
+/// ChatGPT account login is only implemented by the Codex app-server backend
+/// (it drives the OAuth/token exchange); pi and Claude Code have no login
+/// protocol and would `-32601` it. These methods also carry no threadId/engine
+/// to route on, so without this they fall back to the active engine — which can
+/// be pi/claude — and fail. Force them to Codex regardless of the active engine.
+fn is_codex_only_method(method: &str) -> bool {
+    matches!(method, "account/login/start" | "account/login/cancel")
+}
+
 fn route_engine_from_params(params: Option<&Value>) -> Option<BridgeRuntimeEngine> {
     let params = params?.as_object()?;
     let thread_id = read_string(
@@ -12279,7 +18952,7 @@ fn route_engine_from_params(params: Option<&Value>) -> Option<BridgeRuntimeEngin
             .or_else(|| params.get("parent_thread_id")),
     );
     if let Some(thread_id) = thread_id.as_deref() {
-        if let Some((engine, _)) = parse_engine_qualified_id(&thread_id) {
+        if let Some((engine, _)) = parse_engine_qualified_id(thread_id) {
             return Some(engine);
         }
     }
@@ -13393,6 +20066,14 @@ fn opencode_tool_part_item(
             "type": "fileChange",
             "status": status_for_item,
         });
+        // Surface the changed path so the app can label the entry, and the
+        // full unified diff so its inline diff viewer can render the patch.
+        if let Some(path) = opencode_tool_file_change_path(input, metadata) {
+            item["changes"] = json!([{ "path": path }]);
+        }
+        if let Some(diff) = opencode_tool_file_change_diff(input, metadata) {
+            item["diff"] = json!(diff);
+        }
         if !error.is_null() {
             item["error"] = error;
         }
@@ -13418,6 +20099,38 @@ fn opencode_tool_part_item(
         item["error"] = error;
     }
     Some(item)
+}
+
+/// Pull the target path out of an opencode write/edit/patch tool. The path lives
+/// on the tool `input` (`filePath`/`file_path`/`path`); some tools only stamp it
+/// into `metadata`, so fall back there.
+fn opencode_tool_file_change_path(
+    input: Option<&serde_json::Map<String, Value>>,
+    metadata: Option<&serde_json::Map<String, Value>>,
+) -> Option<String> {
+    let from = |map: Option<&serde_json::Map<String, Value>>| {
+        map.and_then(|map| {
+            read_string(map.get("filePath"))
+                .or_else(|| read_string(map.get("file_path")))
+                .or_else(|| read_string(map.get("path")))
+        })
+        .filter(|value| !value.trim().is_empty())
+    };
+    from(input).or_else(|| from(metadata))
+}
+
+/// Pull the unified-diff/patch body out of an opencode write/edit/patch tool.
+/// opencode emits the rendered patch on `metadata.diff` for edit/write/patch
+/// tools; `input.diff`/`input.patch` are accepted as fallbacks.
+fn opencode_tool_file_change_diff(
+    input: Option<&serde_json::Map<String, Value>>,
+    metadata: Option<&serde_json::Map<String, Value>>,
+) -> Option<String> {
+    metadata
+        .and_then(|metadata| read_string(metadata.get("diff")))
+        .or_else(|| input.and_then(|input| read_string(input.get("diff"))))
+        .or_else(|| input.and_then(|input| read_string(input.get("patch"))))
+        .filter(|value| !value.trim().is_empty())
 }
 
 fn opencode_tool_result_value(
@@ -14606,6 +21319,138 @@ mod tests {
         assert_eq!(token_suffix(""), "");
     }
 
+    fn test_schedule(id: &str, enabled: bool, next_run_at: u64) -> Schedule {
+        Schedule {
+            id: id.to_string(),
+            name: id.to_string(),
+            enabled,
+            thread_id: Some("codex:thr_1".to_string()),
+            engine: None,
+            cwd: None,
+            prompt: "do the thing".to_string(),
+            cadence: ScheduleCadence::Interval {
+                interval_secs: 3600,
+            },
+            last_run_at: None,
+            next_run_at,
+            created_at: "2026-06-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn interval_cadence_next_run_steps_forward_and_clamps_to_minimum() {
+        let cadence = ScheduleCadence::Interval {
+            interval_secs: 3600,
+        };
+        assert_eq!(cadence.next_run_after(1_000), 1_000 + 3600);
+
+        // Sub-minimum intervals are floored so they cannot become a hot loop.
+        let tiny = ScheduleCadence::Interval { interval_secs: 1 };
+        assert_eq!(
+            tiny.next_run_after(1_000),
+            1_000 + SCHEDULE_MIN_INTERVAL_SECS
+        );
+    }
+
+    #[test]
+    fn daily_cadence_next_run_lands_on_next_occurrence_of_utc_time() {
+        // 2026-06-01T00:00:00Z is a clean UTC midnight => epoch 1_780_272_000.
+        let midnight: u64 = DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")
+            .unwrap()
+            .timestamp() as u64;
+
+        // Target 09:30 UTC. From midnight, the next fire is the same day at 09:30.
+        let cadence = ScheduleCadence::DailyAt {
+            hour: 9,
+            minute: 30,
+        };
+        let expected_same_day = midnight + 9 * 3600 + 30 * 60;
+        assert_eq!(cadence.next_run_after(midnight), expected_same_day);
+
+        // From 10:00 UTC (after the target), it must roll to the next day's 09:30.
+        let after_target = midnight + 10 * 3600;
+        assert_eq!(
+            cadence.next_run_after(after_target),
+            expected_same_day + 86_400
+        );
+
+        // Exactly at the target time counts as "already passed" => next day.
+        assert_eq!(
+            cadence.next_run_after(expected_same_day),
+            expected_same_day + 86_400
+        );
+    }
+
+    #[test]
+    fn cadence_validation_rejects_bad_specs() {
+        assert!(ScheduleCadence::Interval { interval_secs: 0 }
+            .validate()
+            .is_err());
+        assert!(ScheduleCadence::DailyAt {
+            hour: 24,
+            minute: 0
+        }
+        .validate()
+        .is_err());
+        assert!(ScheduleCadence::DailyAt {
+            hour: 9,
+            minute: 60
+        }
+        .validate()
+        .is_err());
+        assert!(ScheduleCadence::DailyAt {
+            hour: 23,
+            minute: 59
+        }
+        .validate()
+        .is_ok());
+    }
+
+    #[test]
+    fn due_schedule_ids_returns_only_enabled_and_due() {
+        let store = ScheduleStore {
+            schedules: vec![
+                // enabled + due (nextRunAt in the past)
+                test_schedule("due", true, 500),
+                // enabled but not yet due
+                test_schedule("future", true, 5_000),
+                // due but disabled => never fires
+                test_schedule("disabled", false, 500),
+                // enabled + due exactly at `now` (boundary is inclusive)
+                test_schedule("boundary", true, 1_000),
+            ],
+        };
+
+        let mut due = due_schedule_ids(&store, 1_000);
+        due.sort();
+        assert_eq!(due, vec!["boundary".to_string(), "due".to_string()]);
+    }
+
+    #[test]
+    fn schedule_serializes_camel_case_with_tagged_cadence() {
+        let schedule = test_schedule("sched-1", true, 1_780_000_000);
+        let value = serde_json::to_value(&schedule).expect("serialize schedule");
+        assert_eq!(value["threadId"], "codex:thr_1");
+        assert_eq!(value["nextRunAt"], 1_780_000_000u64);
+        assert_eq!(value["cadence"]["type"], "interval");
+        assert_eq!(value["cadence"]["intervalSecs"], 3600);
+        // None lastRunAt still serializes (default), engine/cwd are skipped.
+        assert!(value.get("engine").is_none());
+        assert!(value.get("cwd").is_none());
+
+        // DailyAt round-trips through serde with its tag.
+        let daily: ScheduleCadence =
+            serde_json::from_value(json!({ "type": "dailyAt", "hour": 9, "minute": 30 }))
+                .expect("deserialize dailyAt cadence");
+        assert_eq!(
+            daily,
+            ScheduleCadence::DailyAt {
+                hour: 9,
+                minute: 30
+            }
+        );
+    }
+
     #[test]
     fn truncate_chars_caps_and_ellipsizes() {
         assert_eq!(truncate_chars("short", 140), "short");
@@ -14887,6 +21732,8 @@ mod tests {
             codex,
             opencode,
             cursor: Arc::new(StdRwLock::new(None)),
+            pi: None,
+            claude_code: None,
         })
     }
 
@@ -14902,6 +21749,12 @@ mod tests {
             cli_bin: "cat".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex, BridgeRuntimeEngine::Opencode],
             opencode_host: "127.0.0.1".to_string(),
@@ -14940,6 +21793,7 @@ mod tests {
         ));
         let queue = BridgeQueueService::new(backend.clone(), hub.clone());
         let push = PushService::load(&config.workdir, "Clawdex".to_string()).await;
+        let schedule = ScheduleService::load(&config.workdir, backend.clone(), hub.clone()).await;
 
         Arc::new(AppState {
             config,
@@ -14953,6 +21807,7 @@ mod tests {
             updater,
             preview,
             push,
+            schedule,
         })
     }
 
@@ -15242,6 +22097,10 @@ mod tests {
         assert_eq!(decode_engine_qualified_id("codex:thr_123"), "thr_123");
         assert_eq!(decode_engine_qualified_id("opencode:ses_456"), "ses_456");
         assert_eq!(decode_engine_qualified_id("cursor:agt_789"), "agt_789");
+        assert_eq!(
+            decode_engine_qualified_id("claude:8c58e3b3-3e3f-4205-9a4f-2d9b1c7e44aa"),
+            "8c58e3b3-3e3f-4205-9a4f-2d9b1c7e44aa"
+        );
         assert_eq!(
             decode_engine_qualified_id(" custom-prefix:value "),
             "custom-prefix:value"
@@ -15808,6 +22667,288 @@ mod tests {
     }
 
     #[test]
+    fn claude_message_projection_builds_turns_for_mobile_contract() {
+        let messages = vec![
+            json!({
+                "type": "user",
+                "uuid": "u-1",
+                "message": { "role": "user", "content": "hello" }
+            }),
+            json!({
+                "type": "assistant",
+                "message": {
+                    "id": "a-1",
+                    "role": "assistant",
+                    "content": [
+                        { "type": "thinking", "thinking": "pondering" },
+                        { "type": "text", "text": "world" },
+                        { "type": "tool_use", "id": "tool-1", "name": "Bash", "input": { "command": "ls" } }
+                    ]
+                }
+            }),
+            // Noise records that must never become turns or items.
+            json!({ "type": "summary", "summary": "title" }),
+            json!({ "type": "queue-operation" }),
+            json!({ "type": "ai-title", "title": "x" }),
+        ];
+
+        let turns = claude_messages_to_turns("sess-claude", &messages);
+
+        assert_eq!(turns.len(), 1, "only the user record opens a turn");
+        assert_eq!(turns[0]["id"], "u-1");
+        assert_eq!(turns[0]["status"], "completed");
+        // userMessage carries content[{type:text,text}] (OpenCode shape).
+        assert_eq!(turns[0]["items"][0]["type"], "userMessage");
+        assert_eq!(turns[0]["items"][0]["content"][0]["type"], "text");
+        assert_eq!(turns[0]["items"][0]["content"][0]["text"], "hello");
+        // assistant blocks append in order: reasoning, agentMessage, toolCall.
+        assert_eq!(turns[0]["items"][1]["type"], "reasoning");
+        assert_eq!(turns[0]["items"][1]["text"], "pondering");
+        assert_eq!(turns[0]["items"][2]["type"], "agentMessage");
+        assert_eq!(turns[0]["items"][2]["text"], "world");
+        assert_eq!(turns[0]["items"][3]["type"], "toolCall");
+        assert_eq!(turns[0]["items"][3]["toolName"], "Bash");
+        assert_eq!(turns[0]["items"][3]["id"], "tool-1");
+        assert_eq!(turns[0]["items"].as_array().map(Vec::len), Some(4));
+    }
+
+    #[test]
+    fn claude_message_projection_skips_empty_and_redacted_blocks() {
+        let messages = vec![
+            json!({
+                "type": "user",
+                "message": { "role": "user", "content": "" }
+            }),
+            json!({
+                "type": "user",
+                "uuid": "u-2",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "real" }]
+                }
+            }),
+            json!({
+                "type": "assistant",
+                "message": {
+                    "id": "a-2",
+                    "role": "assistant",
+                    "content": [
+                        { "type": "thinking", "thinking": "   " },
+                        { "type": "text", "text": "ok" }
+                    ]
+                }
+            }),
+        ];
+
+        let turns = claude_messages_to_turns("sess-claude", &messages);
+
+        // The empty user record yields no turn; only the real one survives.
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["id"], "u-2");
+        assert_eq!(turns[0]["items"][0]["type"], "userMessage");
+        // Redacted thinking is dropped; agentMessage follows the userMessage.
+        assert_eq!(turns[0]["items"][1]["type"], "agentMessage");
+        assert_eq!(turns[0]["items"][1]["text"], "ok");
+        assert_eq!(turns[0]["items"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn pi_message_projection_builds_turns_for_mobile_contract() {
+        // Records as pi persists them (`type:"message"`, role user/assistant/
+        // toolResult), interleaved with bookkeeping records that must be ignored.
+        let records = vec![
+            json!({ "type": "thinking_level_change", "id": "tlc", "thinkingLevel": "off" }),
+            json!({ "type": "model_change", "id": "mc", "modelId": "gpt-5.5" }),
+            json!({
+                "type": "message",
+                "id": "u-1",
+                "message": { "role": "user", "content": [{ "type": "text", "text": "list files" }] }
+            }),
+            json!({
+                "type": "message",
+                "id": "a-1",
+                "message": {
+                    "role": "assistant",
+                    "content": [{ "type": "toolCall", "id": "call_1", "name": "bash", "arguments": { "command": "ls -la" } }]
+                }
+            }),
+            json!({
+                "type": "message",
+                "id": "tr-1",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "call_1",
+                    "toolName": "bash",
+                    "content": [{ "type": "text", "text": "readme.txt" }],
+                    "isError": false
+                }
+            }),
+            json!({
+                "type": "message",
+                "id": "a-2",
+                "message": { "role": "assistant", "content": [{ "type": "text", "text": "Here is the listing." }] }
+            }),
+        ];
+
+        let turns = pi_messages_to_turns("sess-pi", &records);
+
+        // Only the user record opens a turn; the assistant + tool items append to it.
+        assert_eq!(turns.len(), 1, "bookkeeping records never open a turn");
+        assert_eq!(turns[0]["id"], "u-1");
+        assert_eq!(turns[0]["status"], "completed");
+        let items = turns[0]["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 3, "userMessage + toolCall + agentMessage");
+        assert_eq!(items[0]["type"], "userMessage");
+        assert_eq!(items[0]["content"][0]["text"], "list files");
+        // toolCall keeps pi's call id and gets its result/status patched in.
+        assert_eq!(items[1]["type"], "toolCall");
+        assert_eq!(items[1]["id"], "call_1");
+        assert_eq!(items[1]["toolName"], "bash");
+        assert_eq!(items[1]["status"], "completed");
+        assert_eq!(items[1]["result"], "readme.txt");
+        assert_eq!(items[2]["type"], "agentMessage");
+        assert_eq!(items[2]["text"], "Here is the listing.");
+    }
+
+    #[test]
+    fn pi_message_projection_marks_failed_tool_results() {
+        let records = vec![
+            json!({
+                "type": "message",
+                "id": "u-1",
+                "message": { "role": "user", "content": [{ "type": "text", "text": "run it" }] }
+            }),
+            json!({
+                "type": "message",
+                "id": "a-1",
+                "message": { "role": "assistant", "content": [{ "type": "toolCall", "id": "call_x", "name": "bash", "arguments": {} }] }
+            }),
+            json!({
+                "type": "message",
+                "id": "tr-1",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "call_x",
+                    "content": [{ "type": "text", "text": "Denied from Clawdex Mobile" }],
+                    "isError": true
+                }
+            }),
+        ];
+
+        let turns = pi_messages_to_turns("sess-pi", &records);
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["items"][1]["status"], "failed");
+        assert_eq!(turns[0]["items"][1]["result"], "Denied from Clawdex Mobile");
+    }
+
+    #[test]
+    fn account_login_methods_route_to_codex_regardless_of_active_engine() {
+        // login carries no threadId/engine, so without the codex-only override it
+        // would fall back to the active engine (which can be pi/claude) and -32601.
+        assert!(is_codex_only_method("account/login/start"));
+        assert!(is_codex_only_method("account/login/cancel"));
+        assert!(!is_codex_only_method("account/logout"));
+        assert!(!is_codex_only_method("turn/start"));
+    }
+
+    /// Regression for the "Claude reply appears TWICE" bug: the live-streamed
+    /// agentMessage / reasoning item id MUST equal the thread/read item id
+    /// byte-for-byte, so the streamed bubble and the reloaded bubble collapse into
+    /// one item. claude persists each content block as its OWN single-block
+    /// `assistant` record (all sharing one `message.id`), so the reader has to
+    /// reconstruct the API content-block index — which is exactly the index the
+    /// live `content_block_delta` stream carries. This test feeds the reader the
+    /// realistic split-record shape and asserts both ids match.
+    #[test]
+    fn claude_live_and_thread_read_item_ids_match() {
+        let session = "sess-claude";
+        // One logical assistant message (`msg_X`) split across three single-block
+        // records exactly as claude persists / streams it: thinking@0, text@1,
+        // tool_use@2. (The live stream assigns these same API content-block
+        // indices 0/1/2 via `content_block_start`/`content_block_delta`.)
+        let messages = vec![
+            json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_X", "role": "assistant",
+                    "content": [{ "type": "thinking", "thinking": "weighing" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_X", "role": "assistant",
+                    "content": [{ "type": "text", "text": "the answer" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_X", "role": "assistant",
+                    "content": [{ "type": "tool_use", "id": "toolu_42", "name": "Bash",
+                        "input": { "command": "ls" } }] }
+            }),
+        ];
+
+        let turns = claude_messages_to_turns(session, &messages);
+        let items = turns[0]["items"].as_array().expect("turn items");
+        // items[0] = userMessage, then reasoning / agentMessage / toolCall.
+        let read_reasoning_id = items[1]["id"].as_str().unwrap();
+        let read_text_id = items[2]["id"].as_str().unwrap();
+        let read_tool_id = items[3]["id"].as_str().unwrap();
+        assert_eq!(items[1]["type"], "reasoning");
+        assert_eq!(items[2]["type"], "agentMessage");
+        assert_eq!(items[3]["type"], "toolCall");
+
+        // The live path derives ids from the captured `message.id` + the API
+        // content-block `index` (see ClaudeCodeBackend::handle_stream_event /
+        // handle_assistant). thinking@0, text@1; tool keeps its own `toolu_…` id.
+        let live_reasoning_id = claude_live_block_item_id(session, Some("msg_X"), 0);
+        let live_text_id = claude_live_block_item_id(session, Some("msg_X"), 1);
+        let live_tool_id = claude_block_item_id(
+            session,
+            0,
+            &json!({ "type": "tool_use", "id": "toolu_42" }),
+            Some("msg_X"),
+            2,
+        );
+
+        // THE INVARIANT: live id == thread/read id, byte-for-byte, per block.
+        assert_eq!(
+            live_reasoning_id, read_reasoning_id,
+            "reasoning id mismatch"
+        );
+        assert_eq!(live_text_id, read_text_id, "agentMessage id mismatch");
+        assert_eq!(live_tool_id, read_tool_id, "toolCall id mismatch");
+        assert_eq!(read_reasoning_id, "msg_X:0");
+        assert_eq!(read_text_id, "msg_X:1");
+        assert_eq!(read_tool_id, "toolu_42");
+
+        // And the reasoning/text ids must NOT collide (the pre-fix reader gave
+        // both block-index 0 because each split record's own enumerate was 0).
+        assert_ne!(
+            read_reasoning_id, read_text_id,
+            "reasoning/text id collision"
+        );
+    }
+
+    /// The common no-thinking case: a single text record streams + persists with
+    /// API content-block index 0, so both paths yield `<message_id>:0`.
+    #[test]
+    fn claude_live_and_thread_read_item_ids_match_text_only() {
+        let session = "sess-claude";
+        let messages = vec![
+            json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } }),
+            json!({
+                "type": "assistant",
+                "message": { "id": "msg_Y", "role": "assistant",
+                    "content": [{ "type": "text", "text": "just text" }] }
+            }),
+        ];
+        let turns = claude_messages_to_turns(session, &messages);
+        let read_text_id = turns[0]["items"][1]["id"].as_str().unwrap();
+        let live_text_id = claude_live_block_item_id(session, Some("msg_Y"), 0);
+        assert_eq!(live_text_id, read_text_id);
+        assert_eq!(read_text_id, "msg_Y:0");
+    }
+
+    #[test]
     fn opencode_message_projection_builds_turns_for_mobile_contract() {
         let turns = opencode_messages_to_turns(
             "ses_1",
@@ -15930,6 +23071,59 @@ mod tests {
         assert_eq!(turns[0]["items"][2]["exitCode"], 0);
         assert_eq!(turns[0]["items"][3]["type"], "agentMessage");
         assert_eq!(turns[0]["items"][3]["text"], "Done.");
+    }
+
+    #[test]
+    fn opencode_file_change_item_carries_changed_path_and_unified_diff() {
+        let diff = concat!(
+            "diff --git a/src/app.ts b/src/app.ts\n",
+            "--- a/src/app.ts\n",
+            "+++ b/src/app.ts\n",
+            "@@ -1,2 +1,2 @@\n",
+            "-const value = 1;\n",
+            "+const value = 2;\n",
+        );
+        let turns = opencode_messages_to_turns(
+            "ses_diff",
+            &json!([
+                {
+                    "info": { "id": "msg_user_1", "role": "user", "time": { "created": 1000 } },
+                    "parts": [
+                        { "id": "part_user_text", "type": "text", "text": "patch it" }
+                    ]
+                },
+                {
+                    "info": {
+                        "id": "msg_assistant_1",
+                        "role": "assistant",
+                        "parentID": "msg_user_1",
+                        "time": { "created": 1001, "completed": 1002 }
+                    },
+                    "parts": [
+                        {
+                            "id": "part_edit",
+                            "type": "tool",
+                            "tool": "edit",
+                            "state": {
+                                "status": "completed",
+                                "input": { "filePath": "src/app.ts" },
+                                "metadata": { "diff": diff }
+                            }
+                        }
+                    ]
+                }
+            ]),
+            Some("idle"),
+            None,
+        );
+
+        assert_eq!(turns.len(), 1);
+        let file_change = &turns[0]["items"][1];
+        assert_eq!(file_change["type"], "fileChange");
+        // Path extraction stays intact (app reads `changes[].path`).
+        assert_eq!(file_change["changes"][0]["path"], "src/app.ts");
+        // Unified diff body is now serialized on the item under `diff`.
+        assert_eq!(file_change["diff"], diff);
     }
 
     #[tokio::test]
@@ -16974,6 +24168,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex],
             opencode_host: "127.0.0.1".to_string(),
@@ -17010,6 +24210,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex],
             opencode_host: "127.0.0.1".to_string(),
@@ -17047,6 +24253,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex],
             opencode_host: "127.0.0.1".to_string(),
@@ -17083,6 +24295,12 @@ mod tests {
             cli_bin: "codex".to_string(),
             opencode_cli_bin: "opencode".to_string(),
             cursor_app_server_bin: "cursor-app-server".to_string(),
+            pi_cli_bin: "pi".to_string(),
+            pi_session_dir: None,
+            claude_cli_bin: "claude".to_string(),
+            claude_projects_dir: None,
+            claude_max_processes: 8,
+            claude_default_model: None,
             active_engine: BridgeRuntimeEngine::Codex,
             enabled_engines: vec![BridgeRuntimeEngine::Codex, BridgeRuntimeEngine::Opencode],
             opencode_host: "127.0.0.1".to_string(),
@@ -17674,5 +24892,251 @@ mod tests {
             "workflow".to_string(),
             "read:user".to_string()
         ]));
+    }
+
+    #[test]
+    fn parse_github_owner_repo_handles_https_ssh_and_scp_forms() {
+        let expected = Some(("octocat".to_string(), "hello-world".to_string()));
+
+        // HTTPS, with and without a trailing .git
+        assert_eq!(
+            parse_github_owner_repo("https://github.com/octocat/hello-world.git"),
+            expected
+        );
+        assert_eq!(
+            parse_github_owner_repo("https://github.com/octocat/hello-world"),
+            expected
+        );
+        // HTTPS with embedded x-access-token userinfo (matches the credential store form)
+        assert_eq!(
+            parse_github_owner_repo(
+                "https://x-access-token:ghs_abc@github.com/octocat/hello-world.git"
+            ),
+            expected
+        );
+        // scp-like SSH
+        assert_eq!(
+            parse_github_owner_repo("git@github.com:octocat/hello-world.git"),
+            expected
+        );
+        // ssh:// URL
+        assert_eq!(
+            parse_github_owner_repo("ssh://git@github.com/octocat/hello-world.git"),
+            expected
+        );
+        // git:// URL
+        assert_eq!(
+            parse_github_owner_repo("git://github.com/octocat/hello-world.git"),
+            expected
+        );
+        // host casing is ignored
+        assert_eq!(
+            parse_github_owner_repo("https://GitHub.com/octocat/hello-world"),
+            expected
+        );
+
+        // Non-github hosts are rejected.
+        assert_eq!(
+            parse_github_owner_repo("https://gitlab.com/octocat/hello-world.git"),
+            None
+        );
+        assert_eq!(
+            parse_github_owner_repo("git@bitbucket.org:octocat/hello-world.git"),
+            None
+        );
+        // Missing repo / empty input are rejected.
+        assert_eq!(parse_github_owner_repo("https://github.com/octocat"), None);
+        assert_eq!(parse_github_owner_repo(""), None);
+    }
+
+    #[test]
+    fn parse_github_credential_line_extracts_token_and_repo() {
+        assert_eq!(
+            parse_github_credential_line(
+                "https://x-access-token:ghs_token123@github.com/octocat/hello-world.git"
+            ),
+            Some((
+                "ghs_token123".to_string(),
+                "octocat/hello-world.git".to_string()
+            ))
+        );
+        assert_eq!(
+            parse_github_credential_line(
+                "https://x-access-token:ghs_token123@github.com/octocat/hello-world"
+            ),
+            Some((
+                "ghs_token123".to_string(),
+                "octocat/hello-world".to_string()
+            ))
+        );
+        // Non-github host, missing token, or wrong username -> None.
+        assert_eq!(
+            parse_github_credential_line("https://x-access-token:t@gitlab.com/a/b"),
+            None
+        );
+        assert_eq!(
+            parse_github_credential_line("https://x-access-token:@github.com/a/b"),
+            None
+        );
+        assert_eq!(
+            parse_github_credential_line("https://other:pw@github.com/a/b"),
+            None
+        );
+    }
+
+    #[test]
+    fn claude_normalize_effort_accepts_known_levels_and_clamps_max() {
+        assert_eq!(claude_normalize_effort(Some("low")).as_deref(), Some("low"));
+        assert_eq!(
+            claude_normalize_effort(Some("medium")).as_deref(),
+            Some("medium")
+        );
+        assert_eq!(
+            claude_normalize_effort(Some("high")).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            claude_normalize_effort(Some("xhigh")).as_deref(),
+            Some("xhigh")
+        );
+        // case-insensitive + trimmed
+        assert_eq!(
+            claude_normalize_effort(Some("  HIGH ")).as_deref(),
+            Some("high")
+        );
+        // "max" is clamped to xhigh (the app never sends it, but be defensive).
+        assert_eq!(
+            claude_normalize_effort(Some("max")).as_deref(),
+            Some("xhigh")
+        );
+        // unknown / none / absent -> None so we never pass an invalid flag.
+        assert_eq!(claude_normalize_effort(Some("none")), None);
+        assert_eq!(claude_normalize_effort(Some("minimal")), None);
+        assert_eq!(claude_normalize_effort(Some("bogus")), None);
+        assert_eq!(claude_normalize_effort(Some("")), None);
+        assert_eq!(claude_normalize_effort(None), None);
+    }
+
+    #[test]
+    fn claude_permission_mode_maps_collaboration_modes() {
+        // Only "plan" maps to plan mode; everything else (default, ask, unknown,
+        // absent) maps to default -- claude has no headless "ask" mode.
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("plan")),
+            "plan"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("  PLAN ")),
+            "plan"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("default")),
+            "default"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("ask")),
+            "default"
+        );
+        assert_eq!(
+            claude_permission_mode_for_collaboration(Some("bogus")),
+            "default"
+        );
+        assert_eq!(claude_permission_mode_for_collaboration(None), "default");
+    }
+
+    #[test]
+    fn claude_collaboration_mode_reads_object_and_string_shapes() {
+        // The app's shape: { mode, settings }.
+        let object_shape = json!({
+            "collaborationMode": { "mode": "plan", "settings": { "model": "opus" } }
+        });
+        assert_eq!(
+            claude_collaboration_mode_from_params(object_shape.as_object().unwrap()).as_deref(),
+            Some("plan")
+        );
+        // Tolerate a bare string too.
+        let string_shape = json!({ "collaborationMode": "default" });
+        assert_eq!(
+            claude_collaboration_mode_from_params(string_shape.as_object().unwrap()).as_deref(),
+            Some("default")
+        );
+        // Absent -> None (caller falls back to default).
+        let absent = json!({ "threadId": "claude:abc" });
+        assert_eq!(
+            claude_collaboration_mode_from_params(absent.as_object().unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn claude_model_context_window_detects_1m_variant() {
+        assert_eq!(
+            claude_model_context_window(Some("claude-opus-4-8[1m]")),
+            1_000_000
+        );
+        assert_eq!(
+            claude_model_context_window(Some("claude-opus-4-8[1M]")),
+            1_000_000
+        );
+        assert_eq!(
+            claude_model_context_window(Some("claude-sonnet-4-6")),
+            200_000
+        );
+        assert_eq!(claude_model_context_window(None), 200_000);
+    }
+
+    #[test]
+    fn claude_usage_total_sums_input_cache_and_output() {
+        // input excludes cache, so the true total is input + cache_read +
+        // cache_creation + output (matches the live result.usage shape).
+        let usage = json!({
+            "input_tokens": 3418,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 17790,
+            "output_tokens": 40
+        });
+        assert_eq!(
+            ClaudeCodeBackend::claude_usage_total_tokens(&usage),
+            Some(3418 + 17790 + 40)
+        );
+        // Missing fields default to 0 but at least one present still counts.
+        let partial = json!({ "output_tokens": 12 });
+        assert_eq!(
+            ClaudeCodeBackend::claude_usage_total_tokens(&partial),
+            Some(12)
+        );
+        // No token fields -> None (no usage event emitted).
+        let empty = json!({ "service_tier": "standard" });
+        assert_eq!(ClaudeCodeBackend::claude_usage_total_tokens(&empty), None);
+    }
+
+    #[test]
+    fn lru_idle_victim_picks_oldest_idle_and_skips_busy() {
+        // Oldest overall is "a" (last_active 10) but it is busy; the oldest
+        // IDLE session is "b" (20), so "b" is the victim.
+        let candidates = vec![
+            ("a".to_string(), 10_i64),
+            ("b".to_string(), 20_i64),
+            ("c".to_string(), 30_i64),
+        ];
+        let busy = ["a"];
+        let victim =
+            ClaudeCodeBackend::lru_idle_victim_from(candidates.clone(), |id| busy.contains(&id));
+        assert_eq!(victim.as_deref(), Some("b"));
+
+        // With no busy sessions, the globally-oldest ("a") is evicted.
+        let victim_none_busy =
+            ClaudeCodeBackend::lru_idle_victim_from(candidates.clone(), |_| false);
+        assert_eq!(victim_none_busy.as_deref(), Some("a"));
+
+        // When EVERY session is busy, there is no idle victim -> None
+        // (caller reports a genuine at-capacity error).
+        let victim_all_busy = ClaudeCodeBackend::lru_idle_victim_from(candidates, |_| true);
+        assert_eq!(victim_all_busy, None);
+
+        // Empty set -> None.
+        let victim_empty =
+            ClaudeCodeBackend::lru_idle_victim_from(Vec::<(String, i64)>::new(), |_| false);
+        assert_eq!(victim_empty, None);
     }
 }

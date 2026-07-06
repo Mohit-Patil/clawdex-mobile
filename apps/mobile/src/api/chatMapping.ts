@@ -131,6 +131,41 @@ function readFileChangePaths(item: Record<string, unknown>): string[] {
   return paths;
 }
 
+/**
+ * Pull the raw unified-diff/patch body the bridge now stamps onto
+ * fileChange/apply_patch items (top-level `diff`, with `patch` as a fallback).
+ * Only returns it when a real hunk/file header is present so the app's inline
+ * diff viewer (CollapsibleDiffBlock, gated on `@@`/`diff --git`) actually
+ * activates; otherwise the path summary is all we have to show.
+ */
+function readItemUnifiedDiff(item: Record<string, unknown>): string | null {
+  const raw = readString(item.diff) ?? readString(item.patch);
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.replace(/\s+$/, '');
+  if (!trimmed.includes('@@') && !/^diff --git /m.test(trimmed)) {
+    return null;
+  }
+  if (!/^@@ -\d/m.test(trimmed) && !/^diff --git /m.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Fold a unified diff onto a file-change timeline content string. The diff body
+ * is appended at column 0 (NOT routed through withNestedDetail, whose 4-space
+ * continuation indent would defeat the viewer's `^@@`/`^diff --git` anchors) so
+ * parseTimelineEntries keeps each hunk line intact for the inline diff viewer.
+ */
+function appendUnifiedDiff(content: string, diff: string | null): string {
+  if (!diff) {
+    return content;
+  }
+  return `${content}\n${diff}`;
+}
+
 export function toPreview(value: string): string {
   const collapsed = value.replace(/\s+/g, ' ').trim();
   if (collapsed.length <= 180) {
@@ -487,7 +522,12 @@ function readThreadItemText(item: RawThreadItem): string {
 
 function readChatEngine(value: unknown): ChatEngine {
   const normalized = normalizeLifecycleStatus(readString(value));
-  if (normalized === 'opencode' || normalized === 'cursor') {
+  if (
+    normalized === 'opencode' ||
+    normalized === 'cursor' ||
+    normalized === 'pi' ||
+    normalized === 'claude'
+  ) {
     return normalized;
   }
   return 'codex';
@@ -1130,7 +1170,7 @@ function toToolLikeMessage(item: Record<string, unknown>): string | null {
       status === 'failed' || status === 'error'
         ? `• File changes failed${titleSuffix}`
         : `• Applied file changes${titleSuffix}`;
-    return withNestedDetail(title, detail);
+    return appendUnifiedDiff(withNestedDetail(title, detail), readItemUnifiedDiff(item));
   }
 
   if (type === 'imageview') {
@@ -1207,7 +1247,7 @@ function toFunctionToolLikeMessage(item: Record<string, unknown>): string | null
         : changedPaths.length === 1
           ? `• Applied file changes to ${toFileChangeTargetLabel(changedPaths[0])}`
           : `• Applied file changes to ${toFileChangeTargetLabel(changedPaths[0])} +${String(changedPaths.length - 1)} more`;
-    return withNestedDetail(title, detail);
+    return appendUnifiedDiff(withNestedDetail(title, detail), readItemUnifiedDiff(item));
   }
 
   const title =
