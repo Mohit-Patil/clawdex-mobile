@@ -94,6 +94,9 @@ final class TimelineColumnView: UICollectionView, UICollectionViewDelegate {
     private(set) var isChanging = false
     /// The size or the insets changed a moment ago: until then an offset that no finger moved is still the system's.
     private var settlesAt = 0.0
+    /// The size at the last look. A new row can come in after the system gave the list another size and moved the offset with it,
+    /// but before the list was laid out.
+    private var knownSize = CGSize.zero
     #if DEBUG
     private var probe: TimelineProbe?
     #endif
@@ -163,7 +166,7 @@ final class TimelineColumnView: UICollectionView, UICollectionViewDelegate {
     }
 
     private var isSettling: Bool { CACurrentMediaTime() < settlesAt }
-    private func settle() { settlesAt = CACurrentMediaTime() + 0.5 }
+    private func settle() { settlesAt = CACurrentMediaTime() + 1 }
 
     /// The one way to change the column. The person's place is read before, and set after the system is done with everything it does on its own.
     private func change(animated: Bool = false, _ body: () -> Void) {
@@ -190,6 +193,10 @@ final class TimelineColumnView: UICollectionView, UICollectionViewDelegate {
 
     /// Takes the offset as the person's place, unless the system may have moved it.
     private func readPlace() {
+        if bounds.size != knownSize {
+            knownSize = bounds.size
+            settle()
+        }
         guard !isChanging, bounds.width > 0, layout.column.width > 0, isMovedByPerson || !isSettling else { return }
         layout.column.look(view, isTouched: isMovedByPerson)
     }

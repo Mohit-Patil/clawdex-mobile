@@ -121,9 +121,10 @@ final class ScrollProbeTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = start()
         sleep(4)
-        for round in 1...3 {
+        // Text streams in all the time, so every turn meets it at another moment.
+        for round in 1...8 {
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130 + 37 * round)), withVelocity: 400, thenHoldForDuration: 0.3)
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130 + 37 * (round % 4))), withVelocity: 400, thenHoldForDuration: 0.3)
             sleep(1)
             let before = try place()
             XCUIDevice.shared.orientation = .landscapeLeft
