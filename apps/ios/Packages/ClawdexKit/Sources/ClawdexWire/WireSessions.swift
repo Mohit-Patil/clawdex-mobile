@@ -73,15 +73,15 @@ extension WireCodec {
                     content: content(json, context: context))
     }
 
-    /// The agent's settings, from a session's detail and from `agents.options`. One whose type or value this version
-    /// does not know is kept as a text without choices, so it is shown and cannot be changed.
+    /// The agent's settings, from a session's detail and from `agents.options`. One whose type, category or value this
+    /// version does not know is kept as a text without choices, so it is shown and cannot be changed.
     static func options(_ json: [String: Any]) -> [SessionOption] {
         json.objects("options").compactMap { option in
             guard let id = option.text("id") else { return nil }
             let name = option.text("label") ?? id, detail = option.text("description")
-            let category: OptionCategory = option.word("category") ?? .other
-            switch option.text("type") {
-            case "select":
+            let category = option.text("category").map { OptionCategory(rawValue: $0) } ?? .other
+            switch (option.text("type"), category) {
+            case ("select", let category?):
                 guard let value = option.text("value") else { break }
                 let choices = option.objects("choices").compactMap { choice -> OptionChoice? in
                     guard let value = choice.text("value") else { return nil }
@@ -89,12 +89,13 @@ extension WireCodec {
                                         access: choice.text("access").map { AccessTier(rawValue: $0) ?? .unknown })
                 }
                 return SessionOption(id: id, name: name, detail: detail, category: category, value: .text(value), choices: choices)
-            case "switch":
+            case ("switch", let category?):
                 guard let value = option["value"] as? Bool else { break }
                 return SessionOption(id: id, name: name, detail: detail, category: category, isSwitch: true, value: .flag(value))
             default: break
             }
-            let shown = option.text("value") ?? option["value"].flatMap { value in
+            let chosen = option.objects("choices").first { $0.text("value") == option.text("value") }?.text("label")
+            let shown = chosen ?? option.text("value") ?? option["value"].flatMap { value in
                 (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)).map { String(decoding: $0, as: UTF8.self) }
             }
             return SessionOption(id: id, name: name, detail: detail, category: .other, value: .text(shown ?? ""))

@@ -124,9 +124,10 @@ struct WireSessionObjectTests {
         #expect(row.phase == .idle && row.lock == .none && row.origin == .bridge)
         #expect(WireCodec.turn(try Fixtures.json(#"{"id":"t","state":"odd"}"#), context: context)?.state == .running)
         #expect(WireCodec.turn(try Fixtures.json(#"{"id":"t","state":"odd","endedAt":5}"#), context: context)?.state == .completed)
-        // A setting of a new type stays visible and offers nothing to choose.
-        let options = WireCodec.options(try Fixtures.json(#"{"options":[{"id":"x","label":"Budget","category":"money","type":"slider","value":3},{"id":"y","label":"Fast","type":"switch","value":true}]}"#))
-        #expect(options == [SessionOption(id: "x", name: "Budget", value: .text("3")), SessionOption(id: "y", name: "Fast", isSwitch: true, value: .flag(true))])
+        // A setting of a new type or a new category stays visible and offers nothing to choose.
+        let options = WireCodec.options(try Fixtures.json(#"{"options":[{"id":"x","label":"Budget","category":"money","type":"slider","value":3},{"id":"z","label":"Tone","category":"voice","type":"select","value":"a","choices":[{"value":"a","label":"Calm"}]},{"id":"y","label":"Fast","type":"switch","value":true}]}"#))
+        #expect(options == [SessionOption(id: "x", name: "Budget", value: .text("3")), SessionOption(id: "z", name: "Tone", value: .text("Calm")),
+                            SessionOption(id: "y", name: "Fast", isSwitch: true, value: .flag(true))])
         #expect(WireCodec.head(try Fixtures.json(#"{"history":{"state":"odd"}}"#), context: context).history == .unavailable(message: ""))
         #expect(WireCodec.summary([:], context: context) == nil && WireCodec.turn([:], context: context) == nil && WireCodec.item([:], context: context) == nil)
     }

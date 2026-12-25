@@ -30,7 +30,8 @@ public struct OptionChoice: Hashable, Sendable, Codable, Identifiable {
 }
 
 /// One of the agent's own settings. A switch is drawn as a toggle; a selection as a segmented control (2 to 4 choices
-/// without details) or a list. An option of a category this app does not know is `.other` and still drawn.
+/// without details) or a list. An option of a type or a category this app does not know is `.other` and a text without
+/// choices: it is drawn and cannot be changed.
 public struct SessionOption: Hashable, Sendable, Codable, Identifiable {
     public var id: String
     public var name: String

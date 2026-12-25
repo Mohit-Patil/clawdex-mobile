@@ -172,13 +172,10 @@ extension WireCodec {
         return BranchList(current: json.text("current"), branches: local + remote, isTruncated: json.flag("truncated"))
     }
 
-    /// The bridge names the preview's address as the phone reaches it, or as its operator set it. Only an address that
-    /// means the computer itself gets the host the phone is connected to.
     private static func preview(_ json: [String: Any], context: WireContext) -> WebPreview? {
         guard let id = json.text("previewId"), let target = json.text("targetUrl"), let base = json.text("previewBaseUrl"),
               let path = json.text("bootstrapPath") else { return nil }
-        let isLoopback = ["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"].contains(URLComponents(string: base)?.host ?? "")
-        let url = isLoopback ? WireURL.preview(base: base, bootstrapPath: path, connectedTo: context.base) : URL(string: base + path)
-        return url.map { WebPreview(id: id, targetURL: target, url: $0) }
+        return WireURL.preview(base: base, bootstrapPath: path, connectedTo: context.base)
+            .map { WebPreview(id: id, targetURL: target, url: $0) }
     }
 }

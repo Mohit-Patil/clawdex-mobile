@@ -84,11 +84,12 @@ public enum WireURL {
         return parts.url
     }
 
-    /// A preview address the phone can reach. Rule: the bridge's preview address with its host replaced by the host the
-    /// phone is connected to (the bridge may know itself by another name), then the bootstrap path.
+    /// A preview address the phone can reach: the bridge's preview address, then the bootstrap path. Rule: the bridge
+    /// names the address as the phone reaches it, or as its operator set it. Only a host that means the computer itself
+    /// is replaced by the host the phone is connected to.
     public static func preview(base: String, bootstrapPath: String, connectedTo endpoint: URL) -> URL? {
         guard var parts = URLComponents(string: base), let host = endpoint.host else { return nil }
-        parts.host = host
+        if ["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"].contains(parts.host ?? "") { parts.host = host }
         guard let root = parts.url?.absoluteString else { return nil }
         return URL(string: root + bootstrapPath)
     }

@@ -1,5 +1,6 @@
 import ClawdexDomain
 import Foundation
+import Synchronization
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -137,7 +138,250 @@ public struct WireLinkFactory: BridgeLinkFactory {
 
     /// Opens the socket with the token, says hello with the cursor, and returns the link and the hello.
     public func open(_ endpoint: Endpoint, token: String, resume: Cursor?) async throws -> (link: any BridgeLink, hello: Hello) {
-        // Seam body. The wire link piece writes it: the socket, the hello, calls and events through `WireCodec`.
-        throw BridgeError(.unsupported, message: "The wire codec is not built yet.")
+        guard let address = WireURL.socket(for: endpoint.url) else { throw BridgeError(.notABridge) }
+        let socket: any BridgeSocket
+        do {
+            socket = try await sockets.connect(to: address, token: token)
+        } catch {
+            throw await reason(error as? BridgeError ?? BridgeError(.offline, retryable: true), base: endpoint.url)
+        }
+        let link = WireLink(socket: socket, http: http, clock: clock, context: WireContext(base: endpoint.url, token: token))
+        link.start()
+        do {
+            return (link, try await link.hello(client, resume: resume))
+        } catch {
+            await link.close()
+            throw error
+        }
+    }
+
+    /// Why a socket was refused. What the refusal leaves open, the health address answers.
+    private func reason(_ refusal: BridgeError, base: URL) async -> BridgeError {
+        guard [.notFound, .other].contains(refusal.code), let address = WireURL.http(for: base, path: WireURL.healthPath) else { return refusal }
+        let health: WireResponse
+        do {
+            health = try await http.send(WireRequest(method: "GET", url: address))
+        } catch {
+            // The computer went away between the two questions. That passes, unlike "not a bridge".
+            return error as? BridgeError ?? BridgeError(.offline, retryable: true)
+        }
+        switch Handshake.failure(socket: refusal.code, health: health.status == 200 ? health.body : nil) {
+        case .bridgeTooOld: return BridgeError(.bridgeTooOld)
+        case .notABridge: return BridgeError(.notABridge)
+        default: return BridgeError(.other, message: refusal.message, retryable: true)
+        }
+    }
+}
+
+/// Joins the pieces in which a long frame arrives on Linux.
+struct FrameJoiner {
+    private var pieces = ""
+
+    /// The JSON object that `piece` completes, or nil while a part of it is missing.
+    mutating func frame(_ piece: String) -> [String: Any]? {
+        func object(_ text: String) -> [String: Any]? {
+            text.utf8.last == UInt8(ascii: "}") ? try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] : nil
+        }
+        pieces += piece
+        // A piece that is whole by itself follows something that never became a frame.
+        guard let whole = object(pieces) ?? object(piece) else { return nil }
+        pieces = ""
+        return whole
+    }
+}
+
+/// One socket to a bridge after its upgrade. A single task reads it, so answers and events are decoded in wire order and
+/// the codec's revisions belong to that task alone.
+private final class WireLink: BridgeLink {
+    /// A call without its answer. `answer` decodes the frame and hands the value to the caller.
+    private struct Waiting: Sendable {
+        var answer: @Sendable (_ frame: [String: Any], _ revisions: inout WireRevisions) -> Void
+        var fail: @Sendable (BridgeError) -> Void
+        var timer: Task<Void, Never>?
+    }
+
+    private struct State {
+        var context: WireContext
+        /// The largest frame the bridge accepts. It closes the socket after a larger one.
+        var requestBytes = BridgeLimits().requestBytes
+        var lastID = 0
+        var waiting: [Int: Waiting] = [:]
+        var tasks: [Task<Void, Never>] = []
+        var isOver = false
+    }
+
+    private let socket: any BridgeSocket
+    private let http: any WireHTTP
+    private let clock: WireClock
+    private let state: Mutex<State>
+    private let stream: AsyncStream<LinkEvent>
+    private let output: AsyncStream<LinkEvent>.Continuation
+
+    init(socket: any BridgeSocket, http: any WireHTTP, clock: WireClock, context: WireContext) {
+        self.socket = socket
+        self.http = http
+        self.clock = clock
+        state = Mutex(State(context: context))
+        (stream, output) = AsyncStream.makeStream()
+    }
+
+    func start() {
+        let reader = Task { await read() }
+        state.withLock { $0.tasks.append(reader) }
+    }
+
+    /// Says hello and, once the bridge answered, starts the pings.
+    func hello(_ client: WireClient, resume: Cursor?) async throws -> Hello {
+        let hello = try await ask("hello", WireCodec.helloParams(client: client, resume: resume), within: WireLimits.handshakeSeconds) { [self] result, revisions in
+            let context = state.withLock { $0.context }
+            let answer = try WireCodec.hello(result, resume: resume, receivedAt: clock.now(), base: context.base, token: context.token)
+            revisions = answer.revisions
+            state.withLock {
+                $0.context = answer.context
+                $0.requestBytes = answer.hello.bridge.limits.requestBytes
+            }
+            return answer.hello
+        }
+        let pings = Task { await keepAlive() }
+        state.withLock { $0.tasks.append(pings) }
+        return hello
+    }
+
+    func events() -> AsyncStream<LinkEvent> { stream }
+
+    func call<C: BridgeCall>(_ call: C) async throws -> C.Reply {
+        let (context, isOver) = state.withLock { ($0.context, $0.isOver) }
+        guard !isOver else { throw BridgeError(.offline, retryable: true) }
+        switch try WireCodec.outgoing(call, context: context) {
+        case .frame(let method, let params):
+            return try await ask(method, params, within: WireLimits.seconds(for: call)) { result, revisions in
+                try WireCodec.reply(to: call, result: result, context: context, revisions: &revisions)
+            }
+        case .http(let request):
+            let response = try await http.send(request)
+            guard response.status < 400 else { throw refusal(response, context) }
+            var none = WireRevisions()
+            return try WireCodec.reply(to: call, result: response.body, context: context, revisions: &none)
+        }
+    }
+
+    func close() async {
+        finish(nil)
+        await socket.close()
+    }
+
+    // MARK: - Calls
+
+    /// Sends one frame and waits for the answer with its id, for `seconds` at most.
+    private func ask<Reply: Sendable>(_ method: String, _ params: Data, within seconds: Double?,
+                                      read: @escaping @Sendable ([String: Any], inout WireRevisions) throws -> Reply) async throws -> Reply {
+        let (answers, input) = AsyncThrowingStream<Reply, any Error>.makeStream()
+        let waiting = Waiting(answer: { [self] frame, revisions in
+            do {
+                if let error = frame.object("error") { throw WireCodec.error(error, context: state.withLock { $0.context }) }
+                input.yield(try read(frame.object("result") ?? [:], &revisions))
+                input.finish()
+            } catch {
+                input.finish(throwing: error)
+            }
+        }, fail: { input.finish(throwing: $0) })
+        let (id, limit) = try state.withLock { state in
+            if state.isOver { throw BridgeError(.offline, retryable: true) }
+            state.lastID += 1
+            state.waiting[state.lastID] = waiting
+            return (state.lastID, state.requestBytes)
+        }
+        let text = #"{"jsonrpc":"2.0","id":\#(id),"method":"\#(method)","params":\#(String(decoding: params, as: UTF8.self))}"#
+        if text.utf8.count > limit {
+            fail(id, BridgeError(.tooLarge))
+        } else {
+            if let seconds { limitTime(of: id, to: seconds) }
+            do { try await socket.send(text) } catch { fail(id, BridgeError(.offline, retryable: true)) }
+        }
+        for try await answer in answers { return answer }
+        // Only a caller that was cancelled gets here. The call stays: its answer still moves the codec's revisions.
+        throw BridgeError(.offline, retryable: true)
+    }
+
+    private func limitTime(of id: Int, to seconds: Double) {
+        let timer = Task { [weak self, clock] in
+            await clock.sleep(seconds)
+            self?.fail(id, BridgeError(.timeout, retryable: true))
+        }
+        state.withLock { $0.waiting[id]?.timer = timer }
+    }
+
+    private func take(_ id: Int) -> Waiting? {
+        let waiting = state.withLock { $0.waiting.removeValue(forKey: id) }
+        waiting?.timer?.cancel()
+        return waiting
+    }
+
+    private func fail(_ id: Int, _ error: BridgeError) { take(id)?.fail(error) }
+
+    /// What an HTTP status of 400 or above means: the error in its body, or the status alone.
+    private func refusal(_ response: WireResponse, _ context: WireContext) -> BridgeError {
+        let body = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+        if let error = body?.object("error") { return WireCodec.error(error, context: context) }
+        let code: BridgeError.Code = response.status == 401 ? .unauthorized : response.status == 404 ? .notFound : .other
+        return BridgeError(code, message: body?.text("message") ?? "")
+    }
+
+    // MARK: - The socket
+
+    private func read() async {
+        var revisions = WireRevisions()
+        var joiner = FrameJoiner()
+        do {
+            for try await piece in socket.frames() {
+                guard let frame = joiner.frame(piece) else { continue }
+                if let method = frame.text("method") {
+                    let context = state.withLock { $0.context }
+                    if let event = WireCodec.event(method: method, params: frame.object("params") ?? [:], context: context, revisions: &revisions) {
+                        output.yield(event)
+                    }
+                } else if let id = frame.int("id") {
+                    take(id)?.answer(frame, &revisions)
+                }
+            }
+            await end(.closedByBridge)
+        } catch {
+            let error = error as? BridgeError
+            await end(error?.linkFailure ?? (error?.code == .invalid ? .protocolError : .unreachable))
+        }
+    }
+
+    private func keepAlive() async {
+        while true {
+            await clock.sleep(WireLimits.pingEverySeconds)
+            guard !Task.isCancelled else { return }
+            let limit = Task { [clock] in
+                await clock.sleep(WireLimits.pongWithinSeconds)
+                if !Task.isCancelled { await end(.timedOut) }
+            }
+            do { try await socket.ping() } catch { await end(.unreachable) }
+            limit.cancel()
+        }
+    }
+
+    /// The link is gone by itself.
+    private func end(_ failure: LinkFailure) async {
+        finish(failure)
+        await socket.close()
+    }
+
+    /// Ends the link once: whatever waits throws `.offline`, and the events end, with `.closed` when `failure` says why.
+    private func finish(_ failure: LinkFailure?) {
+        let (waiting, tasks) = state.withLock { state in
+            defer { (state.isOver, state.waiting, state.tasks) = (true, [:], []) }
+            return (state.waiting.values, state.tasks)
+        }
+        if let failure { output.yield(.closed(failure)) }
+        output.finish()
+        for call in waiting {
+            call.timer?.cancel()
+            call.fail(BridgeError(.offline, retryable: true))
+        }
+        for task in tasks { task.cancel() }
     }
 }
