@@ -4,18 +4,18 @@
 
 mod actor;
 mod attach;
+mod history;
+mod leaving;
 mod options;
 mod queue;
 mod requests;
-#[cfg(test)]
-mod tests;
 mod turns;
 
 use super::{
     api::{Answer, Guard, OptionChange, Outgoing, QueueChange, Reply, SessionApi, Whole},
-    error::{CoreError, Result},
+    error::Result,
     model::{
-        ErrorCode, HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueResult, Resolved,
+        HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueResult, Resolved,
         ResolvingClient, Rev, SendResult, SessionDetail, StopResult,
     },
     registry::{no_session, Load, Loaded},
@@ -69,41 +69,31 @@ impl Session {
         let _ = self.calls.send(Box::new(move |actor| call(actor, respond)));
         Box::pin(async { answer.await.unwrap_or_else(|_| Err(no_session())) })
     }
-
-    /// Reads what is in memory.
-    fn read<T: Send + 'static>(
-        &self,
-        read: impl FnOnce(&mut Actor) -> Result<T> + Send + 'static,
-    ) -> Reply<T> {
-        self.ask(|actor, respond| {
-            // Text that is not published yet would come again as an event.
-            actor.commit();
-            let _ = respond.send(read(actor));
-        })
-    }
-
-    fn not_supported<T: Send + 'static>(&self) -> Reply<T> {
-        let error = CoreError::new(ErrorCode::NotSupported, "This is not possible yet.");
-        Box::pin(async { Err(error) })
-    }
 }
 
 impl SessionApi for Session {
     fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)> {
-        self.read(move |actor| Ok((actor.timeline.open(have, limit), Guard::new(|| ()))))
+        self.ask(move |actor, respond| actor.open(have, limit, respond))
     }
 
     fn detail(&self) -> Reply<SessionDetail> {
-        self.read(|actor| Ok(actor.timeline.detail()))
+        self.ask(|actor, respond| {
+            actor.commit();
+            let _ = respond.send(Ok(actor.timeline.detail()));
+        })
     }
 
     fn whole(&self, have: Option<Rev>) -> Reply<Option<Whole>> {
-        self.read(move |actor| Ok(actor.timeline.whole(have)))
+        self.ask(move |actor, respond| actor.whole(have, respond))
     }
 
     fn history(&self, before: &str, limit: usize) -> Reply<HistoryPage> {
         let before = before.to_string();
-        self.read(move |actor| actor.timeline.page_before(&before, limit))
+        self.ask(move |actor, respond| {
+            actor.with_history(None, respond, move |actor| {
+                actor.timeline.page_before(&before, limit)
+            });
+        })
     }
 
     fn part(
@@ -115,9 +105,11 @@ impl SessionApi for Session {
         limit: u64,
     ) -> Reply<PartChunk> {
         let (item_id, path) = (item_id.to_string(), path.map(str::to_string));
-        self.read(move |actor| {
-            let timeline = &actor.timeline;
-            timeline.part(&item_id, part, path.as_deref(), offset, limit)
+        self.ask(move |actor, respond| {
+            actor.with_history(None, respond, move |actor| {
+                let timeline = &actor.timeline;
+                timeline.part(&item_id, part, path.as_deref(), offset, limit)
+            });
         })
     }
 
@@ -140,16 +132,17 @@ impl SessionApi for Session {
         self.ask(|actor, respond| actor.set_option(option_id, value, respond))
     }
 
-    fn rename(&self, _title: &str) -> Reply<String> {
-        self.not_supported()
+    fn rename(&self, title: &str) -> Reply<String> {
+        let title = title.to_string();
+        self.ask(move |actor, respond| actor.rename(&title, respond))
     }
 
     fn release(&self) -> Reply<Lock> {
-        self.not_supported()
+        self.ask(Actor::release)
     }
 
     fn delete(&self) -> Reply<()> {
-        self.not_supported()
+        self.ask(Actor::delete)
     }
 }
 
@@ -173,5 +166,7 @@ impl Loaded for Session {
         self.bytes.load(Ordering::Relaxed)
     }
 
-    fn make_room(&self) {}
+    fn make_room(&self) {
+        let _ = self.calls.send(Box::new(Actor::make_room));
+    }
 }

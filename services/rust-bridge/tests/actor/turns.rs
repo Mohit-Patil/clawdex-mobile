@@ -353,10 +353,15 @@ async fn t13_the_agent_lost_the_session_and_gets_the_prompt_again() {
     let prompt = bridge.conn.expect("session/prompt").await;
     assert_eq!(prompt.params["prompt"][0]["text"], "text of m1");
     assert_eq!(bridge.turn(&turn).await.state, TurnState::Running);
+    // S4: it really does not have it any more.
     prompt.fail(unknown_session());
-    let code = Some(ErrorCode::SessionGone);
-    let is = end(&bridge.turn(&turn).await);
-    assert_eq!(is, (TurnState::Failed, EndReason::Error, code));
+    settled().await;
+    assert_eq!(bridge.registry.row(&bridge.id), None);
+    let turns = bridge.registry.ledger.turns(&bridge.id);
+    let end = turns[0].end.as_ref().unwrap();
+    assert_eq!((&turns[0].id, end.state), (&turn, TurnState::Failed));
+    let code = end.error.as_ref().map(|error| error.code);
+    assert_eq!(code, Some(ErrorCode::SessionGone));
 }
 
 #[tokio::test(start_paused = true)]

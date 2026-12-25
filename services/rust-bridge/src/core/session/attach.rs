@@ -2,7 +2,7 @@
 
 use super::actor::{Actor, Lost, Waiting};
 use crate::{
-    acp::agent::{AcpError, AgentConn},
+    acp::agent::{AcpError, AgentConn, StopReason},
     core::{
         error::{CoreError, Result},
         model::{ErrorCode, Lock, RequestState, ResolvedBy},
@@ -12,7 +12,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
-const ATTACH: Duration = Duration::from_secs(90);
+pub const ATTACH: Duration = Duration::from_secs(90);
 const CLOSE: Duration = Duration::from_secs(10);
 
 /// Whether the agent has the session open for us.
@@ -29,6 +29,35 @@ pub enum Binding {
 }
 
 impl Actor {
+    /// True when the session has a connection. Else it gets one, and `go_on` runs again.
+    pub fn reach(&mut self) -> bool {
+        if self.conn.is_none() && self.binding == Binding::Viewing {
+            self.binding = Binding::Connecting;
+            let (agents, agent_id) = (self.registry.agents.clone(), self.agent_id.clone());
+            let calls = self.own_calls.clone();
+            tokio::spawn(async move {
+                let conn = agents.conn(&agent_id).await;
+                // An error means that the session is gone.
+                let _ = calls.send(Box::new(|actor| actor.connected(conn)));
+            });
+        }
+        self.conn.is_some()
+    }
+
+    fn connected(&mut self, conn: Result<Arc<dyn AgentConn>>) {
+        self.binding = Binding::Viewing;
+        match conn {
+            Ok(conn) => {
+                conn.route(&self.own_id, self.route.clone());
+                self.conn = Some(conn);
+            }
+            Err(error) => {
+                self.not_read(&error);
+                self.not_attached(error);
+            }
+        }
+    }
+
     /// S6
     pub fn attach(&mut self) {
         let (agent_id, cwd) = (self.agent_id.clone(), self.cwd());
@@ -39,55 +68,54 @@ impl Actor {
             Ok(params) => params,
             Err(error) => return self.not_attached(error),
         };
-        self.binding = Binding::Connecting;
-        let (agents, calls) = (self.registry.agents.clone(), self.own_calls.clone());
-        tokio::spawn(async move {
-            let conn = agents.conn(&agent_id).await;
-            // An error means that the session is gone.
-            let _ = calls.send(Box::new(|actor| actor.connected(conn, params)));
-        });
-    }
-
-    fn connected(&mut self, conn: Result<Arc<dyn AgentConn>>, params: Value) {
-        let conn = match conn {
-            Ok(conn) => conn,
-            Err(error) => return self.not_attached(error),
-        };
-        let method = match conn.init() {
-            init if init.resume => "session/resume",
-            init if init.load => "session/load",
+        if !self.reach() {
+            return;
+        }
+        match self.conn.as_ref().map(|conn| conn.init()) {
+            Some(init) if init.resume => {
+                self.binding = Binding::Attaching;
+                self.call("session/resume", params, Some(ATTACH), Waiting::Attach);
+            }
+            Some(init) if init.load => self.load(),
             _ => {
                 let sentence = format!("{} cannot open an earlier chat.", self.agent().name);
-                return self.not_attached(CoreError::new(ErrorCode::NotSupported, sentence));
+                self.not_attached(CoreError::new(ErrorCode::NotSupported, sentence));
             }
-        };
-        conn.route(&self.own_id, self.route.clone());
-        self.conn = Some(conn);
-        self.binding = Binding::Attaching;
-        self.call(method, params, Some(ATTACH), Waiting::Attach);
+        }
     }
 
     /// Writes a call for this session. There is a connection.
     pub fn call(&mut self, method: &str, params: Value, limit: Option<Duration>, waiting: Waiting) {
+        self.own_activity_at = self.now();
         if let Some(conn) = &self.conn {
             let call = conn.call_ordered(&self.own_id, method, params, limit);
             self.waiting.insert((conn.generation(), call), waiting);
         }
     }
 
-    /// S7 to S9
+    /// S4 and S7 to S9
     pub fn attach_answered(&mut self, result: std::result::Result<Value, AcpError>) {
         match result {
             Ok(result) => {
+                self.opened(None);
                 self.attached(&result);
                 self.commit();
             }
             Err(error) => {
                 let error = self.classify("session/resume", &error);
-                self.detach(&error);
-                self.not_attached(error);
+                self.opened(Some(error.code()));
+                match error.code() {
+                    ErrorCode::SessionGone => self.vanish(error),
+                    _ => self.not_attached(error),
+                }
             }
         }
+    }
+
+    /// Some agents say only with the answer to such a call whether they are signed in.
+    pub fn opened(&self, error: Option<ErrorCode>) {
+        let agents = &self.registry.agents;
+        agents.folder_call_ended(&self.agent_id, error);
     }
 
     pub fn attached(&mut self, result: &Value) {
@@ -98,7 +126,7 @@ impl Actor {
     }
 
     /// The agent does not have the session. Whoever waited for it hears why.
-    fn not_attached(&mut self, error: CoreError) {
+    pub fn not_attached(&mut self, error: CoreError) {
         self.binding = Binding::Viewing;
         self.set_lock(match error.code() {
             ErrorCode::SessionOpenElsewhere => Lock::Elsewhere,
@@ -106,6 +134,9 @@ impl Actor {
         });
         for call in self.option_calls.drain(..) {
             let _ = call.respond.send(Err(error.clone()));
+        }
+        for errand in self.errands.drain(..) {
+            errand.fail(error.clone());
         }
         if let Some((_, respond)) = self.creating.take() {
             let _ = respond.send(Err(error.clone()));
@@ -139,6 +170,11 @@ impl Actor {
         if let Some(conn) = self.conn.take() {
             conn.unroute(&self.own_id, &self.route);
         }
+        self.past.forget_reading();
+        self.drop_waiting(error);
+    }
+
+    fn drop_waiting(&mut self, error: &CoreError) {
         for (_, waiting) in std::mem::take(&mut self.waiting) {
             match waiting {
                 Waiting::SetOption(call) => {
@@ -146,12 +182,13 @@ impl Actor {
                 }
                 Waiting::Setting(setting) => self.setting_lost(setting),
                 Waiting::Steer(steering) => self.not_steered(steering),
-                Waiting::Attach | Waiting::Close | Waiting::Prompt { .. } => {}
+                Waiting::Errand(errand) => errand.fail(error.clone()),
+                Waiting::Attach | Waiting::Read | Waiting::Close | Waiting::Prompt { .. } => {}
             }
         }
     }
 
-    /// Closes the session at the agent (T16, T24). Nothing that it still says counts.
+    /// Closes the session at the agent (S12, S13, T16, T24). Nothing that it still says counts.
     pub fn close(&mut self) {
         let params = json!({ "sessionId": self.own_id });
         self.call("session/close", params, Some(CLOSE), Waiting::Close);
@@ -167,7 +204,9 @@ impl Actor {
             // The process ends then, and `Closed` comes.
             Some(error) if error.code() != ErrorCode::SessionGone => self.unresponsive(),
             _ => {
-                self.detach(&no_answer());
+                // The connection stays: the end of the process also ends what goes on there.
+                self.binding = Binding::Viewing;
+                self.drop_waiting(&no_answer());
                 self.stop_was_forced();
                 self.commit();
             }
@@ -182,18 +221,27 @@ impl Actor {
         }
     }
 
-    /// The process ended or is about to (S14, T14, T23).
+    /// The process ended or is about to (S14, S15, T14, T23).
     pub fn lost(&mut self, why: Lost) {
         if let (Lost::Stopped(_), true) = (why, self.is_prompted()) {
             self.cancel();
         }
         let error = self.lost_error(why);
-        // Something new can already wait for the end of a close.
-        let was_closing = self.binding == Binding::Closing;
+        // What waits for the end of a close, or only for the connection, gets a new process.
+        let goes_on = match self.binding {
+            Binding::Closing => true,
+            Binding::Viewing => why == Lost::Stopped(StopReason::AgentStop),
+            _ => false,
+        };
+        let is_lost = !self.was_prompted && self.in_use.is_some();
         self.leave(false);
         self.detach(&error);
-        if !self.stop_was_forced() && !was_closing {
+        if !self.stop_was_forced() && !goes_on {
+            self.not_read(&error);
             self.turn_lost_agent(why, &error);
+            if is_lost {
+                return self.vanish(error);
+            }
             self.not_attached(error);
         }
         self.commit();

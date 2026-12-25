@@ -356,6 +356,11 @@ impl Timeline {
         self.touched = with.touched;
         self.changes = with.changes;
         // Whoever holds an older value holds items that may not be here.
+        self.reset(reason);
+    }
+
+    /// The clients are told to open the session again.
+    pub fn reset(&mut self, reason: &str) {
         self.since = self.rev + 1;
         self.reset = Some(reason.to_string());
     }

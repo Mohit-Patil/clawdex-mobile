@@ -2,6 +2,8 @@
 
 use super::{
     attach::Binding,
+    history::Past,
+    leaving::Errand,
     options::{OptionCall, Refused, Setting, Settings},
     queue::{Message, Pending, Steering},
     requests::cancel,
@@ -29,7 +31,7 @@ use chrono::DateTime;
 use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
-    fs, io,
+    fs, io, mem,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -65,6 +67,7 @@ pub struct Actor {
     mailbox: mpsc::Receiver<AgentMsg>,
 
     pub binding: Binding,
+    pub past: Past,
     /// The connection that `route` gets messages from.
     pub conn: Option<Arc<dyn AgentConn>>,
     pub in_use: Option<Guard>,
@@ -85,6 +88,18 @@ pub struct Actor {
     /// The person ended the turn. Holds `messages` at that time.
     pub person_ended_at: Option<u64>,
 
+    /// False: the agent has not stored the session, because nobody wrote to it yet.
+    pub was_prompted: bool,
+    /// The last time that the agent said something about the session, or was asked to do something
+    /// with it. What the agent's list says about a later time was done by another program.
+    pub own_activity_at: Ms,
+    /// When the session is closed because nothing happens.
+    pub idle_at: Option<Instant>,
+    /// Calls that the agent has not got yet.
+    pub errands: Vec<Errand>,
+    /// Calls of `release` that wait for the close.
+    pub releases: Vec<Respond<Lock>>,
+
     /// Calls of `set_option` that wait for the agent.
     pub option_calls: Vec<OptionCall>,
     /// The options of a new session.
@@ -98,13 +113,19 @@ pub struct Actor {
     bytes: Arc<AtomicUsize>,
     /// Messages of the agent that nobody could use.
     dropped: u64,
-    gone: bool,
+    /// The session does not exist any more.
+    pub gone: bool,
+    /// There is no room for it in memory.
+    pub may_go: bool,
 }
 
 /// What an answer of the agent is for.
 pub enum Waiting {
     Attach,
+    /// A read of the history.
+    Read,
     Close,
+    Errand(Errand),
     Prompt {
         turn_id: String,
     },
@@ -157,7 +178,10 @@ impl Actor {
             },
             usage: None,
             history: History {
-                state: HistoryState::Ready,
+                state: match new {
+                    Some(_) => HistoryState::Ready,
+                    None => HistoryState::Loading,
+                },
                 message: None,
             },
         };
@@ -176,6 +200,7 @@ impl Actor {
             route,
             mailbox,
             binding: Binding::Viewing,
+            past: Past::new(),
             conn: None,
             in_use: None,
             waiting: HashMap::new(),
@@ -187,6 +212,11 @@ impl Actor {
             removed: HashMap::new(),
             messages: 0,
             person_ended_at: None,
+            was_prompted: new.is_none(),
+            own_activity_at: 0,
+            idle_at: None,
+            errands: Vec::new(),
+            releases: Vec::new(),
             option_calls: Vec::new(),
             creating: None,
             refused: Vec::new(),
@@ -195,10 +225,12 @@ impl Actor {
             bytes,
             dropped: 0,
             gone: false,
+            may_go: false,
         };
         if let Some(New { conn, result }) = new {
             conn.route(&actor.own_id, actor.route.clone());
             actor.conn = Some(conn);
+            actor.own_activity_at = actor.now();
             actor.attached(&result);
             actor.commit();
         }
@@ -206,7 +238,7 @@ impl Actor {
     }
 
     pub async fn run(mut self) {
-        while !self.gone {
+        loop {
             let wake_at = self.next_time();
             let time = async {
                 match wake_at {
@@ -221,19 +253,36 @@ impl Actor {
                 () = time => {}
             }
             // Also behind a message: time passes while the agent sends without a pause.
-            self.on_time(Instant::now());
-            self.go_on();
+            if !self.gone {
+                self.on_time(Instant::now());
+                self.go_on();
+            }
+            if self.gone {
+                self.registry.unload(&self.id, || true);
+                break;
+            }
+            let calls = &self.calls;
+            if mem::take(&mut self.may_go) && self.registry.unload(&self.id, || calls.is_empty()) {
+                break;
+            }
         }
         if let Some(conn) = &self.conn {
             conn.unroute(&self.own_id, &self.route);
         }
-        self.registry.unload(&self.id, || true);
     }
 
     fn next_time(&self) -> Option<Instant> {
         let turn = self.turn.as_ref().and_then(|turn| self.turn_time(turn));
         let pending = self.pending.as_ref().map(|pending| pending.until);
-        [turn, pending, self.publish_at].into_iter().flatten().min()
+        let times = [
+            turn,
+            pending,
+            self.publish_at,
+            self.idle_at,
+            self.past.viewers_until(),
+            self.follow_time(),
+        ];
+        times.into_iter().flatten().min()
     }
 
     fn on_time(&mut self, now: Instant) {
@@ -244,6 +293,7 @@ impl Actor {
             // The person does not wait any longer. What goes wrong from here on ends the turn.
             self.start_pending();
         }
+        self.answer_impatient(now);
         let turn = self.turn.as_ref().and_then(|turn| self.turn_time(turn));
         if turn.is_some_and(|at| at <= now) {
             self.turn_is_due(now);
@@ -252,6 +302,8 @@ impl Actor {
 
     fn receive(&mut self, message: AgentMsg) {
         let current = self.conn.as_ref().map(|conn| conn.generation());
+        self.own_activity_at = self.now();
+        self.idle_at = None;
         match message {
             AgentMsg::CallDone {
                 generation,
@@ -298,7 +350,9 @@ impl Actor {
     fn answered(&mut self, waiting: Waiting, result: Result<Value, AcpError>) {
         match waiting {
             Waiting::Attach => self.attach_answered(result),
+            Waiting::Read => self.read_answered(result),
             Waiting::Close => self.close_answered(result),
+            Waiting::Errand(errand) => self.errand_answered(errand, result),
             Waiting::Prompt { turn_id } => self.prompt_answered(&turn_id, result),
             Waiting::Steer(steering) => self.steer_answered(steering, result),
             Waiting::SetOption(call) => self.option_answered(call, result),
@@ -308,6 +362,9 @@ impl Actor {
 
     /// Writes an update into the timeline (T5, T17, T18, T22).
     fn update(&mut self, agent_session: &str, update: &Value) {
+        if self.is_history(agent_session, update) {
+            return;
+        }
         let usable = match self.binding {
             Binding::Attached => true,
             // The agent describes the session before it says that it is open.
@@ -351,28 +408,51 @@ impl Actor {
         })
     }
 
-    /// Goes on with whatever needs the agent. Every step ends here.
-    fn go_on(&mut self) {
-        let waits = self.pending.is_some()
-            || self.unsent().is_some()
-            || !self.option_calls.is_empty()
-            || self.creating.is_some()
-            || (self.regaining && !self.queue.is_empty());
-        if !waits {
-            self.regaining = false;
-            return;
-        }
+    /// Goes on with whatever is wanted of the agent. Every step ends here.
+    pub fn go_on(&mut self) {
+        self.go_on_releasing();
+        self.run_errands();
+        let needs_agent = self.needs_agent();
+        self.regaining &= needs_agent;
         match self.binding {
-            Binding::Viewing => self.attach(),
-            Binding::Attached => self.prepare(),
+            Binding::Viewing if self.past.is_reading() => {}
+            Binding::Viewing if !self.is_known() => {
+                if needs_agent || self.has_viewers() {
+                    self.read_first();
+                }
+            }
+            Binding::Viewing | Binding::Attached if self.is_stale() => {
+                if self.reach() {
+                    self.load();
+                }
+            }
+            Binding::Viewing if needs_agent => self.attach(),
+            Binding::Viewing => self.read_news(),
+            Binding::Attached => {
+                self.answer_from_memory();
+                self.prepare();
+                self.watch_idle();
+            }
             Binding::Connecting | Binding::Attaching | Binding::Closing => {}
         }
     }
 
-    /// The registry changed the row, or removed it.
+    /// Whether something waits for the agent to have the session open.
+    pub fn needs_agent(&self) -> bool {
+        self.pending.is_some()
+            || self.unsent().is_some()
+            || !self.option_calls.is_empty()
+            || self.creating.is_some()
+            || (self.regaining && !self.queue.is_empty())
+    }
+
+    /// The registry changed the row, or removed it, or the agent gave a new list.
     pub fn row_changed(&mut self) {
         self.gone = self.registry.index.row(&self.id).is_none();
         if !self.gone {
+            if self.past.subscribers > 0 {
+                self.look_elsewhere();
+            }
             self.commit();
         }
     }
@@ -556,7 +636,7 @@ fn is_fact(update: &Value) -> bool {
 }
 
 /// The timeline names the file, so it is there before anybody hears of it.
-fn store(blob: &StoreBlob) {
+pub fn store(blob: &StoreBlob) {
     let write = || -> io::Result<()> {
         fs::create_dir_all(blob.path.parent().unwrap_or(Path::new("")))?;
         fs::write(&blob.path, &blob.bytes)

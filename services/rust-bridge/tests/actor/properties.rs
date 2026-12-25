@@ -56,6 +56,8 @@ struct World {
     /// How often the agent got each message as a prompt or into a turn. A prompt that it could not
     /// take, because it had lost the session, does not count.
     given: HashMap<String, i32>,
+    /// The prompts that failed because the agent had lost the session.
+    lost: HashSet<String>,
 }
 
 #[tokio::test(start_paused = true)]
@@ -76,6 +78,7 @@ async fn the_properties_hold_in_any_order_of_events() {
                 pieces: 0,
                 tools: 0,
                 given: HashMap::new(),
+                lost: HashSet::new(),
             };
             world.hear();
             for _ in 0..STEPS {
@@ -194,9 +197,10 @@ impl World {
         let luck = self.dice.roll(8);
         match call.method.as_str() {
             "session/resume" if luck == 0 => call.fail(locked()),
-            "session/resume" if luck == 1 => call.fail(unknown_session()),
+            "session/resume" if luck == 1 => call.fail(rpc(-32603, "Internal error", Value::Null)),
             "session/resume" => call.answer(options("agent")),
-            "session/prompt" if luck == 0 => {
+            // Twice for the same message, and the session is gone.
+            "session/prompt" if luck == 0 && self.lost.insert(text(&call)) => {
                 *self.given.entry(text(&call)).or_default() -= 1;
                 call.fail(unknown_session());
                 // Whatever else it was asked about that session fails as well.
@@ -204,7 +208,7 @@ impl World {
                     call.fail(unknown_session());
                 }
             }
-            "session/prompt" if luck == 1 => call.fail(rpc(-32603, "Internal error", Value::Null)),
+            "session/prompt" if luck < 2 => call.fail(rpc(-32603, "Internal error", Value::Null)),
             "session/prompt" => {
                 let reasons = ["end_turn", "end_turn", "cancelled", "max_tokens"];
                 call.end(self.dice.pick(&reasons));

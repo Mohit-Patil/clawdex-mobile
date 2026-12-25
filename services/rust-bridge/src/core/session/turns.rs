@@ -189,6 +189,7 @@ impl Actor {
         }
         let params = json!({ "sessionId": self.own_id, "prompt": prompt });
         let turn_id = self.turn_id();
+        self.was_prompted = true;
         self.call("session/prompt", params, None, Waiting::Prompt { turn_id });
         self.set_state(TurnState::Running);
         self.commit();
@@ -451,8 +452,12 @@ impl Actor {
         let Some(turn) = &mut self.turn else {
             return;
         };
-        if error.code() != ErrorCode::SessionGone || turn.is_second_try {
+        if error.code() != ErrorCode::SessionGone {
             return self.fail_turn(error);
+        }
+        if turn.is_second_try {
+            self.fail_turn(error.clone());
+            return self.vanish(error);
         }
         if turn.is_stopping() {
             return self.end(TurnState::Interrupted, EndReason::Stopped);

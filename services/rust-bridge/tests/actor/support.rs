@@ -1,12 +1,13 @@
 //! A bridge with one session, `s1`, that is in the list of its agent.
 
+use chrono::DateTime;
 use codex_rust_bridge::{
-    acp::agent::{InitInfo, RpcError},
+    acp::agent::{AgentConn, InitInfo, RpcError},
     clock::Clock,
     core::{
         api::{
-            AgentSessions, Answer, CoreApi, Message, OptionChange, OptionRef, Outgoing, Reply,
-            SessionApi, Whole,
+            AgentSessions, Answer, CoreApi, Guard, Message, OptionChange, OptionRef, Outgoing,
+            Reply, SessionApi, Whole,
         },
         error::Result,
         hub::{Change, Hub},
@@ -38,11 +39,10 @@ pub struct Bridge {
     processes: u32,
 }
 
-/// An agent that can do everything.
+/// An agent that can do all that a turn needs. It shows no history, so that a test begins with the
+/// first call that it is about.
 pub fn all() -> InitInfo {
     InitInfo {
-        load: true,
-        read: true,
         list: true,
         resume: true,
         close: true,
@@ -65,6 +65,27 @@ impl Bridge {
         Self::start(agent, init, Arc::new(tempfile::tempdir().unwrap()))
     }
 
+    /// With an agent that shows what it has of the session without opening it.
+    pub fn that_reads() -> Self {
+        let init = InitInfo {
+            read: true,
+            load: true,
+            ..all()
+        };
+        Self::new("codex", init)
+    }
+
+    /// With one that opens the session for that. `is_poor`: it cannot resume or close one.
+    pub fn that_loads(is_poor: bool) -> Self {
+        let init = InitInfo {
+            load: true,
+            resume: !is_poor,
+            close: !is_poor,
+            ..all()
+        };
+        Self::new("opencode", init)
+    }
+
     /// Another bridge that finds what this one stored.
     pub fn again(&self) -> Self {
         let (agent, _) = self.id.parse().unwrap();
@@ -82,12 +103,7 @@ impl Bridge {
         let registry = Registry::start(agents.clone(), hub, state, clock.clone(), load);
         let conn = FakeConn::new(agent, 1, init);
         agents.run(conn.clone());
-        let cwd = folder.path().to_string_lossy();
-        registry.listed(AgentSessions {
-            agent_id: AgentId(agent.to_string()),
-            sessions: vec![json!({ "sessionId": "s1", "cwd": cwd, "title": "A title" })],
-        });
-        Self {
+        let bridge = Self {
             folder,
             agents,
             registry,
@@ -96,14 +112,40 @@ impl Bridge {
             changes,
             clock,
             processes: 1,
-        }
+        };
+        bridge.listed(&["s1"], None);
+        bridge
+    }
+
+    /// The agent gives a list of its sessions, which changed at this time.
+    pub fn listed(&self, own_ids: &[&str], at: Option<Ms>) {
+        let cwd = self.folder.path().to_string_lossy();
+        let at = at.and_then(DateTime::from_timestamp_millis);
+        let at = at.map(|at| at.to_rfc3339());
+        let row =
+            |id: &&str| json!({ "sessionId": id, "cwd": cwd, "title": "A title", "updatedAt": at });
+        self.registry.listed(AgentSessions {
+            agent_id: self.id.parse().unwrap().0,
+            sessions: own_ids.iter().map(row).collect(),
+        });
+    }
+
+    pub async fn open(&self) -> (Opened, Guard) {
+        self.session().open(None, 100).await.unwrap()
+    }
+
+    pub fn user(&self, id: &str, text: &str) {
+        let content = json!({ "type": "text", "text": text });
+        let update = json!({ "messageId": id, "content": content });
+        self.update("user_message_chunk", update);
     }
 
     /// A new process of the agent.
     pub fn restart_agent(&mut self) {
         let (agent, _) = self.id.parse().unwrap();
         self.processes += 1;
-        self.conn = FakeConn::new(&agent.0, self.processes, all());
+        let init = self.conn.init().clone();
+        self.conn = FakeConn::new(&agent.0, self.processes, init);
         self.agents.run(self.conn.clone());
     }
 
