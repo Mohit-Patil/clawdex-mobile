@@ -1,0 +1,512 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C1A0DE000000000000000040 /* ClawdexKit in Frameworks */ = {isa = PBXBuildFile; productRef = C1A0DE000000000000000042 /* ClawdexKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C1A0DE000000000000000028 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C1A0DE000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C1A0DE000000000000000010;
+			remoteInfo = Clawdex;
+		};
+		C1A0DE000000000000000038 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C1A0DE000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C1A0DE000000000000000010;
+			remoteInfo = Clawdex;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		C1A0DE000000000000000016 /* Clawdex.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Clawdex.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1A0DE000000000000000026 /* ClawdexTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClawdexTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1A0DE000000000000000036 /* ClawdexUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ClawdexUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		C1A0DE000000000000000018 /* Exceptions for "Clawdex" folder in "Clawdex" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Clawdex.entitlements,
+				Info.plist,
+			);
+			target = C1A0DE000000000000000010 /* Clawdex */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		C1A0DE000000000000000017 /* Clawdex */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				C1A0DE000000000000000018 /* Exceptions for "Clawdex" folder in "Clawdex" target */,
+			);
+			path = Clawdex;
+			sourceTree = "<group>";
+		};
+		C1A0DE000000000000000027 /* ClawdexTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ClawdexTests;
+			sourceTree = "<group>";
+		};
+		C1A0DE000000000000000037 /* ClawdexUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ClawdexUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C1A0DE000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C1A0DE000000000000000040 /* ClawdexKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1A0DE000000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+					);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1A0DE000000000000000032 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		C1A0DE000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				C1A0DE000000000000000017 /* Clawdex */,
+				C1A0DE000000000000000027 /* ClawdexTests */,
+				C1A0DE000000000000000037 /* ClawdexUITests */,
+				C1A0DE000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C1A0DE000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C1A0DE000000000000000016 /* Clawdex.app */,
+				C1A0DE000000000000000026 /* ClawdexTests.xctest */,
+				C1A0DE000000000000000036 /* ClawdexUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		C1A0DE000000000000000010 /* Clawdex */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1A0DE000000000000000014 /* Build configuration list for PBXNativeTarget "Clawdex" */;
+			buildPhases = (
+				C1A0DE000000000000000011 /* Sources */,
+				C1A0DE000000000000000012 /* Frameworks */,
+				C1A0DE000000000000000013 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C1A0DE000000000000000017 /* Clawdex */,
+			);
+			name = Clawdex;
+			packageProductDependencies = (
+				C1A0DE000000000000000042 /* ClawdexKit */,
+			);
+			productName = Clawdex;
+			productReference = C1A0DE000000000000000016 /* Clawdex.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C1A0DE000000000000000020 /* ClawdexTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1A0DE000000000000000024 /* Build configuration list for PBXNativeTarget "ClawdexTests" */;
+			buildPhases = (
+				C1A0DE000000000000000021 /* Sources */,
+				C1A0DE000000000000000022 /* Frameworks */,
+				C1A0DE000000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C1A0DE000000000000000029 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C1A0DE000000000000000027 /* ClawdexTests */,
+			);
+			name = ClawdexTests;
+			packageProductDependencies = (
+			);
+			productName = ClawdexTests;
+			productReference = C1A0DE000000000000000026 /* ClawdexTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		C1A0DE000000000000000030 /* ClawdexUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1A0DE000000000000000034 /* Build configuration list for PBXNativeTarget "ClawdexUITests" */;
+			buildPhases = (
+				C1A0DE000000000000000031 /* Sources */,
+				C1A0DE000000000000000032 /* Frameworks */,
+				C1A0DE000000000000000033 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C1A0DE000000000000000039 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C1A0DE000000000000000037 /* ClawdexUITests */,
+			);
+			name = ClawdexUITests;
+			packageProductDependencies = (
+			);
+			productName = ClawdexUITests;
+			productReference = C1A0DE000000000000000036 /* ClawdexUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C1A0DE000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					C1A0DE000000000000000010 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					C1A0DE000000000000000020 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = C1A0DE000000000000000010;
+					};
+					C1A0DE000000000000000030 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = C1A0DE000000000000000010;
+					};
+				};
+			};
+			buildConfigurationList = C1A0DE000000000000000004 /* Build configuration list for PBXProject "Clawdex" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = C1A0DE000000000000000002;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				C1A0DE000000000000000041 /* XCLocalSwiftPackageReference "Packages/ClawdexKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C1A0DE000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C1A0DE000000000000000010 /* Clawdex */,
+				C1A0DE000000000000000020 /* ClawdexTests */,
+				C1A0DE000000000000000030 /* ClawdexUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C1A0DE000000000000000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1A0DE000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1A0DE000000000000000033 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C1A0DE000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1A0DE000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1A0DE000000000000000031 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C1A0DE000000000000000029 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C1A0DE000000000000000010 /* Clawdex */;
+			targetProxy = C1A0DE000000000000000028 /* PBXContainerItemProxy */;
+		};
+		C1A0DE000000000000000039 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C1A0DE000000000000000010 /* Clawdex */;
+			targetProxy = C1A0DE000000000000000038 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		C1A0DE000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4NWUS8362L;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 6.0.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		C1A0DE000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4NWUS8362L;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 6.0.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		C1A0DE000000000000000015 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Clawdex/Clawdex.entitlements;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = Clawdex/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Clawdex;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Clawdex uses the camera to scan bridge pairing QR codes and capture photos you want to attach to a chat.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Clawdex connects to the bridge running on your own computer.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Clawdex uses the microphone to record a short voice message that is transcribed into your chat input.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mohitpatil973.clawdexmobile;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		C1A0DE000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Clawdex/Clawdex.entitlements;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = Clawdex/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Clawdex;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Clawdex uses the camera to scan bridge pairing QR codes and capture photos you want to attach to a chat.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Clawdex connects to the bridge running on your own computer.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Clawdex uses the microphone to record a short voice message that is transcribed into your chat input.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mohitpatil973.clawdexmobile;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		C1A0DE000000000000000025 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mohitpatil973.clawdexmobile.tests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Clawdex.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Clawdex";
+			};
+			name = Debug;
+		};
+		C1A0DE00000000000000002A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mohitpatil973.clawdexmobile.tests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Clawdex.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Clawdex";
+			};
+			name = Release;
+		};
+		C1A0DE000000000000000035 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.mohitpatil973.clawdexmobile.uitests;
+				TEST_TARGET_NAME = Clawdex;
+			};
+			name = Debug;
+		};
+		C1A0DE00000000000000003A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.mohitpatil973.clawdexmobile.uitests;
+				TEST_TARGET_NAME = Clawdex;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C1A0DE000000000000000004 /* Build configuration list for PBXProject "Clawdex" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1A0DE000000000000000005 /* Debug */,
+				C1A0DE000000000000000006 /* Release */,
+			);
+			defaultConfigurationName = Release;
+		};
+		C1A0DE000000000000000014 /* Build configuration list for PBXNativeTarget "Clawdex" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1A0DE000000000000000015 /* Debug */,
+				C1A0DE000000000000000019 /* Release */,
+			);
+			defaultConfigurationName = Release;
+		};
+		C1A0DE000000000000000024 /* Build configuration list for PBXNativeTarget "ClawdexTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1A0DE000000000000000025 /* Debug */,
+				C1A0DE00000000000000002A /* Release */,
+			);
+			defaultConfigurationName = Release;
+		};
+		C1A0DE000000000000000034 /* Build configuration list for PBXNativeTarget "ClawdexUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1A0DE000000000000000035 /* Debug */,
+				C1A0DE00000000000000003A /* Release */,
+			);
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		C1A0DE000000000000000041 /* XCLocalSwiftPackageReference "Packages/ClawdexKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/ClawdexKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C1A0DE000000000000000042 /* ClawdexKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ClawdexKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = C1A0DE000000000000000001 /* Project object */;
+}

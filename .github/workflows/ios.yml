@@ -2,12 +2,10 @@ name: iOS
 
 on:
   push:
-    branches:
-      - main
-      - "claude/**"
-    paths:
-      - "apps/ios/**"
-      - ".github/workflows/ios.yml"
+    branches: [main, "claude/**"]
+    paths: ["apps/ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["apps/ios/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
 permissions:
@@ -18,9 +16,110 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  core:
+    name: Core package
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path apps/ios/Packages/ClawdexKit
+
+  app:
+    name: App on ${{ matrix.device }} (Xcode ${{ matrix.xcode }})
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: macos-26, xcode: "26.6", device: iPhone 17 Pro }
+          - { image: xcode-27, xcode: "27.2", device: iPhone 18 Pro }
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+      BUNDLE_ID: com.mohitpatil973.clawdexmobile
+      DEVICE: ${{ matrix.device }}
+      OUT: ${{ github.workspace }}/apps/ios/build
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - uses: actions/checkout@v7
+
+      # Booting takes a minute or more, so it runs while the app compiles.
+      - name: Boot the newest matching simulator
+        run: |
+          xcodebuild -version
+          udid=$(xcrun simctl list devices available --json | jq -r --arg name "$DEVICE" '
+            [.devices | to_entries[] | select(.key | contains(".iOS-"))
+              | (.key | [scan("[0-9]+") | tonumber]) as $version
+              | .value[] | select(.name == $name) | {version: $version, udid}]
+            | sort_by(.version) | last | .udid // empty')
+          if [ -z "$udid" ]; then xcrun simctl list devices available; exit 1; fi
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+
+      - uses: actions/cache@v6
+        with:
+          path: apps/ios/build/SourcePackages
+          key: spm-${{ matrix.image }}-${{ hashFiles('apps/ios/**/Package.resolved') }}
+
+      # Ad hoc signing needs no account. Do not use CODE_SIGNING_ALLOWED=NO here: it drops the
+      # entitlements, and the Keychain then fails in the simulator with -34018.
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Clawdex.xcodeproj -scheme Clawdex \
+            -destination "id=$UDID" -derivedDataPath "$OUT" \
+            -clonedSourcePackagesDirPath "$OUT/SourcePackages" \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO \
+            | xcbeautify --renderer github-actions
+
+      - name: Test
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild test-without-building -project Clawdex.xcodeproj -scheme Clawdex \
+            -destination "id=$UDID" -derivedDataPath "$OUT" \
+            -resultBundlePath "$OUT/Tests.xcresult" -parallel-testing-enabled NO \
+            | xcbeautify --renderer github-actions
+
+      - name: Launch and take screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$OUT/shots"
+          xcrun simctl install "$UDID" "$OUT/Build/Products/Debug-iphonesimulator/Clawdex.app"
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100
+          for look in light dark; do
+            xcrun simctl ui "$UDID" appearance "$look"
+            pid=$(xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -ClawdexDemo YES | awk '{print $NF}')
+            sleep 5
+            xcrun simctl io "$UDID" screenshot "$OUT/shots/home-$look.png"
+            kill -0 "$pid" # simulator apps are ordinary processes of this Mac: fails if the app crashed
+          done
+
+      - name: Collect UI test screenshots
+        if: ${{ !cancelled() }}
+        run: xcrun xcresulttool export attachments --path "$OUT/Tests.xcresult" --output-path "$OUT/shots/tests"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots-${{ matrix.device }}
+          path: apps/ios/build/shots
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-results-${{ matrix.device }}
+          path: apps/ios/build/Tests.xcresult
+          if-no-files-found: ignore
+
   # Measures which App Transport Security settings let native code reach a
   # bridge on a LAN or Tailscale address over plain http/ws, and how large a
-  # WebSocket message the system APIs accept. Replaced by the app build.
+  # WebSocket message the system APIs accept. Temporary.
   network-policy:
     name: Network policy probe (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -254,7 +353,7 @@ jobs:
             xcrun simctl install "$UDID" "$name.app"
             xcrun simctl launch "$UDID" "dev.clawdex.$name"
             data=$(xcrun simctl get_app_container "$UDID" "dev.clawdex.$name" data)
-            for i in $(seq 1 90); do [ -f "$data/Documents/results.txt" ] && break; sleep 2; done
+            for _ in $(seq 1 90); do [ -f "$data/Documents/results.txt" ] && break; sleep 2; done
             echo "=== policy: $name"
             cat "$data/Documents/results.txt" || echo "no results"
           done
