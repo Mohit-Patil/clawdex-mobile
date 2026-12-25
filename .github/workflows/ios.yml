@@ -34,7 +34,7 @@ jobs:
   app:
     name: App on ${{ matrix.device }} (Xcode ${{ matrix.xcode }})
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -43,8 +43,12 @@ jobs:
           - image: macos-26
             xcode: "26.6"
             device: iPhone 17 Pro
-            pad: iPad Pro 11-inch
+            release: true
             tests: -skip-testing:ClawdexUITests/SceneTests/testScenesPad -skip-testing:ClawdexUITests/SceneTests/testScenesSmoke
+          - image: macos-26
+            xcode: "26.6"
+            device: iPad Pro 11-inch
+            tests: -only-testing:ClawdexUITests/SceneTests/testScenesPad
           # The short list, on the newest iOS.
           - image: xcode-27
             xcode: "27.2"
@@ -99,24 +103,9 @@ jobs:
             -resultBundlePath "$OUT/Tests.xcresult" -parallel-testing-enabled NO ${{ matrix.tests }} \
             | xcbeautify --renderer github-actions
 
-      - name: Test on an iPad
-        if: ${{ matrix.pad && !cancelled() }}
-        run: |
-          set -o pipefail
-          udid=$(Tools/simulator.sh "${{ matrix.pad }}")
-          xcrun simctl shutdown "$UDID"
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
-          xcodebuild test-without-building -project Clawdex.xcodeproj -scheme Clawdex \
-            -destination "id=$udid" -derivedDataPath "$OUT" \
-            -resultBundlePath "$OUT/TestsPad.xcresult" -parallel-testing-enabled NO \
-            -only-testing:ClawdexUITests/SceneTests/testScenesPad \
-            | xcbeautify --renderer github-actions
-
       # The tests run a debug build. This is the one people get: optimised, for a real device.
       - name: Build the release
-        if: ${{ matrix.pad && !cancelled() }}
+        if: ${{ matrix.release && !cancelled() }}
         run: Tools/release.sh
 
       # Every picture keeps the name its test gave it: <scene>-<device>-<appearance>-<size>.png
