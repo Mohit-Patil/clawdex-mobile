@@ -109,12 +109,20 @@ impl PathRules {
         purpose: Purpose,
         in_session: &dyn Fn(&Path) -> bool,
     ) -> Result<PathBuf, CoreError> {
-        let real = real_path(&self.root.join(path)).map_err(|_| missing(path, purpose))?;
+        let wanted = self.root.join(path);
+        let real = real_path(&wanted).ok();
+        // Nobody learns whether something exists where they may not look, so for a path that does
+        // not exist the nearest folder above it counts.
+        let nearest = || wanted.ancestors().find_map(|up| real_path(up).ok());
+        let place = real.clone().or_else(nearest).unwrap_or_default();
         let hidden = matches!(purpose, Purpose::ReadFile | Purpose::Image)
-            && self.private.iter().any(|private| real.starts_with(private));
+            && self
+                .private
+                .iter()
+                .any(|private| place.starts_with(private));
         let inside = self.outside_allowed
-            || real.starts_with(&self.root)
-            || (purpose.only_looks() && (real.starts_with(&self.uploads) || in_session(&real)));
+            || place.starts_with(&self.root)
+            || (purpose.only_looks() && (place.starts_with(&self.uploads) || in_session(&place)));
         if hidden || !inside {
             let shown = path.display();
             return Err(CoreError::new(
@@ -126,10 +134,10 @@ impl PathRules {
                 data.root = Some(path_to_string(&self.root));
             }));
         }
-        if purpose.fits(&real) {
-            Ok(real)
-        } else {
-            Err(unfit(path, purpose, real.is_dir()))
+        match real {
+            Some(real) if purpose.fits(&real) => Ok(real),
+            Some(real) => Err(unfit(path, purpose, real.is_dir())),
+            None => Err(missing(path, purpose)),
         }
     }
 }
@@ -311,9 +319,19 @@ mod tests {
             ("gone", Purpose::Attach, ErrorCode::PathNotFound),
             ("app/a.txt", Purpose::Git, ErrorCode::CwdInvalid),
             ("app", Purpose::ReadFile, ErrorCode::InvalidParams),
-            // Whether it fits is only said about a path that is allowed.
+            // Whether it exists and fits is only said about a path that is allowed.
             ("../other", Purpose::ReadFile, ErrorCode::PathOutsideRoot),
             ("../other/b.txt", Purpose::Git, ErrorCode::PathOutsideRoot),
+            (
+                "../other/gone/c",
+                Purpose::ReadFile,
+                ErrorCode::PathOutsideRoot,
+            ),
+            (
+                "private/gone",
+                Purpose::ReadFile,
+                ErrorCode::PathOutsideRoot,
+            ),
         ] {
             assert_eq!(computer.code(false, path, purpose), Some(code), "{path}");
         }
