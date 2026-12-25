@@ -284,8 +284,7 @@ async fn start_engines(
         config.allow_outside_root_cwd,
     ));
     let git = Arc::new(GitService::new(
-        terminal.clone(),
-        config.workdir.clone(),
+        &config.workdir,
         config.allow_outside_root_cwd,
     ));
     let updater = Arc::new(UpdateService::discover());

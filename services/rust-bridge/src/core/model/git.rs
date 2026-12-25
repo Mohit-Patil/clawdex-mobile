@@ -29,7 +29,13 @@ pub struct GitFileParams {
 #[serde(rename_all = "camelCase")]
 pub struct GitStatus {
     pub cwd: String,
+    /// The start of the commit's hash when no branch is checked out.
     pub branch: String,
+    /// No branch is checked out.
+    pub detached: bool,
+    /// The branch of a remote that this one follows, like `origin/main`.
+    pub upstream: Option<String>,
+    pub has_remote: bool,
     pub clean: bool,
     /// Commits.
     pub ahead: u64,

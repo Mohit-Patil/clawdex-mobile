@@ -1,9 +1,16 @@
-//! Cuts text so that an answer fits one frame. A cut never splits a character.
+//! Cuts text and lists so that an answer fits one frame. A cut never splits a character.
+
+use serde::Serialize;
 
 /// What an answer may take of a frame of 262,144 bytes. The rest is for its other fields.
 pub(super) const ROOM: usize = 240 * 1024;
 
-/// The end of `text`: at most `bytes`, and at most `room` when it is written as JSON.
+/// The start of `text`: at most `bytes`, and at most `room` when it is written as JSON.
+pub(super) fn first_part(text: &str, bytes: usize, room: usize) -> &str {
+    &text[..fitting(text.chars(), bytes, room)]
+}
+
+/// The end of `text`, with the same bounds.
 pub(super) fn last_part(text: &str, bytes: usize, room: usize) -> &str {
     &text[text.len() - fitting(text.chars().rev(), bytes, room)..]
 }
@@ -28,6 +35,16 @@ pub(super) fn last_parts(stdout: &str, stderr: &str, bytes: usize, room: usize) 
     let stderr = last_part(stderr, bytes, (room / 2).max(room - written(stdout)));
     let stdout = last_part(stdout, bytes, room - written(stderr));
     [stdout.to_string(), stderr.to_string()]
+}
+
+/// The items from the start that fit `ROOM` together when they are written as JSON.
+pub(super) fn first_items<T: Serialize>(items: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut size = 0;
+    let fits = |item: &T| {
+        size += serde_json::to_vec(item).map_or(0, |json| json.len() + 1);
+        size <= ROOM
+    };
+    items.into_iter().take_while(fits).collect()
 }
 
 /// The size of `text` in JSON.
@@ -57,12 +74,15 @@ mod tests {
 
     #[test]
     fn a_cut_never_splits_a_character() {
+        assert_eq!(first_part("aé€", 3, 100), "aé");
+        assert_eq!(first_part("aé€", 5, 100), "aé");
         assert_eq!(last_part("€éa", 2, 100), "a");
         assert_eq!(last_part("€éa", 100, 100), "€éa");
     }
 
     #[test]
     fn a_cut_counts_the_text_as_it_is_sent() {
+        assert_eq!(first_part("\n\n\n", 100, 5), "\n\n");
         assert_eq!(last_part("\u{1b}\u{1b}ab", 100, 8), "\u{1b}ab");
     }
 

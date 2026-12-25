@@ -310,8 +310,7 @@ pub(crate) async fn build_test_state() -> Arc<AppState> {
         config.allow_outside_root_cwd,
     ));
     let git = Arc::new(GitService::new(
-        terminal.clone(),
-        config.workdir.clone(),
+        &config.workdir,
         config.allow_outside_root_cwd,
     ));
     let updater = Arc::new(UpdateService::discover());
@@ -2248,6 +2247,38 @@ async fn only_the_client_that_asked_sees_the_output_of_a_command() {
     let response = recv_client_json(&mut rx).await;
     assert_eq!(response["result"], completed["params"]);
     assert!(other_rx.try_recv().is_err());
+
+    shutdown_test_backend(&state.backend).await;
+}
+
+#[tokio::test]
+async fn every_client_hears_of_a_restored_file() {
+    let state = build_test_state().await;
+    let folder = tempfile::tempdir().expect("folder");
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet", "--template="])
+        .arg(folder.path())
+        .status();
+    assert!(init.expect("git").success());
+    std::fs::write(folder.path().join("new.txt"), "new").expect("file");
+    let (client_id, mut rx) = add_test_client(&state.hub).await;
+    let (_other_id, mut other_rx) = add_test_client(&state.hub).await;
+
+    let request = json!({
+        "id": 1,
+        "method": "bridge/git/restore",
+        "params": { "cwd": folder.path(), "path": "new.txt" },
+    });
+    handle_client_message(client_id, request.to_string(), &state).await;
+
+    for rx in [&mut rx, &mut other_rx] {
+        let updated = recv_client_json(rx).await;
+        assert_eq!(updated["method"], "bridge/git/updated");
+        assert_eq!(updated["params"]["clean"], true);
+    }
+    let response = recv_client_json(&mut rx).await;
+    assert_eq!(response["result"]["restored"], true);
+    assert_eq!(response["result"]["action"], "deleted");
 
     shutdown_test_backend(&state.backend).await;
 }

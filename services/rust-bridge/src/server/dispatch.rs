@@ -532,6 +532,43 @@ pub(crate) async fn handle_bridge_method(
 
             Ok(push_value)
         }
+        "bridge/git/pull" => {
+            let request: GitQueryRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let pull = state.git.pull(request.cwd.as_deref()).await?;
+            if pull.pulled {
+                broadcast_git_status(state, request.cwd.as_deref()).await;
+            }
+
+            serde_json::to_value(pull).map_err(|error| BridgeError::server(&error.to_string()))
+        }
+        "bridge/git/fetch" => {
+            let request: GitQueryRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let fetch = state.git.fetch(request.cwd.as_deref()).await?;
+            if fetch.fetched {
+                broadcast_git_status(state, request.cwd.as_deref()).await;
+            }
+
+            serde_json::to_value(fetch).map_err(|error| BridgeError::server(&error.to_string()))
+        }
+        "bridge/git/restore" => {
+            let request: GitFileRequest =
+                serde_json::from_value(params.unwrap_or_else(|| json!({})))
+                    .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
+
+            let cwd = request.cwd.as_deref();
+            let restore = state.git.restore_file(&request.path, cwd).await?;
+            if restore.restored {
+                broadcast_git_status(state, cwd).await;
+            }
+
+            serde_json::to_value(restore).map_err(|error| BridgeError::server(&error.to_string()))
+        }
         "bridge/approvals/list" => {
             let list = state.backend.list_pending_approvals().await;
             serde_json::to_value(list).map_err(|error| BridgeError::server(&error.to_string()))
@@ -661,4 +698,14 @@ pub(crate) fn is_forwarded_method(method: &str) -> bool {
             | "turn/start"
             | "turn/steer"
     )
+}
+
+async fn broadcast_git_status(state: &Arc<AppState>, cwd: Option<&str>) {
+    let status = state.git.get_status(cwd).await;
+    if let Some(status) = status.ok().and_then(|it| serde_json::to_value(it).ok()) {
+        state
+            .hub
+            .broadcast_notification("bridge/git/updated", status)
+            .await;
+    }
 }

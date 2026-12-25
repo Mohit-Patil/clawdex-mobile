@@ -8,6 +8,9 @@
     "result": {
       "cwd": "/home/dev/app",
       "branch": "main",
+      "detached": false,
+      "upstream": "origin/main",
+      "hasRemote": true,
       "clean": false,
       "ahead": 0,
       "behind": 0,

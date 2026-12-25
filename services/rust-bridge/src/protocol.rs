@@ -28,23 +28,9 @@ pub(crate) struct BridgeUpdateStartRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct GitStatusResponse {
-    pub(crate) branch: String,
-    pub(crate) clean: bool,
+    #[serde(flatten)]
+    pub(crate) status: crate::core::model::GitStatus,
     pub(crate) raw: String,
-    pub(crate) files: Vec<GitStatusEntry>,
-    pub(crate) cwd: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GitStatusEntry {
-    pub(crate) path: String,
-    pub(crate) original_path: Option<String>,
-    pub(crate) index_status: String,
-    pub(crate) worktree_status: String,
-    pub(crate) staged: bool,
-    pub(crate) unstaged: bool,
-    pub(crate) untracked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,22 +59,6 @@ pub(crate) struct GitHistoryResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GitBranchSummary {
-    pub(crate) name: String,
-    pub(crate) remote: bool,
-    pub(crate) current: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GitBranchesResponse {
-    pub(crate) branches: Vec<GitBranchSummary>,
-    pub(crate) current: Option<String>,
-    pub(crate) cwd: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct GitCloneResponse {
     pub(crate) code: Option<i32>,
     pub(crate) stdout: String,
@@ -96,57 +66,7 @@ pub(crate) struct GitCloneResponse {
     pub(crate) cloned: bool,
     pub(crate) cwd: String,
     pub(crate) url: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GitStageResponse {
-    pub(crate) code: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-    pub(crate) staged: bool,
-    pub(crate) path: String,
-    pub(crate) cwd: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GitStageAllResponse {
-    pub(crate) code: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-    pub(crate) staged: bool,
-    pub(crate) cwd: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GitUnstageResponse {
-    pub(crate) code: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-    pub(crate) unstaged: bool,
-    pub(crate) path: String,
-    pub(crate) cwd: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GitUnstageAllResponse {
-    pub(crate) code: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-    pub(crate) unstaged: bool,
-    pub(crate) cwd: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct GitCommitResponse {
-    pub(crate) code: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-    pub(crate) committed: bool,
-    pub(crate) cwd: String,
+    pub(crate) timed_out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,15 +78,7 @@ pub(crate) struct GitSwitchResponse {
     pub(crate) switched: bool,
     pub(crate) branch: String,
     pub(crate) cwd: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct GitPushResponse {
-    pub(crate) code: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-    pub(crate) pushed: bool,
-    pub(crate) cwd: String,
+    pub(crate) timed_out: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
