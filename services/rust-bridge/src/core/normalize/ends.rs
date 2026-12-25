@@ -140,7 +140,7 @@ pub fn settle(timeline: &mut Timeline, keep_background: bool, now: Ms) {
     }
 }
 
-fn interrupt(timeline: &mut Timeline, mut item: Item, now: Ms) {
+pub(super) fn interrupt(timeline: &mut Timeline, mut item: Item, now: Ms) {
     item.status = ItemStatus::Interrupted;
     if let ItemBody::Tool { tool } = &mut item.body {
         tool.ended_at = Some(now);

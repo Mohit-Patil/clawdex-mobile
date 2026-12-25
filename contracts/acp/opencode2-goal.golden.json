@@ -1,0 +1,24 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d55531ae5ffeugbu0s4rMqchtQ",
+"person": [
+{"after":3,"does":"send","text":"/goal mock:text finish the work","call":2},
+{"after":10,"does":"quiet"},
+{"after":10,"does":"send","text":"/goal clear","call":3}
+],
+"shown": {"title":"mock:text finish the work","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":4,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t2","origin":"agent","state":"completed","startedAt":7,"endedAt":10,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaace771001Vp6R21X63pytif","files":[]},
+{"id":"t3","origin":"user","state":"completed","startedAt":10,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"/goal mock:text finish the work","textBytes":31,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"/goal mock:text finish the work"}]}},
+{"id":"msg_2aaace6f0001JZtbtPa7vtUtvf","turnId":"t2","status":"done","createdAt":7,"title":"OpenCode","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},
+{"id":"msg_2aaace771001Vp6R21X63pytif","turnId":"t2","status":"done","createdAt":9,"title":"OpenCode","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},
+{"id":"t3:user","turnId":"t3","status":"done","createdAt":10,"title":"You","text":"/goal clear","textBytes":11,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"/goal clear"}]}}
+],
+"patches": []
+}]
+}

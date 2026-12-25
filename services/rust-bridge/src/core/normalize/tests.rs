@@ -1,6 +1,7 @@
 //! One test per rule of section 7 of the design. What the real agents send is in
 //! `tests/transcripts.rs`; here is what a recording shows badly or not at all.
 
+mod children;
 mod edits;
 mod ends;
 mod facts;

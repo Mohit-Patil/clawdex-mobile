@@ -1,0 +1,27 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aaa2-5b91-7fa0-9dac-b20a39fe136e",
+"person": [
+{"after":5,"does":"send","text":"mock:text before","call":2},
+{"after":12,"does":"send","text":"mock:slow","call":3},
+{"after":19,"does":"send","text":"mock:text next prompt on the same session","call":4}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]},
+{"id":"t2","origin":"user","state":"failed","startedAt":12,"endedAt":19,"endReason":"error","error":{"code":"agent_crashed","message":"The Codex app-server was killed by SIGKILL, which usually means it ran out of memory.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t3","origin":"user","state":"completed","startedAt":19,"endedAt":26,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0008","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:text before","textBytes":16,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text before"}]}},
+{"id":"msg_mock_0002","turnId":"t1","status":"done","createdAt":7,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":12,"title":"You","text":"mock:slow","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:slow"}]}},
+{"id":"msg_mock_0006","turnId":"t2","status":"done","createdAt":14,"title":"Codex","text":"tick 0 tick 1 tick 2 tick 3 tick 4 tick 5 tic","textBytes":45,"truncated":false,"kind":"assistant"},
+{"id":"t2:x1","turnId":"t2","status":"done","createdAt":19,"title":"Codex stopped","text":"The Codex app-server was killed by SIGKILL, which usually means it ran out of memory.","textBytes":85,"truncated":false,"kind":"notice","notice":{"level":"error","code":"agent_crashed"}},
+{"id":"t3:user","turnId":"t3","status":"done","createdAt":19,"title":"You","text":"mock:text next prompt on the same session","textBytes":41,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text next prompt on the same session"}]}},
+{"id":"msg_mock_0008","turnId":"t3","status":"done","createdAt":22,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

@@ -95,8 +95,12 @@ impl Step<'_> {
         if output.exit_code.is_some() {
             tool.exit_code = Some(output.exit_code);
         }
+        let is_child = self.is_child(id);
         let title = match &tool.command {
             Some(command) => Some(command.as_str()),
+            None if tool.kind == ToolKind::Agent => update
+                .pointer("/rawInput/description")
+                .and_then(Value::as_str),
             None => string(update, "title"),
         };
         match title {
@@ -109,7 +113,9 @@ impl Step<'_> {
 
         let stopping = self.ctx.stopping && item.turn_id.as_deref() == self.ctx.active_turn;
         let failed = matches!(tool.exit_code, Some(Some(code)) if code != 0);
-        let status = next_status(item.status, string(update, "status"), stopping, failed);
+        // The call that starts a child is over at once. The child says itself where it stands.
+        let said = string(update, "status").filter(|_| !is_child);
+        let status = next_status(item.status, said, stopping, failed);
         let waits = open_request(self.timeline, id)
             .is_some_and(|request| request.kind == RequestKind::Approval);
         if status == ItemStatus::Running && !waits && tool.started_at.is_none() {
@@ -193,6 +199,9 @@ pub(super) fn describe(tool: &mut ToolBody, update: &Value, profile: &AgentProfi
     }
     if let Some(name) = string(update, "name") {
         tool.name = Some(name.to_string());
+    }
+    if tool.name.is_some() && tool.name.as_deref() == profile.subagent_tool {
+        tool.kind = ToolKind::Agent;
     }
     if let Some(input) = update.get("rawInput").filter(|input| says_something(input)) {
         tool.input = Some(input.to_string());

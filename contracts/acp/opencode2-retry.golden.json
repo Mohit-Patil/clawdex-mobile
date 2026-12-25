@@ -1,0 +1,19 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d5554cee5ffeST1JwN1jzzDlp2",
+"person": [
+{"after":3,"does":"send","text":"mock:http-500","call":2},
+{"after":14,"does":"stop"}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"interrupted","startedAt":3,"endedAt":15,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:http-500","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-500"}]}},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":4,"title":"Trying again","text":"mock error 500","textBytes":14,"truncated":false,"kind":"notice","notice":{"level":"warning","code":"retrying","retryAt":1798159723041,"attempt":7}}
+],
+"patches": []
+}]
+}

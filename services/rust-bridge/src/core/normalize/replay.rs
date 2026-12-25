@@ -490,7 +490,7 @@ impl<'a> Replay<'a> {
                     (item.created_at, tool.started_at, tool.ended_at) = (None, None, None);
                 }
                 _ => {
-                    let own = Some(item.id.as_str()).filter(|_| !is_made_here(&item));
+                    let own = (!is_made_here(&item)).then_some(item.id.as_str());
                     item.created_at = self.made_at(own);
                 }
             }

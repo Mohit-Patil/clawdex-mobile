@@ -1,0 +1,26 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d5554ce49ffelhQnnkzDXuWW52",
+"person": [
+{"after":3,"does":"send","text":"mock:subagent","call":2},
+{"after":16,"does":"answer","requestId":"r1","optionId":"once","sent":{"outcome":{"outcome":"selected","optionId":"once"}}},
+{"after":23,"does":"quiet"}
+],
+"shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":16,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaab33e4001kDidAWA6Y5XR6u","files":[],"steps":1},
+{"id":"t2","origin":"agent","state":"completed","startedAt":22,"endedAt":23,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaab354d001NzMDUgPUYLifaL","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:subagent","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:subagent"}]}},
+{"id":"call_mock_0004","turnId":"t1","status":"done","createdAt":4,"title":"Look around","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"agent","name":"subagent","background":true,"startedAt":5,"endedAt":21,"locations":[],"input":"{\"agent\":\"general\",\"description\":\"Look around\",\"prompt\":\"mock:shell echo from-the-child\"}","output":{"bytes":502,"tail":"The subagent is working in the background (sessionID: ses_d5554cc64ffepGdF867XzTx7HJ). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.\nDO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.\nWork on non-overlapping tasks, or briefly tell the user what you launched and end your response.\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.","truncated":false}}},
+{"id":"ses_d5554cc64ffepGdF867XzTx7HJ:call_mock_0008","turnId":"t1","status":"done","createdAt":10,"title":"echo from-the-child","text":"","textBytes":0,"truncated":false,"parentItemId":"call_mock_0004","kind":"tool","tool":{"kind":"execute","name":"shell","command":"echo from-the-child","cwd":"/work/project","exitCode":0,"background":true,"startedAt":16,"endedAt":18,"locations":[{"path":"/work/project"}],"output":{"bytes":15,"tail":"from-the-child\n","truncated":false}}},
+{"id":"r1","turnId":"t1","status":"done","createdAt":12,"title":"Approval needed","text":"echo from-the-child","textBytes":19,"truncated":false,"parentItemId":"call_mock_0004","kind":"request","request":{"id":"r1","sessionId":"opencode:ses_d5554ce49ffelhQnnkzDXuWW52","agentId":"opencode","turnId":"t1","aboutItemId":"ses_d5554cc64ffepGdF867XzTx7HJ:call_mock_0008","kind":"approval","state":"answered","title":"echo from-the-child","detail":{"toolKind":"execute","command":"echo from-the-child","cwd":"/work/project"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"},{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"reject","name":"Reject","kind":"reject_once","endsTurn":true}],"createdAt":12,"resolvedAt":16,"resolution":{"by":"client","optionId":"once"}}},
+{"id":"msg_2aaab33e4001kDidAWA6Y5XR6u","turnId":"t1","status":"done","createdAt":13,"title":"OpenCode","text":"The subagent finished.","textBytes":22,"truncated":false,"kind":"assistant"},
+{"id":"msg_2aaab3517001fchrWI1VgFu69W","turnId":"t1","status":"done","createdAt":19,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"parentItemId":"call_mock_0004","kind":"assistant"},
+{"id":"msg_2aaab354d001NzMDUgPUYLifaL","turnId":"t2","status":"done","createdAt":22,"title":"OpenCode","text":"The subagent finished.","textBytes":22,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

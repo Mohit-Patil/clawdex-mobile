@@ -3,7 +3,7 @@
 use super::{
     first_line, list,
     options::{is_mode, options_from},
-    string, Marker, NoTurn, Step,
+    string, Marker, Step, Written,
 };
 use crate::core::model::{
     Item, ItemBody, ItemStatus, Ms, NoticeBody, NoticeLevel, OptionValue, SlashCommand, Usage,
@@ -18,8 +18,6 @@ const COMPACTED: &str = "compacted";
 const NOT_RECORDED: &str = "not_recorded";
 /// For an agent that tries again and does not say why.
 const NO_ANSWER: &str = "The model provider did not answer.";
-
-type Written = Result<(), NoTurn>;
 
 impl Step<'_> {
     /// `session_info_update`: the title, and what agents add to it under `_meta`.

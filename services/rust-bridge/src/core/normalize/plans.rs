@@ -34,10 +34,9 @@ impl Step<'_> {
     /// The item of a plan of the active turn.
     pub(super) fn plan_item(&self, plan: Option<&str>) -> Result<String, NoTurn> {
         let turn = self.turn()?;
-        Ok(match plan {
-            Some(plan) => format!("{turn}:plan:{plan}"),
-            None => format!("{turn}:plan"),
-        })
+        // A child may call its plan like its parent does.
+        let names = [Some(turn), Some("plan"), self.parent.as_deref(), plan];
+        Ok(names.into_iter().flatten().collect::<Vec<_>>().join(":"))
     }
 
     /// A plan that the agent is about to ask the person about.

@@ -1,0 +1,18 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aaa2-5c7b-7f01-9c9f-8685dcdd7961",
+"person": [
+{"after":4,"does":"send","text":"mock:text number 0","call":2}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":4,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":4,"title":"You","text":"mock:text number 0","textBytes":18,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text number 0"}]}},
+{"id":"msg_mock_0002","turnId":"t1","status":"done","createdAt":7,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

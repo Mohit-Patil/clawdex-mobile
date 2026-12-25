@@ -1,6 +1,7 @@
 //! From what an agent sends to the timeline, and back to the agent (design, section 7). Nothing
 //! here does I/O or reads a clock, so that recorded sessions of the agents are its tests.
 
+mod children;
 mod edits;
 mod ends;
 mod facts;
@@ -63,6 +64,8 @@ pub struct Normalizer {
     messages: HashMap<(Voice, String), String>,
     /// The same for tool calls.
     calls: HashMap<String, String>,
+    /// The items of the child sessions.
+    children: HashMap<String, String>,
     /// Texts of the active turn that the agent is about to send again from their start, the newest
     /// first.
     retried: Vec<String>,
@@ -81,33 +84,28 @@ impl Normalizer {
         agent_session: &str,
         update: &Value,
     ) -> Applied {
-        if agent_session != ctx.root_session {
-            return Applied::Unknown;
-        }
-        let mut step = Step::new(self, timeline, ctx);
-        let written = match string(update, "sessionUpdate").unwrap_or_default() {
-            "agent_message_chunk" => step.agent_text(Voice::Assistant, update),
-            "agent_thought_chunk" => step.agent_text(Voice::Thought, update),
-            "user_message_chunk" => step.user_text(update),
-            "tool_call" | "tool_call_update" => step.tool_call(update),
-            "plan" | "plan_update" => step.plan(update),
-            "compaction_update" => step.compaction(update),
-            "compaction_summary_chunk" => step.compaction_text(update),
-            "notice" => step.agent_notice(update),
-            "session_info_update" => step.session_info(update),
-            "config_option_update" => step.options(update),
-            "current_mode_update" => step.mode(update),
-            "available_commands_update" => step.commands(update),
-            "usage_update" => step.usage(update),
-            "cursor_update" => step.turn_marker(update),
-            _ => return Applied::Unknown,
+        let is_root = agent_session == ctx.root_session;
+        // A child that works on when no turn is active does so in the turn that started it.
+        let turn_of_child = match is_root {
+            true => None,
+            false => Step::new(self, timeline, ctx).turn_of_child(agent_session, update),
+        };
+        let ctx = Ctx {
+            active_turn: ctx.active_turn.or(turn_of_child.as_deref()),
+            ..*ctx
+        };
+        let mut step = Step::new(self, timeline, &ctx);
+        let written = match is_root {
+            true => step.update(update),
+            false => step.child(agent_session, update),
         };
         match written {
-            Ok(()) => Applied::Done {
+            Some(Ok(())) => Applied::Done {
                 blobs: step.blobs,
                 marker: step.marker,
             },
-            Err(NoTurn) => Applied::NeedsTurn,
+            Some(Err(NoTurn)) => Applied::NeedsTurn,
+            None => Applied::Unknown,
         }
     }
 
@@ -119,11 +117,13 @@ impl Normalizer {
         &mut self,
         timeline: &mut Timeline,
         ctx: &Ctx,
-        _agent_session: &str,
+        agent_session: &str,
         params: &Value,
         id: String,
     ) -> Option<Request> {
-        Step::new(self, timeline, ctx).permission(params, id)
+        let mut step = Step::new(self, timeline, ctx);
+        step.parent = step.asking_child(agent_session, params);
+        step.permission(params, id)
     }
 
     /// `elicitation/create` with a form (section 7.7). Adds the request's item. A turn is active, as
@@ -132,11 +132,13 @@ impl Normalizer {
         &mut self,
         timeline: &mut Timeline,
         ctx: &Ctx,
-        _agent_session: &str,
+        agent_session: &str,
         params: &Value,
         id: String,
     ) -> Request {
-        Step::new(self, timeline, ctx).question(params, id)
+        let mut step = Step::new(self, timeline, ctx);
+        step.parent = step.asking_child(agent_session, params);
+        step.question(params, id)
     }
 
     /// Fills an empty timeline with the history that the agent sent between a read and its answer
@@ -241,6 +243,8 @@ pub struct LedgerEnd {
 /// The update is new work and no turn is active.
 struct NoTurn;
 
+type Written = Result<(), NoTurn>;
+
 /// One update on its way into the timeline. A function that returns `NoTurn` has changed nothing.
 struct Step<'a> {
     memory: &'a mut Normalizer,
@@ -262,6 +266,30 @@ impl<'a> Step<'a> {
             blobs: Vec::new(),
             marker: None,
         }
+    }
+
+    /// `None` when nothing here reads updates of this kind.
+    fn update(&mut self, update: &Value) -> Option<Written> {
+        Some(match string(update, "sessionUpdate").unwrap_or_default() {
+            "agent_message_chunk" => self.agent_text(Voice::Assistant, update),
+            "agent_thought_chunk" => self.agent_text(Voice::Thought, update),
+            "user_message_chunk" => self.user_text(update),
+            "tool_call" | "tool_call_update" => self.tool_call(update),
+            "plan" | "plan_update" => self.plan(update),
+            "subagent_update" => self.subagent(update),
+            // What the agents tell each other.
+            "session_message" => Ok(()),
+            "compaction_update" => self.compaction(update),
+            "compaction_summary_chunk" => self.compaction_text(update),
+            "notice" => self.agent_notice(update),
+            "session_info_update" => self.session_info(update),
+            "config_option_update" => self.options(update),
+            "current_mode_update" => self.mode(update),
+            "available_commands_update" => self.commands(update),
+            "usage_update" => self.usage(update),
+            "cursor_update" => self.turn_marker(update),
+            _ => return None,
+        })
     }
 
     fn turn(&self) -> Result<&'a str, NoTurn> {

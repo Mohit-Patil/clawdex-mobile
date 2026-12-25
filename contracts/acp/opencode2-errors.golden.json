@@ -1,0 +1,93 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d5554cd3fffe8ID1AMePocespU",
+"person": [
+{"after":3,"does":"send","text":"mock:http-401","call":2}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"failed","startedAt":3,"endedAt":4,"endReason":"error","error":{"code":"agent_signed_out","message":"OpenCode is signed out on this computer.","retryable":false},"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:http-401","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-401"}]}},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":4,"title":"Turn failed","text":"OpenCode is signed out on this computer.","textBytes":40,"truncated":false,"kind":"notice","notice":{"level":"error","code":"agent_signed_out"}}
+],
+"patches": []
+}, {
+"id": "ses_d5554ca70ffeaY3EPGUSQ24C44",
+"person": [
+{"after":6,"does":"send","text":"mock:http-400","call":4}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"failed","startedAt":6,"endedAt":7,"endReason":"error","error":{"code":"provider_error","message":"mock bad request","retryable":false},"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":6,"title":"You","text":"mock:http-400","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-400"}]}},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":7,"title":"Turn failed","text":"mock bad request","textBytes":16,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}}
+],
+"patches": []
+}, {
+"id": "ses_d5554c81fffettggANGzlWquU6",
+"person": [
+{"after":9,"does":"send","text":"mock:context-window","call":6}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"failed","startedAt":9,"endedAt":14,"endReason":"error","error":{"code":"provider_error","message":"Your input exceeds the context window of this model.","retryable":false},"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":9,"title":"You","text":"mock:context-window","textBytes":19,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:context-window"}]}},
+{"id":"msg_2aaab38df0013pHVQcUZPMQpYz","turnId":"t1","status":"failed","createdAt":10,"title":"Context not compacted","text":"Compaction summary did not match the required template","textBytes":54,"truncated":false,"kind":"notice","notice":{"level":"info","code":"compacted"}},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":14,"title":"Turn failed","text":"Your input exceeds the context window of this model.","textBytes":52,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}}
+],
+"patches": []
+}, {
+"id": "ses_d5554c5c9ffeBiW3EoIJuDnV74",
+"person": [
+{"after":16,"does":"send","text":"mock:failed","call":8},
+{"after":24,"does":"stop"}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"interrupted","startedAt":16,"endedAt":25,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":16,"title":"You","text":"mock:failed","textBytes":11,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:failed"}]}},
+{"id":"msg_2aaab3b2d001RMdqTUyPXUoAre","turnId":"t1","status":"done","createdAt":17,"title":"OpenCode","text":"partial ","textBytes":8,"truncated":false,"kind":"assistant"},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":18,"title":"Trying again","text":"mock stream failure","textBytes":19,"truncated":false,"kind":"notice","notice":{"level":"warning","code":"retrying","retryAt":1798159691234,"attempt":4}}
+],
+"patches": []
+}, {
+"id": "ses_d5554a090ffeosuTBfrt6rlnsT",
+"person": [
+{"after":27,"does":"send","text":"mock:drop","call":10},
+{"after":35,"does":"stop"}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"interrupted","startedAt":27,"endedAt":36,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":27,"title":"You","text":"mock:drop","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:drop"}]}},
+{"id":"msg_2aaab6066001Z4LGA9bKoYMS1l","turnId":"t1","status":"done","createdAt":28,"title":"OpenCode","text":"partial ","textBytes":8,"truncated":false,"kind":"assistant"},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":29,"title":"Trying again","text":"Connection lost while reading the response: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()","textBytes":179,"truncated":false,"kind":"notice","notice":{"level":"warning","code":"retrying","retryAt":1798159700500,"attempt":4}}
+],
+"patches": []
+}, {
+"id": "ses_d55547b5affeICNohO4GTp6aS6",
+"person": [
+{"after":38,"does":"send","text":"mock:http-429-usage","call":12}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"failed","startedAt":38,"endedAt":39,"endReason":"error","error":{"code":"quota_exceeded","message":"The usage limit has been reached","retryable":true},"messageId":null,"finalItemId":null,"files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":38,"title":"You","text":"mock:http-429-usage","textBytes":19,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-429-usage"}]}},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":39,"title":"Turn failed","text":"The usage limit has been reached","textBytes":32,"truncated":false,"kind":"notice","notice":{"level":"error","code":"quota_exceeded"}}
+],
+"patches": []
+}]
+}

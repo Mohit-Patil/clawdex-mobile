@@ -494,7 +494,12 @@ fn what_nobody_reads_is_unknown() {
     }
 
     let of_child = live.with_ctx(|normalizer, timeline, ctx| {
-        normalizer.apply_update(timeline, ctx, "child", &thought("th", "Hm"))
+        normalizer.apply_update(
+            timeline,
+            ctx,
+            "child",
+            &json!({ "sessionUpdate": "from_the_future" }),
+        )
     });
     assert_eq!(of_child, Applied::Unknown);
 }

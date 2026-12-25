@@ -1,0 +1,30 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aa9d-2afe-7d43-b7ab-f2d1a3f558b3",
+"person": [
+{"after":12,"does":"send","text":"mock:long-shell for i in 1 2 3; do echo tick $i; sleep 1; done","call":3},
+{"after":14,"does":"steer","text":"also say hello (steered)"},
+{"after":20,"does":"send","text":"mock:slow","call":5},
+{"after":26,"does":"steer","text":"mock:text steered into text"}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"agent","state":"completed","startedAt":7,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]},
+{"id":"t2","origin":"user","state":"completed","startedAt":12,"endedAt":20,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0009","files":[],"steps":1},
+{"id":"t3","origin":"user","state":"completed","startedAt":20,"endedAt":32,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000d","files":[]}
+],
+"items": [
+{"id":"msg_mock_0002","turnId":"t1","status":"done","createdAt":8,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":12,"title":"You","text":"mock:long-shell for i in 1 2 3; do echo tick $i; sleep 1; done","textBytes":62,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:long-shell for i in 1 2 3; do echo tick $i; sleep 1; done"}]}},
+{"id":"exec-063a70f1-eaea-4254-ba8c-ae7bdd6b12ee","turnId":"t2","status":"done","createdAt":14,"title":"for i in 1 2 3; do echo tick $i; sleep 1; done","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"exec_command","command":"for i in 1 2 3; do echo tick $i; sleep 1; done","cwd":"/work/project","exitCode":0,"background":true,"startedAt":14,"endedAt":34,"locations":[],"output":{"bytes":21,"tail":"tick 1\ntick 2\ntick 3\n","truncated":false}}},
+{"id":"t2:steer:1","turnId":"t2","status":"done","createdAt":14,"title":"You","text":"also say hello (steered)","textBytes":24,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"steer","origin":"client","content":[{"type":"text","text":"also say hello (steered)"}]}},
+{"id":"msg_mock_0009","turnId":"t2","status":"done","createdAt":17,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},
+{"id":"t3:user","turnId":"t3","status":"done","createdAt":20,"title":"You","text":"mock:slow","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:slow"}]}},
+{"id":"msg_mock_000b","turnId":"t3","status":"done","createdAt":22,"title":"Codex","text":"tick 0 tick 1 tick 2 tick 3 tick 4 t","textBytes":36,"truncated":false,"kind":"assistant"},
+{"id":"t3:steer:1","turnId":"t3","status":"done","createdAt":26,"title":"You","text":"mock:text steered into text","textBytes":27,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"steer","origin":"client","content":[{"type":"text","text":"mock:text steered into text"}]}},
+{"id":"msg_mock_000d","turnId":"t3","status":"done","createdAt":29,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

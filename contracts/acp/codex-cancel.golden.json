@@ -1,0 +1,39 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aa9c-71b4-7bc1-b574-07cf0338e806",
+"person": [
+{"after":5,"does":"send","text":"mock:slow","call":2},
+{"after":14,"does":"stop"},
+{"after":16,"does":"send","text":"mock:long-shell","call":3},
+{"after":19,"does":"stop"},
+{"after":23,"does":"send","text":"mock:approval","call":4},
+{"after":27,"does":"stop"},
+{"after":33,"does":"send","text":"mock:slow","call":5},
+{"after":38,"does":"stop"},
+{"after":41,"does":"send","text":"mock:text","call":6}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"interrupted","startedAt":5,"endedAt":16,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t2","origin":"user","state":"interrupted","startedAt":16,"endedAt":23,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1},
+{"id":"t3","origin":"user","state":"interrupted","startedAt":23,"endedAt":33,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1},
+{"id":"t4","origin":"user","state":"interrupted","startedAt":33,"endedAt":41,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t5","origin":"user","state":"completed","startedAt":41,"endedAt":46,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000e","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:slow","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:slow"}]}},
+{"id":"msg_mock_0002","turnId":"t1","status":"done","createdAt":7,"title":"Codex","text":"tick 0 tick 1 tick 2 tick 3 tick 4 tick 5 tick 6 tick ","textBytes":54,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":16,"title":"You","text":"mock:long-shell","textBytes":15,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:long-shell"}]}},
+{"id":"exec-930ed61d-d468-48b5-981c-a389bfc6020c","turnId":"t2","status":"interrupted","createdAt":18,"title":"for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo tick $i; sleep 1; done","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"exec_command","command":"for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo tick $i; sleep 1; done","cwd":"/work/project","exitCode":-1,"background":false,"startedAt":18,"endedAt":20,"locations":[],"output":{"bytes":14,"tail":"tick 1\ntick 2\n","truncated":false}}},
+{"id":"t3:user","turnId":"t3","status":"done","createdAt":23,"title":"You","text":"mock:approval","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:approval"}]}},
+{"id":"exec-d6f79304-c6a3-486f-af58-989f5514673d","turnId":"t3","status":"interrupted","createdAt":25,"title":"touch approved.txt && echo approved","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project","exitCode":null,"background":false,"startedAt":null,"endedAt":30,"locations":[],"output":{"bytes":0,"tail":"","truncated":false}}},
+{"id":"r1","turnId":"t3","status":"done","createdAt":27,"title":"Approval needed","text":"touch approved.txt && echo approved","textBytes":35,"truncated":false,"kind":"request","request":{"id":"r1","sessionId":"codex:01a2aa9c-71b4-7bc1-b574-07cf0338e806","agentId":"codex","turnId":"t3","aboutItemId":"exec-d6f79304-c6a3-486f-af58-989f5514673d","kind":"approval","state":"withdrawn","title":"touch approved.txt && echo approved","detail":{"toolKind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project"},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"accept_execpolicy_amendment","name":"Yes, and don't ask again for commands that start with `touch approved.txt`","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":27,"resolvedAt":27,"resolution":{"by":"bridge"}}},
+{"id":"t4:user","turnId":"t4","status":"done","createdAt":33,"title":"You","text":"mock:slow","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:slow"}]}},
+{"id":"msg_mock_000c","turnId":"t4","status":"done","createdAt":35,"title":"Codex","text":"tick 0 tick 1 tick 2 tick 3 tick 4 t","textBytes":36,"truncated":false,"kind":"assistant"},
+{"id":"t5:user","turnId":"t5","status":"done","createdAt":41,"title":"You","text":"mock:text","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text"}]}},
+{"id":"msg_mock_000e","turnId":"t5","status":"done","createdAt":43,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

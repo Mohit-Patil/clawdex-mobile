@@ -1,0 +1,22 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d55540006ffeSqf0pFXn7mJw7N",
+"person": [
+{"after":3,"does":"send","text":"mock:background","call":2},
+{"after":13,"does":"quiet"}
+],
+"shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaac0206001d1X4BeOMpCo42Q","files":[],"steps":1},
+{"id":"t2","origin":"agent","state":"completed","startedAt":12,"endedAt":13,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaac11b0001W9dwiYXAqdJhaI","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:background","textBytes":15,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:background"}]}},
+{"id":"call_mock_0004","turnId":"t1","status":"done","createdAt":4,"title":"for i in 1 2 3 4; do echo bg $i; sleep 1; done","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"for i in 1 2 3 4; do echo bg $i; sleep 1; done","cwd":"/work/project","exitCode":null,"background":false,"startedAt":5,"endedAt":7,"locations":[{"path":"/work/project"}],"output":{"bytes":855,"tail":"Command moved to the background (shell ID: sh_2aaac01a70017fG6ef6GySxqgn).\nPID: 11940\nOutput is streaming to: /home/dev/.local/share/opencode/shell/89e108dc02ad3a070b5511ca7634af0169b92a53/sh_2aaac01a70017fG6ef6GySxqgn.outYou will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes.","truncated":false}}},
+{"id":"msg_2aaac0206001d1X4BeOMpCo42Q","turnId":"t1","status":"done","createdAt":8,"title":"OpenCode","text":"Started it in the background.","textBytes":29,"truncated":false,"kind":"assistant"},
+{"id":"msg_2aaac11b0001W9dwiYXAqdJhaI","turnId":"t2","status":"done","createdAt":12,"title":"OpenCode","text":"Started it in the background.","textBytes":29,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

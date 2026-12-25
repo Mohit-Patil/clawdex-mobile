@@ -1,0 +1,99 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d554fa684ffeT5mtiOg5DWYS2S",
+"person": [
+{"after":1,"does":"load","call":1},
+{"after":25,"does":"load","call":2}
+],
+"shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"low","mode":"build"},"commands":["customize-opencode","init","review"],"elsewhere":false},
+"turns": [
+{"id":"h_c12fc2cd8bfb695d","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab05b1f001Bo0mBV8me9EJl3","files":[]},
+{"id":"h_a0147967fc769723","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab066a9001B8F8sn2a510WNe","files":[],"steps":1},
+{"id":"h_eb53b6813bfca04a","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab0698b001pfgp23JeRPtdB7","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":1},
+{"id":"h_f264df63c4c7f84b","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab06c75001nqpLIwDEHA63hN","files":[],"steps":1},
+{"id":"h_03aa269281501a7c","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab06e9a001d2K5lhkskw0tKA","files":[]}
+],
+"items": [
+{"id":"h_c12fc2cd8bfb695d:user","turnId":"h_c12fc2cd8bfb695d","status":"done","createdAt":1798160014068,"title":"You","text":"mock:reasoning","textBytes":14,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:reasoning"}]}},
+{"id":"prt_2aab062c2001Ay7d24zOH3sUjQ","turnId":"h_c12fc2cd8bfb695d","status":"done","createdAt":1798160016066,"title":"Thinking","text":"**Thinking about it**\n\nThe user wants a short answer.","textBytes":53,"truncated":false,"kind":"thought"},
+{"id":"msg_2aab05b1f001Bo0mBV8me9EJl3","turnId":"h_c12fc2cd8bfb695d","status":"done","createdAt":1798160014111,"title":"OpenCode","text":"The answer is 42.","textBytes":17,"truncated":false,"kind":"assistant"},
+{"id":"h_a0147967fc769723:user","turnId":"h_a0147967fc769723","status":"done","createdAt":1798160016618,"title":"You","text":"mock:shell","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:shell"}]}},
+{"id":"call_mock_0004","turnId":"h_a0147967fc769723","status":"done","createdAt":null,"title":"echo hello-from-shell; ls","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"echo hello-from-shell; ls","cwd":"/work/project","exitCode":0,"background":false,"startedAt":null,"endedAt":null,"locations":[{"path":"/work/project"}],"output":{"bytes":31,"tail":"hello-from-shell\nREADME.md\nsrc\n","truncated":false}}},
+{"id":"msg_2aab066a9001B8F8sn2a510WNe","turnId":"h_a0147967fc769723","status":"done","createdAt":1798160017065,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"},
+{"id":"h_eb53b6813bfca04a:user","turnId":"h_eb53b6813bfca04a","status":"done","createdAt":1798160017598,"title":"You","text":"mock:patch","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:patch"}]}},
+{"id":"call_mock_0007","turnId":"h_eb53b6813bfca04a","status":"done","createdAt":null,"title":"src/greet.txt","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","startedAt":null,"endedAt":null,"locations":[{"path":"/work/project/src/greet.txt"}],"input":"{\"filePath\":\"src/greet.txt\",\"oldString\":\"hello world\",\"newString\":\"hello mock\"}","output":{"bytes":26,"tail":"Edit applied successfully.","truncated":false},"files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}]}},
+{"id":"msg_2aab0698b001pfgp23JeRPtdB7","turnId":"h_eb53b6813bfca04a","status":"done","createdAt":1798160017803,"title":"OpenCode","text":"Patched the file.","textBytes":17,"truncated":false,"kind":"assistant"},
+{"id":"h_f264df63c4c7f84b:user","turnId":"h_f264df63c4c7f84b","status":"done","createdAt":1798160018373,"title":"You","text":"mock:fail","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:fail"}]}},
+{"id":"call_mock_000a","turnId":"h_f264df63c4c7f84b","status":"failed","createdAt":null,"title":"echo to-stderr 1>&2; exit 3","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"echo to-stderr 1>&2; exit 3","cwd":"/work/project","exitCode":3,"background":false,"startedAt":null,"endedAt":null,"locations":[{"path":"/work/project"}],"output":{"bytes":10,"tail":"to-stderr\n","truncated":false}}},
+{"id":"msg_2aab06c75001nqpLIwDEHA63hN","turnId":"h_f264df63c4c7f84b","status":"done","createdAt":1798160018549,"title":"OpenCode","text":"The command failed.","textBytes":19,"truncated":false,"kind":"assistant"},
+{"id":"h_03aa269281501a7c:user","turnId":"h_03aa269281501a7c","status":"done","createdAt":1798160019000,"title":"You","text":"mock:echo saw it\nCalled the Read tool with the following input: {\"filePath\":\"/work/project/README.md\"}\n<path>/work/project/README.md</path>\n<type>file</type>\n<content>\n1: # Demo\n2: \n3: This is a tiny demo repo.\n\n(End of file - total 3 lines)\n</content>\n[/work/project/src/greet.txt]\nembedded text","textBytes":296,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:echo saw it"},{"type":"image","path":"/uploads/6b7fa434f92a8b80.png","name":"6b7fa434f92a8b80.png","mime":"image/png","bytes":70},{"type":"text","text":"Called the Read tool with the following input: {\"filePath\":\"/work/project/README.md\"}"},{"type":"text","text":"<path>/work/project/README.md</path>\n<type>file</type>\n<content>\n1: # Demo\n2: \n3: This is a tiny demo repo.\n\n(End of file - total 3 lines)\n</content>"},{"type":"file","path":"README.md","name":"README.md"},{"type":"text","text":"[/work/project/src/greet.txt]\nembedded text"}]}},
+{"id":"msg_2aab06e9a001d2K5lhkskw0tKA","turnId":"h_03aa269281501a7c","status":"done","createdAt":1798160019098,"title":"OpenCode","text":"saw it","textBytes":6,"truncated":false,"kind":"assistant"}
+],
+"patches": [
+{"item":"call_mock_0007","path":"src/greet.txt","lineNumbers":false,"patch":"--- a/src/greet.txt\n+++ b/src/greet.txt\n@@ -1,1 +1,1 @@\n-hello world\n+hello mock\n"}
+],
+"afterRestart": []
+}, {
+"id": "ses_d554f8f8dffe1vspKdyLF58aE1",
+"person": [
+{"after":51,"does":"send","text":"mock:text after resume","call":4},
+{"after":109,"does":"load","call":10}
+],
+"shown": {"title":"","usage":{"used":1200,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"low","mode":"build"},"commands":["customize-opencode","init","review"],"elsewhere":true},
+"turns": [
+{"id":"h_7e677442c95eb59f","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab0708f001FSzBXeeRPxY8AR","files":[]},
+{"id":"t1","origin":"user","state":"completed","startedAt":51,"endedAt":54,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aab0877f001VdoVWpNkOXub8J","files":[]}
+],
+"items": [
+{"id":"h_7e677442c95eb59f:user","turnId":"h_7e677442c95eb59f","status":"done","createdAt":1798160019580,"title":"You","text":"mock:text two","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:text two"}]}},
+{"id":"msg_2aab0708f001FSzBXeeRPxY8AR","turnId":"h_7e677442c95eb59f","status":"done","createdAt":1798160019599,"title":"OpenCode","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":51,"title":"You","text":"mock:text after resume","textBytes":22,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text after resume"}]}},
+{"id":"msg_2aab0877f001VdoVWpNkOXub8J","turnId":"t1","status":"done","createdAt":52,"title":"OpenCode","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": [],
+"afterRestart": [
+{"added":"h_7e677442c95eb59f","title":null,"text":null},
+{"added":"h_7e677442c95eb59f:user","title":"You","text":"mock:text two"},
+{"added":"msg_2aab0708f001FSzBXeeRPxY8AR","title":"OpenCode","text":"pong"}
+]
+}, {
+"id": "ses_d554f745fffeMe8pbXY5xBR0Gm",
+"person": [
+{"after":54,"does":"load","call":5},
+{"after":78,"does":"send","text":"mock:text in fork","call":6},
+{"after":81,"does":"load","call":7}
+],
+"shown": {"title":"","usage":{"used":1200,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"low","mode":"build"},"commands":["customize-opencode","init","review"],"elsewhere":false},
+"turns": [
+{"id":"h_88f7061f0be26e02","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab08ba7001GGFa3ZdcsDpMBU","files":[]},
+{"id":"h_39a115404a509657","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab08bbc001b4snF0nfcg0XTV","files":[],"steps":1},
+{"id":"h_3f3e7178a40f2aec","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab08bca001J9J5NPPpNYMpKv","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":1},
+{"id":"h_7fc7a3f62aca3b2e","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab08bd6001NFfgfsLZXHG1BX","files":[],"steps":1},
+{"id":"h_363b0520b49aaf86","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aab08bdf002ZCoBmhJZSBTdJ0","files":[]},
+{"id":"t1","origin":"user","state":"completed","startedAt":78,"endedAt":81,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aab08d8d001wXGm9gywKiE481","files":[]}
+],
+"items": [
+{"id":"h_88f7061f0be26e02:user","turnId":"h_88f7061f0be26e02","status":"done","createdAt":1798160026531,"title":"You","text":"mock:reasoning","textBytes":14,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:reasoning"}]}},
+{"id":"prt_2aab08bab0018hzyAlIcLS1LhU","turnId":"h_88f7061f0be26e02","status":"done","createdAt":1798160026539,"title":"Thinking","text":"**Thinking about it**\n\nThe user wants a short answer.","textBytes":53,"truncated":false,"kind":"thought"},
+{"id":"msg_2aab08ba7001GGFa3ZdcsDpMBU","turnId":"h_88f7061f0be26e02","status":"done","createdAt":1798160026535,"title":"OpenCode","text":"The answer is 42.","textBytes":17,"truncated":false,"kind":"assistant"},
+{"id":"h_39a115404a509657:user","turnId":"h_39a115404a509657","status":"done","createdAt":1798160026545,"title":"You","text":"mock:shell","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:shell"}]}},
+{"id":"call_mock_0004","turnId":"h_39a115404a509657","status":"done","createdAt":null,"title":"echo hello-from-shell; ls","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"echo hello-from-shell; ls","cwd":"/work/project","exitCode":0,"background":false,"startedAt":null,"endedAt":null,"locations":[{"path":"/work/project"}],"output":{"bytes":31,"tail":"hello-from-shell\nREADME.md\nsrc\n","truncated":false}}},
+{"id":"msg_2aab08bbc001b4snF0nfcg0XTV","turnId":"h_39a115404a509657","status":"done","createdAt":1798160026556,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"},
+{"id":"h_3f3e7178a40f2aec:user","turnId":"h_3f3e7178a40f2aec","status":"done","createdAt":1798160026561,"title":"You","text":"mock:patch","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:patch"}]}},
+{"id":"call_mock_0007","turnId":"h_3f3e7178a40f2aec","status":"done","createdAt":null,"title":"src/greet.txt","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","startedAt":null,"endedAt":null,"locations":[{"path":"/work/project/src/greet.txt"}],"input":"{\"filePath\":\"src/greet.txt\",\"oldString\":\"hello world\",\"newString\":\"hello mock\"}","output":{"bytes":26,"tail":"Edit applied successfully.","truncated":false},"files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}]}},
+{"id":"msg_2aab08bca001J9J5NPPpNYMpKv","turnId":"h_3f3e7178a40f2aec","status":"done","createdAt":1798160026570,"title":"OpenCode","text":"Patched the file.","textBytes":17,"truncated":false,"kind":"assistant"},
+{"id":"h_7fc7a3f62aca3b2e:user","turnId":"h_7fc7a3f62aca3b2e","status":"done","createdAt":1798160026575,"title":"You","text":"mock:fail","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:fail"}]}},
+{"id":"call_mock_000a","turnId":"h_7fc7a3f62aca3b2e","status":"failed","createdAt":null,"title":"echo to-stderr 1>&2; exit 3","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"echo to-stderr 1>&2; exit 3","cwd":"/work/project","exitCode":3,"background":false,"startedAt":null,"endedAt":null,"locations":[{"path":"/work/project"}],"output":{"bytes":10,"tail":"to-stderr\n","truncated":false}}},
+{"id":"msg_2aab08bd6001NFfgfsLZXHG1BX","turnId":"h_7fc7a3f62aca3b2e","status":"done","createdAt":1798160026582,"title":"OpenCode","text":"The command failed.","textBytes":19,"truncated":false,"kind":"assistant"},
+{"id":"h_363b0520b49aaf86:user","turnId":"h_363b0520b49aaf86","status":"done","createdAt":1798160026586,"title":"You","text":"mock:echo saw it\nCalled the Read tool with the following input: {\"filePath\":\"/work/project/README.md\"}\n<path>/work/project/README.md</path>\n<type>file</type>\n<content>\n1: # Demo\n2: \n3: This is a tiny demo repo.\n\n(End of file - total 3 lines)\n</content>\n[/work/project/src/greet.txt]\nembedded text","textBytes":296,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:echo saw it"},{"type":"image","path":"/uploads/6b7fa434f92a8b80.png","name":"6b7fa434f92a8b80.png","mime":"image/png","bytes":70},{"type":"text","text":"Called the Read tool with the following input: {\"filePath\":\"/work/project/README.md\"}"},{"type":"text","text":"<path>/work/project/README.md</path>\n<type>file</type>\n<content>\n1: # Demo\n2: \n3: This is a tiny demo repo.\n\n(End of file - total 3 lines)\n</content>"},{"type":"file","path":"README.md","name":"README.md"},{"type":"text","text":"[/work/project/src/greet.txt]\nembedded text"}]}},
+{"id":"msg_2aab08bdf002ZCoBmhJZSBTdJ0","turnId":"h_363b0520b49aaf86","status":"done","createdAt":1798160026591,"title":"OpenCode","text":"saw it","textBytes":6,"truncated":false,"kind":"assistant"},
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":78,"title":"You","text":"mock:text in fork","textBytes":17,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text in fork"}]}},
+{"id":"msg_2aab08d8d001wXGm9gywKiE481","turnId":"t1","status":"done","createdAt":79,"title":"OpenCode","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": [
+{"item":"call_mock_0007","path":"src/greet.txt","lineNumbers":false,"patch":"--- a/src/greet.txt\n+++ b/src/greet.txt\n@@ -1,1 +1,1 @@\n-hello world\n+hello mock\n"}
+],
+"afterRestart": []
+}]
+}

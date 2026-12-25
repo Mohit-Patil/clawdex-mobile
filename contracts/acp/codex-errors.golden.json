@@ -1,0 +1,58 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aa9d-2b95-7e00-8b47-9a3bf87e8b02",
+"person": [
+{"after":28,"does":"send","text":"mock:http-401","call":22},
+{"after":33,"does":"send","text":"mock:http-429","call":23},
+{"after":37,"does":"send","text":"mock:http-429-usage","call":24},
+{"after":41,"does":"send","text":"mock:http-500","call":25},
+{"after":45,"does":"send","text":"mock:http-400","call":26},
+{"after":49,"does":"send","text":"mock:context-window","call":27},
+{"after":54,"does":"send","text":"mock:failed","call":28},
+{"after":65,"does":"send","text":"mock:drop","call":29},
+{"after":71,"does":"send","text":"mock:(nothing)","call":30},
+{"after":77,"does":"send","text":"mock:text still alive?","call":31}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"failed","startedAt":28,"endedAt":31,"endReason":"error","error":{"code":"agent_signed_out","message":"Codex is signed out on this computer.","retryable":false},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t2","origin":"user","state":"failed","startedAt":33,"endedAt":37,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t3","origin":"user","state":"failed","startedAt":37,"endedAt":41,"endReason":"error","error":{"code":"quota_exceeded","message":"You’ve hit your usage limit.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t4","origin":"user","state":"failed","startedAt":41,"endedAt":45,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t5","origin":"user","state":"failed","startedAt":45,"endedAt":49,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t6","origin":"user","state":"failed","startedAt":49,"endedAt":54,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":false},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t7","origin":"user","state":"failed","startedAt":54,"endedAt":65,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":1},
+{"id":"t8","origin":"user","state":"failed","startedAt":65,"endedAt":71,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t9","origin":"user","state":"failed","startedAt":71,"endedAt":77,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t10","origin":"user","state":"completed","startedAt":77,"endedAt":82,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000i","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":28,"title":"You","text":"mock:http-401","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-401"}]}},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":31,"title":"Turn failed","text":"Codex is signed out on this computer.","textBytes":37,"truncated":false,"kind":"notice","notice":{"level":"error","code":"agent_signed_out"}},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":33,"title":"You","text":"mock:http-429","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-429"}]}},
+{"id":"t2:x1","turnId":"t2","status":"done","createdAt":36,"title":"Turn failed","text":"exceeded retry limit, last status: 429 Too Many Requests. Try again later. If this keeps happening, check your provider's rate limits.\n\n","textBytes":136,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}},
+{"id":"t3:user","turnId":"t3","status":"done","createdAt":37,"title":"You","text":"mock:http-429-usage","textBytes":19,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-429-usage"}]}},
+{"id":"t3:x1","turnId":"t3","status":"done","createdAt":40,"title":"Turn failed","text":"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Jan 1st, 2030 12:00 AM.\n\n","textBytes":188,"truncated":false,"kind":"notice","notice":{"level":"error","code":"quota_exceeded"}},
+{"id":"t4:user","turnId":"t4","status":"done","createdAt":41,"title":"You","text":"mock:http-500","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-500"}]}},
+{"id":"t4:x1","turnId":"t4","status":"done","createdAt":44,"title":"Turn failed","text":"We’re currently experiencing high demand, which may cause temporary errors.\n\n","textBytes":79,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}},
+{"id":"t5:user","turnId":"t5","status":"done","createdAt":45,"title":"You","text":"mock:http-400","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-400"}]}},
+{"id":"t5:x1","turnId":"t5","status":"done","createdAt":48,"title":"Turn failed","text":"{\"error\":{\"message\":\"mock bad request\",\"type\":\"invalid_request_error\",\"code\":null}}\n\n","textBytes":85,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}},
+{"id":"t6:user","turnId":"t6","status":"done","createdAt":49,"title":"You","text":"mock:context-window","textBytes":19,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:context-window"}]}},
+{"id":"t6:x1","turnId":"t6","status":"done","createdAt":53,"title":"Turn failed","text":"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.\n\n","textBytes":115,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}},
+{"id":"t7:user","turnId":"t7","status":"done","createdAt":54,"title":"You","text":"mock:failed","textBytes":11,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:failed"}]}},
+{"id":"01a2aa9d-3507-7823-a3d3-fe4ea7395619","turnId":"t7","status":"done","createdAt":56,"title":"Compact conversation","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"think","startedAt":56,"endedAt":60,"locations":[]}},
+{"id":"msg_mock_000c","turnId":"t7","status":"done","createdAt":61,"title":"Codex","text":"partial ","textBytes":8,"truncated":false,"kind":"assistant"},
+{"id":"t7:x1","turnId":"t7","status":"done","createdAt":64,"title":"Turn failed","text":"stream disconnected before completion: mock stream failure\n\n","textBytes":60,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}},
+{"id":"t8:user","turnId":"t8","status":"done","createdAt":65,"title":"You","text":"mock:drop","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:drop"}]}},
+{"id":"msg_mock_000e","turnId":"t8","status":"done","createdAt":67,"title":"Codex","text":"partial ","textBytes":8,"truncated":false,"kind":"assistant"},
+{"id":"t8:x1","turnId":"t8","status":"done","createdAt":70,"title":"Turn failed","text":"stream disconnected before completion: Transport error: network error: error decoding response body\n\n","textBytes":101,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}},
+{"id":"t9:user","turnId":"t9","status":"done","createdAt":71,"title":"You","text":"mock:(nothing)","textBytes":14,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:(nothing)"}]}},
+{"id":"msg_mock_000g","turnId":"t9","status":"done","createdAt":73,"title":"Codex","text":"partial ","textBytes":8,"truncated":false,"kind":"assistant"},
+{"id":"t9:x1","turnId":"t9","status":"done","createdAt":76,"title":"Turn failed","text":"stream disconnected before completion: Transport error: network error: error decoding response body\n\n","textBytes":101,"truncated":false,"kind":"notice","notice":{"level":"error","code":"provider_error"}},
+{"id":"t10:user","turnId":"t10","status":"done","createdAt":77,"title":"You","text":"mock:text still alive?","textBytes":22,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text still alive?"}]}},
+{"id":"msg_mock_000i","turnId":"t10","status":"done","createdAt":79,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

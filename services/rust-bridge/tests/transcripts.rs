@@ -74,6 +74,15 @@ transcripts! {
     codex_cli = "codex-cli";
     codex_follow_b = "codex-follow-b";
     codex_core1 = "codex-core1";
+    codex_auth_device = "codex-auth-device";
+    codex_cancel = "codex-cancel";
+    codex_errors = "codex-errors";
+    codex_goal = "codex-goal";
+    codex_kill_child = "codex-kill-child";
+    codex_late_answer = "codex-late-answer";
+    codex_pages = "codex-pages";
+    codex_steering = "codex-steering";
+    codex_subagent = "codex-subagent-approval-full";
     codex_persist_1 = "codex-persist-1";
     codex_persist_2 = "codex-persist-2";
     opencode2_tools = "opencode2-tools";
@@ -83,6 +92,13 @@ transcripts! {
     opencode2_patch_ask = "opencode2-patch-ask";
     opencode2_patch_multi = "opencode2-patch-multi";
     opencode2_question = "opencode2-question";
+    opencode2_background = "opencode2-background";
+    opencode2_chiefcaps = "opencode2-chiefcaps";
+    opencode2_errors = "opencode2-errors";
+    opencode2_goal = "opencode2-goal";
+    opencode2_retry = "opencode2-retry";
+    opencode2_subagent = "opencode2-subagent-meta";
+    opencode1_persist_2 = "opencode1-persist-2";
     opencode2_persist_1 = "opencode2-persist-1";
     opencode2_persist_2 = "opencode2-persist-2";
 }
@@ -144,6 +160,8 @@ enum Does {
         #[serde(default)]
         cursor: bool,
     },
+    /// Nothing came for a while. An agent that does not say when it stops has ended its own turn.
+    Quiet,
     /// The bridge starts again. All that it has of the session is the ledger.
     Restart,
 }
@@ -366,29 +384,30 @@ impl Session {
     fn receive(&mut self, message: &Value) {
         let params = &message["params"];
         match message["method"].as_str() {
-            Some("session/update") if params["sessionId"] == *self.id => match &mut self.reading {
-                Some(reading) => reading.updates.push(AgentUpdate {
-                    agent_session: self.id.clone(),
-                    update: params["update"].clone(),
-                }),
-                None => self.update(&params["update"]),
-            },
-            Some("session/request_permission") if params["sessionId"] == *self.id => {
+            Some("session/update") if self.is_own(&params["sessionId"]) => {
+                self.sent(&params["sessionId"], &params["update"]);
+            }
+            method if method.is_some() && method == self.profile.child_update_method => {
+                if params["rootSessionId"] == *self.id {
+                    self.sent(&params["childSessionId"], params);
+                }
+            }
+            Some("session/request_permission") if self.is_own(&params["sessionId"]) => {
                 self.needs_turn();
                 let id = self.request_id();
                 let asked = self.with_ctx(|normalizer, timeline, ctx| {
-                    let own = ctx.root_session;
-                    normalizer.permission_request(timeline, ctx, own, params, id)
+                    let session = params["sessionId"].as_str().unwrap();
+                    normalizer.permission_request(timeline, ctx, session, params, id)
                 });
                 let request = asked.expect("the agent offers no answer");
                 self.open.push((message["id"].clone(), request.id));
             }
-            Some("elicitation/create") if params["sessionId"] == *self.id => {
+            Some("elicitation/create") if self.is_own(&params["sessionId"]) => {
                 self.needs_turn();
                 let id = self.request_id();
                 let request = self.with_ctx(|normalizer, timeline, ctx| {
-                    let own = ctx.root_session;
-                    normalizer.question_request(timeline, ctx, own, params, id)
+                    let session = params["sessionId"].as_str().unwrap();
+                    normalizer.question_request(timeline, ctx, session, params, id)
                 });
                 self.open.push((message["id"].clone(), request.id));
             }
@@ -404,10 +423,29 @@ impl Session {
         }
     }
 
-    fn update(&mut self, update: &Value) {
-        let apply = |session: &mut Self| {
-            session.with_ctx(|normalizer, timeline, ctx| {
-                normalizer.apply_update(timeline, ctx, ctx.root_session, update)
+    /// The session itself, or a child whose id says so.
+    fn is_own(&self, session: &Value) -> bool {
+        let session = session.as_str().unwrap_or_default();
+        let separator = self.profile.child_separator;
+        let root = separator.and_then(|separator| session.split_once(separator));
+        root.map_or(session, |(root, _)| root) == self.id
+    }
+
+    fn sent(&mut self, session: &Value, update: &Value) {
+        let session = session.as_str().unwrap();
+        match &mut self.reading {
+            Some(reading) => reading.updates.push(AgentUpdate {
+                agent_session: session.to_string(),
+                update: update.clone(),
+            }),
+            None => self.update(session, update),
+        }
+    }
+
+    fn update(&mut self, session: &str, update: &Value) {
+        let apply = |played: &mut Self| {
+            played.with_ctx(|normalizer, timeline, ctx| {
+                normalizer.apply_update(timeline, ctx, session, update)
             })
         };
         let applied = match apply(self) {
@@ -516,6 +554,10 @@ impl Session {
                     is_full: !cursor,
                     updates: Vec::new(),
                 });
+            }
+            Does::Quiet => {
+                assert!(!self.normalizer.goal_active());
+                self.end_turn(TurnState::Completed, EndReason::EndTurn);
             }
             Does::Restart => self.restart(),
         }
