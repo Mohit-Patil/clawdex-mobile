@@ -60,6 +60,10 @@ impl Terminal {
         }
     }
 
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub async fn exec(&self, rules: &PathRules, params: &ExecParams) -> Result<ExecResult> {
         let run = self.run(rules, params, Keep::Last(OUTPUT)).await?;
         let (out, err) = (run.ended.stdout.text(), run.ended.stderr.text());

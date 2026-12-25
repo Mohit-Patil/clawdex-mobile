@@ -15,6 +15,7 @@ pub mod git;
 pub(crate) mod http;
 mod legacy;
 mod program;
+pub mod push;
 pub mod terminal;
 #[cfg(test)]
 pub(crate) mod testing;

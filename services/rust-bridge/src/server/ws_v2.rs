@@ -7,6 +7,7 @@ use axum::{
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         State,
     },
+    http::{header::HOST, HeaderMap},
     response::Response,
     Error,
 };
@@ -57,12 +58,18 @@ impl Sockets {
     }
 
     /// The handler of the route. The caller has checked the token.
-    pub async fn open(State(sockets): State<Self>, upgrade: WebSocketUpgrade) -> Response {
+    pub async fn open(
+        State(sockets): State<Self>,
+        headers: HeaderMap,
+        upgrade: WebSocketUpgrade,
+    ) -> Response {
+        let host = headers.get(HOST).and_then(|host| host.to_str().ok());
+        let host = host.map(without_port).map(str::to_string);
         let ending = sockets.ending.subscribe();
         upgrade
             .max_message_size(REQUEST_BYTES)
             .max_frame_size(REQUEST_BYTES)
-            .on_upgrade(|socket| serve(socket, sockets.edge, ending))
+            .on_upgrade(|socket| serve(socket, Client::at(sockets.edge, host), ending))
     }
 
     pub(crate) fn edge(&self) -> &Edge {
@@ -79,14 +86,13 @@ impl Sockets {
     }
 }
 
-async fn serve(socket: WebSocket, edge: Arc<Edge>, mut ending: watch::Receiver<bool>) {
+async fn serve(socket: WebSocket, mut client: Client, mut ending: watch::Receiver<bool>) {
     let (sink, mut stream) = socket.split();
     let mut out = Out {
         sink,
         waiting: VecDeque::new(),
         bytes: 0,
     };
-    let mut client = Client::new(edge);
     let start = Instant::now();
     let mut ping = interval_at(start + PING, PING);
     // After the computer slept, one ping is enough.
@@ -139,6 +145,14 @@ async fn serve(socket: WebSocket, edge: Arc<Edge>, mut ending: watch::Receiver<b
     // From here on the app follows nothing, and pushes go to its phone.
     drop(client);
     goodbye(out, stream, end).await;
+}
+
+/// `[::1]:8787` becomes `[::1]`.
+fn without_port(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
+        _ => host,
+    }
 }
 
 /// Ends the connection. The app reads why, unless it is gone.

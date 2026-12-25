@@ -6,9 +6,11 @@ mod client;
 mod frames;
 mod list;
 pub mod methods;
+mod services;
 mod sync;
 
 pub use client::Client;
+pub use services::Services;
 
 use crate::{
     core::{
@@ -39,6 +41,7 @@ pub struct Edge {
     /// What `hello` says about this bridge, except for the time.
     pub bridge: BridgeInfo,
     pub features: Vec<Feature>,
+    pub services: Services,
 }
 
 impl Edge {

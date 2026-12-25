@@ -223,32 +223,6 @@
         "rev": 1846,
         "sessions": [
           {
-            "id": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
-            "agentId": "opencode",
-            "title": "Add retry to uploader",
-            "cwd": "/home/dev/app",
-            "createdAt": 1798216802000,
-            "updatedAt": 1798217920511,
-            "phase": "needsApproval",
-            "phaseAt": 1798217920511,
-            "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
-            "activeTurnStartedAt": 1798217882040,
-            "lastTurn": null,
-            "open": {
-              "approvals": 1,
-              "questions": 0
-            },
-            "queued": 0,
-            "preview": "I will run the tests first.",
-            "unread": true,
-            "seenAt": null,
-            "archived": false,
-            "origin": "bridge",
-            "lock": "none",
-            "elsewhereAt": null,
-            "listRev": 1846
-          },
-          {
             "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
             "agentId": "codex",
             "title": "Fix flaky upload test",
@@ -278,6 +252,32 @@
             "lock": "none",
             "elsewhereAt": null,
             "listRev": 1844
+          },
+          {
+            "id": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+            "agentId": "opencode",
+            "title": "Add retry to uploader",
+            "cwd": "/home/dev/app",
+            "createdAt": 1798216802000,
+            "updatedAt": 1798217920511,
+            "phase": "needsApproval",
+            "phaseAt": 1798217920511,
+            "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+            "activeTurnStartedAt": 1798217882040,
+            "lastTurn": null,
+            "open": {
+              "approvals": 1,
+              "questions": 0
+            },
+            "queued": 0,
+            "preview": "I will run the tests first.",
+            "unread": true,
+            "seenAt": null,
+            "archived": false,
+            "origin": "bridge",
+            "lock": "none",
+            "elsewhereAt": null,
+            "listRev": 1846
           }
         ],
         "removed": [],

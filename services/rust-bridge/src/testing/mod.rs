@@ -18,7 +18,7 @@ pub use agents::FakeAgents;
 pub use conn::{Asked, Call, FakeConn};
 pub use examples::{frames, result};
 pub use old::old_edge;
-pub use phone::{edge, Chat, Phone};
+pub use phone::{edge, edge_in, Chat, Phone};
 
 #[cfg(test)]
 mod tests;

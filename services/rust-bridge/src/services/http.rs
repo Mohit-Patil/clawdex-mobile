@@ -43,6 +43,12 @@ pub(crate) fn invalid(field: &str, message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::InvalidParams, message).with(|data| data.field = Some(field.into()))
 }
 
+pub(crate) fn shutting_down() -> CoreError {
+    let message = "The bridge is restarting. Try again in a few seconds.";
+    let error = CoreError::new(ErrorCode::BridgeShuttingDown, message);
+    error.with(|data| data.retry_after_ms = Some(5_000))
+}
+
 /// Undoes percent-encoding. A `+` stays a `+`: it stands for a space only in forms. What is no
 /// encoding stays as it is, like the `%` of `100%`.
 pub(crate) fn percent_decode(text: &[u8]) -> Vec<u8> {

@@ -8,6 +8,7 @@ use crate::{
     },
     services::{
         files::{self, local_image},
+        http::shutting_down,
         uploads::{self, Uploads},
     },
     v2::PROTOCOLS,
@@ -80,11 +81,7 @@ pub(crate) async fn unless_ending(
     if !ending.load(Ordering::SeqCst) {
         return next.run(request).await;
     }
-    let message = "The bridge is restarting. Try again in a few seconds.";
-    let error = CoreError::new(ErrorCode::BridgeShuttingDown, message);
-    error
-        .with(|data| data.retry_after_ms = Some(5_000))
-        .into_response()
+    shutting_down().into_response()
 }
 
 /// What the shipped apps and the menu of the Mac app read.

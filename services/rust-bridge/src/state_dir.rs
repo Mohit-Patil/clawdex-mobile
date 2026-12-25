@@ -83,6 +83,13 @@ impl StateDir {
         })
     }
 
+    /// As `at`, but the first write creates the folder.
+    pub(crate) fn later(root: PathBuf) -> Self {
+        Self {
+            root: Arc::new(root),
+        }
+    }
+
     /// The id by which the apps know this bridge. It is made at the first start.
     pub fn bridge_id(&self) -> String {
         let path = self.path("bridge-id");

@@ -261,7 +261,7 @@ impl Updater {
             .clone()
     }
 
-    fn can_update(&self) -> bool {
+    pub(crate) fn can_update(&self) -> bool {
         self.install_kind() == InstallKind::PublishedCli && self.usable_package().is_some()
     }
 

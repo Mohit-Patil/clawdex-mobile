@@ -966,29 +966,6 @@ Reconnection to the same bridge instance:
       "rev": 1846,
       "sessions": [
         {
-          "id": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
-          "agentId": "opencode",
-          "title": "Add retry to uploader",
-          "cwd": "/home/dev/app",
-          "createdAt": 1798216802000,
-          "updatedAt": 1798217920511,
-          "phase": "needsApproval",
-          "phaseAt": 1798217920511,
-          "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
-          "activeTurnStartedAt": 1798217882040,
-          "lastTurn": null,
-          "open": {"approvals": 1, "questions": 0},
-          "queued": 0,
-          "preview": "I will run the tests first.",
-          "unread": true,
-          "seenAt": null,
-          "archived": false,
-          "origin": "bridge",
-          "lock": "none",
-          "elsewhereAt": null,
-          "listRev": 1846
-        },
-        {
           "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
           "agentId": "codex",
           "title": "Fix flaky upload test",
@@ -1015,6 +992,29 @@ Reconnection to the same bridge instance:
           "lock": "none",
           "elsewhereAt": null,
           "listRev": 1844
+        },
+        {
+          "id": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+          "agentId": "opencode",
+          "title": "Add retry to uploader",
+          "cwd": "/home/dev/app",
+          "createdAt": 1798216802000,
+          "updatedAt": 1798217920511,
+          "phase": "needsApproval",
+          "phaseAt": 1798217920511,
+          "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+          "activeTurnStartedAt": 1798217882040,
+          "lastTurn": null,
+          "open": {"approvals": 1, "questions": 0},
+          "queued": 0,
+          "preview": "I will run the tests first.",
+          "unread": true,
+          "seenAt": null,
+          "archived": false,
+          "origin": "bridge",
+          "lock": "none",
+          "elsewhereAt": null,
+          "listRev": 1846
         }
       ],
       "removed": [],
@@ -7283,13 +7283,13 @@ The bridge sends pushes through the Expo push service to devices registered with
 
 | `data.kind` | Sent when | Subtitle | Body (`detail` `full`) |
 |---|---|---|---|
-| `approval` | A request of kind `approval` opens. | "Approve a command" | The request title, at most 180 characters. |
+| `approval` | A request of kind `approval` opens. | "Approve a command", for an edit "Approve a change", for everything else "Approval needed" | The request title, at most 180 characters. |
 | `planReview` | A request of kind `planReview` opens. It belongs to the event group `approval` of `push.register`. | "Plan ready" | "`<agent name>` has a plan to review in `<folder name>`", in every `detail` mode. |
-| `question` | A request of kind `question` opens. | "Question" | The question, at most 180 characters. |
+| `question` | A request of kind `question` opens. | "Question" | The first question, at most 180 characters. |
 | `finished` | A turn ends `completed`, nothing is queued, and the turn was started by a message or produced an answer. | "Finished" | The last line of the answer, at most 180 characters. |
 | `failed` | A turn ends `failed`. Not for turns the person stopped or declined. | "Failed" | The error message. |
 
-With `detail: "minimal"` the body is the agent's name.
+With `detail: "minimal"` the body is the agent's name. So it is for a turn that finished without an answer.
 
 Every push to a device registered through this protocol has the title "`<folder name>` · `<computer name>`": the last part of the session's folder and `bridge.name`. Two notifications of one app are stacked on a lock screen, and of the covered one only the title stays readable. So the title says where, and the subtitle says what happened. Both hold no content and are sent in both `detail` modes. Registrations of the shipped apps get what they get today (`legacy-contract.md` section 10).
 
@@ -7358,7 +7358,7 @@ The three examples show the HTTP call the bridge makes to the push service. The 
         "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
         "title": "app · dev-laptop",
         "subtitle": "Finished",
-        "body": "I moved it into the request.",
+        "body": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
         "sound": "default",
         "priority": "high",
         "data": {

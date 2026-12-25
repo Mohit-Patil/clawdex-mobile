@@ -235,6 +235,7 @@ impl CoreApi for FakeCore {
         }
         let mut sessions = state.newest_first();
         sessions.retain(|row| row.list_rev > rev);
+        sessions.sort_by_key(|row| row.list_rev);
         let removed = state.removed.iter().filter(|(at, _)| *at > rev);
         let removed: Vec<SessionId> = removed.map(|(_, id)| id.clone()).collect();
         (sessions.len() + removed.len() <= max).then_some(SessionsChanged {

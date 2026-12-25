@@ -2,7 +2,7 @@
 
 use super::{
     frames::{params, Call, Frames},
-    methods::{self, Started},
+    methods::{self, Caller, Started},
     sync::Sync,
     Edge, PROTOCOL, PROTOCOLS,
 };
@@ -11,8 +11,8 @@ use crate::{
         api::{NewSession, Reply},
         error::{CoreError, Result},
         model::{
-            ClientInfo, ClientStateParams, Empty, ErrorCode, FrameId, HelloParams, HelloResult,
-            OldSide, ProtocolRange, SessionParams,
+            ClientStateParams, Empty, ErrorCode, FrameId, HelloParams, HelloResult, OldSide,
+            ProtocolRange, SessionParams,
         },
     },
     json_util::cut_utf8,
@@ -42,11 +42,12 @@ pub struct Client {
     edge: Arc<Edge>,
     frames: Frames,
     greeted: Option<Greeted>,
+    host: Option<String>,
 }
 
 /// What an app has since it said `hello`.
 struct Greeted {
-    info: Arc<ClientInfo>,
+    caller: Arc<Caller>,
     sync: Sync,
     /// Calls whose turn has not come.
     line: VecDeque<Call>,
@@ -67,6 +68,15 @@ impl Client {
             edge,
             frames: Frames::default(),
             greeted: None,
+            host: None,
+        }
+    }
+
+    /// `host` is the address at which the app reached the bridge, without the port.
+    pub fn at(edge: Arc<Edge>, host: Option<String>) -> Self {
+        Self {
+            host,
+            ..Self::new(edge)
         }
     }
 
@@ -161,7 +171,10 @@ impl Client {
         hello.client.name = name.to_string();
         let greeted = self.greeted.get_or_insert_with(|| Greeted {
             sync: Sync::new(self.edge.clone(), &hello.client),
-            info: Arc::new(hello.client),
+            caller: Arc::new(Caller {
+                info: hello.client,
+                host: self.host.clone(),
+            }),
             line: VecDeque::new(),
             starting: None,
             replies: FuturesUnordered::new(),
@@ -200,8 +213,8 @@ impl Greeted {
                     frames.answer(id, set);
                 }
                 _ => {
-                    let client = self.info.clone();
-                    let start = methods::start(edge.clone(), client, call.method, call.params);
+                    let caller = self.caller.clone();
+                    let start = methods::start(edge.clone(), caller, call.method, call.params);
                     self.begin(id, start);
                 }
             }

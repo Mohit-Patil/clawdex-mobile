@@ -12,14 +12,23 @@ use crate::{
         },
         timeline::{FRAME_BYTES, OUTPUT_TAIL_BYTES},
     },
-    services::front::Front,
-    v2::Edge,
+    paths::PathRules,
+    preview::BrowserPreviewService,
+    services::{
+        front::Front,
+        push::Push,
+        terminal::Terminal,
+        uploads::{self, Uploads},
+    },
+    state_dir::StateDir,
+    v2::{Edge, Services},
 };
 use futures_util::FutureExt;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap},
-    mem,
+    env, mem,
+    path::Path,
     sync::Arc,
 };
 
@@ -452,9 +461,19 @@ impl Chat {
 }
 
 /// What the connections of the new apps work with, on the bridge that gave the answer in this
-/// example of `hello`.
+/// example of `hello`. It has no folder: for the methods that need one there is `edge_in`.
 pub fn edge(core: &FakeCore, hello: &str) -> Arc<Edge> {
+    edge_in(core, hello, &env::temp_dir().join("clawdex-no-such-folder"))
+}
+
+/// As `edge`, for a bridge that works in the folder `root/work` and keeps its files in `root/state`.
+pub fn edge_in(core: &FakeCore, hello: &str, root: &Path) -> Arc<Edge> {
     let hello: HelloResult = result(hello);
+    let state = StateDir::later(root.join("state"));
+    let work = root.join("work");
+    let uploads = Uploads::new(&work, state.clone());
+    let previews = BrowserPreviewService::new(8787, 8788, None);
+    previews.set_available(true);
     Arc::new(Edge {
         core: Arc::new(core.clone()),
         agents: core.agents(),
@@ -462,5 +481,14 @@ pub fn edge(core: &FakeCore, hello: &str) -> Arc<Edge> {
         front: Front::new(),
         bridge: hello.bridge,
         features: hello.features,
+        services: Services::new(
+            PathRules::new(&work, true, &uploads::folder(&work), []),
+            uploads,
+            Terminal::new(true, []),
+            Push::new(state, &work),
+            Arc::new(previews),
+            0,
+            Arc::default(),
+        ),
     })
 }

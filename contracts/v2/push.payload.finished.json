@@ -14,7 +14,7 @@
           "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
           "title": "app · dev-laptop",
           "subtitle": "Finished",
-          "body": "I moved it into the request.",
+          "body": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
           "sound": "default",
           "priority": "high",
           "data": {
