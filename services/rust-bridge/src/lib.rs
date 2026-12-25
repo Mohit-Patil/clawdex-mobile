@@ -73,6 +73,7 @@ mod server;
 mod services;
 mod state;
 pub mod state_dir;
+pub mod testing;
 mod thread_list_stream;
 mod ui_surface;
 mod voice;
