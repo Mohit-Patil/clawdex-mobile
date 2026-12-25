@@ -1,11 +1,12 @@
-//! The coding agents of this computer: which ones there are and whether they can run here
-//! (docs/plans/2026-12-25-acp-bridge-design.md, section 9).
+//! The coding agents of this computer: which ones there are, whether they can run here, and which
+//! folders may be handed to them (docs/plans/2026-12-25-acp-bridge-design.md, sections 9 and 11.1).
 
 pub mod catalog;
 mod custom;
 pub mod detect;
 pub mod host;
 mod install;
+pub mod trust;
 
 use crate::core::model::AgentList;
 use catalog::Catalog;
