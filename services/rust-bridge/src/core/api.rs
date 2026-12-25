@@ -50,7 +50,8 @@ pub trait CoreApi: Send + Sync {
 
     fn row(&self, id: &SessionId) -> Option<SessionRow>;
 
-    /// Folders with sessions, the last used one first. `agents`: only their sessions count.
+    /// Folders that exist and have sessions which are not archived, the last used one first.
+    /// `agents`: only their sessions count.
     fn workspaces(&self, limit: usize, agents: Option<&[AgentId]>) -> Vec<Workspace>;
 
     /// Whether the path is the folder of a session in the list or lies in one. This is what
@@ -58,8 +59,9 @@ pub trait CoreApi: Send + Sync {
     fn in_session_folder(&self, path: &Path) -> bool;
 
     /// Never fails: for a session that does not exist the calls on the handle do. Right after the
-    /// bridge started these calls wait for the first list of the session's agent. A handle can be
-    /// kept; it stays valid when the core drops the session's content from memory.
+    /// bridge started these calls wait for the first list of the session's agent, except `open`:
+    /// its caller calls again when `Agent.listed_at` is there. A handle can be kept; it stays valid
+    /// when the core drops the session's content from memory.
     fn session(&self, id: &SessionId) -> Arc<dyn SessionApi>;
 
     /// Creates the session at the agent. A repeat with the same `create_id` within 24 hours answers
@@ -220,8 +222,8 @@ pub trait AgentsApi: Send + Sync {
     ) -> Result<Resolved>;
 }
 
-/// The rows of one complete `session/list`, as the agent sent them. The agents' side sends it to
-/// the registry over a channel.
+/// The rows of one complete `session/list`, as the agent sent them. The agents' side hands it to
+/// `Registry::listed`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentSessions {
     pub agent_id: AgentId,
