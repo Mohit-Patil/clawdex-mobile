@@ -3,6 +3,13 @@ import Foundation
 
 /// Computed English copy. It lives in the package so the exact words are tested on Linux. Fixed labels live in the views.
 public enum Wording {
+    /// The app's page in the App Store, behind "Open App Store".
+    public static let appStorePage = "https://apps.apple.com/app/id6759833757"
+    public static let backOnline = "Back online"
+    public static let pairingKeyNotSaved = "This phone could not save the pairing key. Try again."
+    /// Above a card's choices after an answer from its notification did not go out.
+    static let notSentFromNotification = "Not sent from the notification. Answer here."
+
     /// `48s`, `2m 14s`, `3m 02s`, `1h 05m`. Rule: whole seconds, rounded down. Under a minute: seconds. Under an hour:
     /// minutes and two-digit seconds. From an hour: hours and two-digit minutes.
     public static func duration(_ seconds: Double) -> String {
