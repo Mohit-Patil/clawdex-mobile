@@ -101,9 +101,14 @@ async function main() {
       updatedAt: now,
       completedAt: ["completed", "recovered", "failed"].includes(state) ? now : undefined,
     };
-    replaceFile(args["status-path"], `${JSON.stringify(status, null, 2)}\n`);
-    // Not standard output: that is the log of the folder that npm deletes.
-    fs.appendFileSync(args["log-path"], `${now} ${state}: ${message}\n`);
+    try {
+      replaceFile(args["status-path"], `${JSON.stringify(status, null, 2)}\n`);
+      // Not standard output: that is the log of the folder that npm deletes.
+      fs.appendFileSync(args["log-path"], `${now} ${state}: ${message}\n`);
+    } catch (error) {
+      // On a full disk too, the bridge that was stopped has to start again.
+      console.error(`${now} ${state}: ${message} (not reported: ${error.message})`);
+    }
   };
 
   try {
