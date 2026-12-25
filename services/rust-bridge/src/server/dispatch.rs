@@ -101,18 +101,14 @@ pub(crate) async fn handle_bridge_method(
             let request: BridgeUpdateStartRequest =
                 serde_json::from_value(params.unwrap_or_else(|| json!({})))
                     .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
-            let target_version = request.version.as_deref().unwrap_or("latest");
             let result = state
                 .updater
-                .start_update(target_version, std::process::id(), &now_iso())
-                .map_err(|error| BridgeError::server(&error))?;
+                .start_update(request.version.as_deref())
+                .await?;
             serde_json::to_value(result).map_err(|error| BridgeError::server(&error.to_string()))
         }
         "bridge/restart/start" => {
-            let result = state
-                .updater
-                .start_restart(std::process::id(), &now_iso())
-                .map_err(|error| BridgeError::server(&error))?;
+            let result = state.updater.start_restart()?;
             serde_json::to_value(result).map_err(|error| BridgeError::server(&error.to_string()))
         }
         "bridge/events/replay" => {
