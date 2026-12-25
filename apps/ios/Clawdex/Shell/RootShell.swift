@@ -44,26 +44,24 @@ struct RootShell: View {
 }
 
 /// One column. Each tab keeps its own stack; root screens carry the dock, so a pushed screen has none.
+/// The system's tab bar is hidden: `TabView` is here to keep the other tabs alive but out of sight of VoiceOver and shortcuts.
 struct PhoneShell: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var router = model.router
-        ZStack {
-            stack($router.sessionsPath, tab: .sessions) { HomeScreen() }
-            stack($router.computersPath, tab: .computers) { ComputersScreen() }
-            stack($router.settingsPath, tab: .settings) { SettingsScreen() }
+        TabView(selection: $router.tab) {
+            Tab(value: RootTab.sessions) { stack($router.sessionsPath) { HomeScreen() } }
+            Tab(value: RootTab.computers) { stack($router.computersPath) { ComputersScreen() } }
+            Tab(value: RootTab.settings) { stack($router.settingsPath) { SettingsScreen() } }
         }
     }
 
-    private func stack<Root: View>(_ path: Binding<[Route]>, tab: RootTab, @ViewBuilder root: () -> Root) -> some View {
-        let shown = model.router.tab == tab
-        return NavigationStack(path: path) {
+    private func stack<Root: View>(_ path: Binding<[Route]>, @ViewBuilder root: () -> Root) -> some View {
+        NavigationStack(path: path) {
             root().navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
-        .opacity(shown ? 1 : 0)
-        .allowsHitTesting(shown)
-        .accessibilityHidden(!shown)
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 }
 

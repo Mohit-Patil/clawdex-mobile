@@ -27,6 +27,7 @@ struct ApprovalCard: View {
         .padding(Space.x14)
         .background(cx.bgCard, in: .rect(cornerRadius: Radius.ask))
         .overlay(RoundedRectangle(cornerRadius: Radius.ask, style: .continuous).stroke(cx.border, lineWidth: 0.5))
+        .accessibilityElement(children: .contain) // or the card's identifier would replace those of its buttons
         .accessibilityIdentifier(AccessID.approvalCard)
     }
 }
@@ -47,6 +48,7 @@ struct QuestionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.x14)
         .background(cx.bgCard, in: .rect(cornerRadius: Radius.ask))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessID.questionCard)
     }
 }

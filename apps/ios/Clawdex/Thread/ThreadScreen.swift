@@ -39,6 +39,8 @@ struct TimelineList: View {
     @State private var position = ScrollPosition(edge: .bottom)
     /// True while the newest row is in view. While true the list follows growing text; a scroll away turns it off.
     @State private var isPinned = true
+    /// A finger is on the list, or the list still coasts after one.
+    @State private var isTouching = false
 
     var body: some View {
         ScrollView {
@@ -52,13 +54,12 @@ struct TimelineList: View {
         // has scrolled away, growth happens below and nothing on screen moves.
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(isPinned ? .bottom : .top, for: .sizeChanges)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            TimelineRules.isPinned(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
-                                   content: geometry.contentSize.height, bottomInset: geometry.contentInsets.bottom)
-        } action: { _, pinned in
-            isPinned = pinned
+        .onScrollPhaseChange { _, phase in
+            isTouching = phase == .tracking || phase == .interacting || phase == .decelerating
         }
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in follow(old, new) }
         .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier(AccessID.threadList) // before the overlay, or the button would get it too
         .overlay(alignment: .bottom) {
             if !isPinned {
                 Button { position.scrollTo(edge: .bottom) } label: {
@@ -72,7 +73,19 @@ struct TimelineList: View {
                 .accessibilityIdentifier(AccessID.threadLatest)
             }
         }
-        .accessibilityIdentifier(AccessID.threadList)
+    }
+
+    private func follow(_ old: ScrollGeometry, _ new: ScrollGeometry) {
+        // The anchors cover growing content, but not the keyboard or a card that rises over the end of the list.
+        let resized = old.contentSize != new.contentSize || old.containerSize != new.containerSize
+            || old.contentInsets != new.contentInsets
+        // `visibleRect` reaches behind the bars, so the inset below the last row belongs to the end.
+        let distance = new.contentSize.height + new.contentInsets.bottom - new.visibleRect.maxY
+        switch TimelineRules.follow(isPinned: isPinned, distance: distance, resized: resized, isTouching: isTouching) {
+        case .stay: break
+        case .scrollToEnd: position.scrollTo(edge: .bottom)
+        case .setPinned(let pinned): isPinned = pinned
+        }
     }
 }
 

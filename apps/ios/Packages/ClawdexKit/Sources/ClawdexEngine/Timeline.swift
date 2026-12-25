@@ -398,14 +398,23 @@ public enum FeedEffect: Equatable, Sendable {
 
 /// Rules of the list itself.
 public enum TimelineRules {
-    /// The newest row counts as in view when the end of the content is at most this far below the viewport's end.
+    /// The newest row counts as in view when the end of the content is at most this far below the visible end.
     public static let pinDistance = 24.0
 
-    /// Whether the thread is at its end. `offset` is the content offset, `viewport` the visible height, `content` the
-    /// content height, `bottomInset` what the composer covers. Rule: pinned when
-    /// `content + bottomInset - (offset + viewport) <= pinDistance`. Content shorter than the viewport is always pinned.
-    public static func isPinned(offset: Double, viewport: Double, content: Double, bottomInset: Double = 0) -> Bool {
-        content + bottomInset - (offset + viewport) <= pinDistance
+    /// What the list does after its geometry changed.
+    public enum Follow: Equatable, Sendable {
+        case stay, scrollToEnd, setPinned(Bool)
+    }
+
+    /// Keeps the newest row in view until the person scrolls away from it.
+    /// `distance`: how far the end of the content is below the visible end, with what covers the list counted as not visible.
+    /// `resized`: the content, the window or what covers the list changed size (new text, the keyboard, a request card).
+    /// Such a change moves the end away without anybody scrolling, so a pinned list goes after it. `isTouching`: a finger
+    /// is on the list or the list still coasts; then the person decides.
+    public static func follow(isPinned: Bool, distance: Double, resized: Bool, isTouching: Bool) -> Follow {
+        if resized, isPinned, !isTouching { return distance > 1 ? .scrollToEnd : .stay }
+        let atEnd = distance <= pinDistance
+        return atEnd == isPinned ? .stay : .setPinned(atEnd)
     }
 }
 

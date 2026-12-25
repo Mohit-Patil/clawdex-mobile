@@ -477,6 +477,31 @@ struct FeedStateTests {
     }
 }
 
+/// The distances are those a thread showed on an iPhone 18 Pro (iOS 27.3).
+struct FollowTests {
+    private func follow(pinned: Bool, _ distance: Double, resized: Bool = false, touching: Bool = false) -> TimelineRules.Follow {
+        TimelineRules.follow(isPinned: pinned, distance: distance, resized: resized, isTouching: touching)
+    }
+
+    @Test func aPinnedListGoesAfterItsEnd() {
+        #expect(follow(pinned: true, 294, resized: true) == .scrollToEnd) // the keyboard opened
+        #expect(follow(pinned: true, 0, resized: true) == .stay)
+        #expect(follow(pinned: true, -286, resized: true) == .stay) // shorter than the screen
+    }
+
+    @Test func scrollingAwayAndBackDecidesWhetherItIsPinned() {
+        #expect(follow(pinned: true, 90, touching: true) == .setPinned(false))
+        #expect(follow(pinned: false, 90, touching: true) == .stay)
+        #expect(follow(pinned: false, 24, touching: true) == .setPinned(true))
+        #expect(follow(pinned: false, 0) == .setPinned(true)) // the button scrolled it there
+    }
+
+    @Test func textThatArrivesNeverPullsAReaderBack() {
+        #expect(follow(pinned: false, 400, resized: true) == .stay)
+        #expect(follow(pinned: true, 90, resized: true, touching: true) == .setPinned(false))
+    }
+}
+
 struct LegacyImportTests {
     @Test func profilesAndPlan() {
         let json = #"{"activeProfileId":"b2","profiles":[{"id":"b1","name":"mac.local","bridgeUrl":"http://192.168.1.40:8787","bridgeToken":"t1"},{"id":"b2","name":"","bridgeUrl":"100.101.102.103:8787","bridgeToken":"t2"},{"id":"b3","bridgeUrl":"","bridgeToken":"t3"}]}"#
