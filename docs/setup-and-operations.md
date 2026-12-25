@@ -201,6 +201,10 @@ npm run teardown -- --yes
 | `BRIDGE_ACTIVE_ENGINE` | internal preferred routing backend used when multiple harnesses are enabled |
 | `BRIDGE_ENABLED_ENGINES` | selected harnesses to expose (`codex`, `opencode`, `cursor`, or a comma-separated mix) |
 | `OPENCODE_CLI_BIN` | opencode executable for dual-engine startup |
+| `CLAUDE_CLI_BIN` | Claude Code executable |
+| `CURSOR_CLI_BIN` | Cursor CLI executable, `cursor-agent` by default |
+| `CLAWDEX_NODE_BIN` | Node.js that runs the adapters of Codex and Claude; only needed when the bridge does not find it by itself |
+| `CLAWDEX_CODEX_ACP`, `CLAWDEX_CLAUDE_ACP` | path of another build of an adapter, for development |
 | `CURSOR_APP_SERVER_BIN` | Cursor app-server executable, usually the `cursor-app-server` binary bundled with `clawdex-mobile` |
 | `CURSOR_API_KEY` | Cursor account API key used by the Cursor SDK harness; create it from Cursor Dashboard > Integrations > User API Keys, then provide it to `clawdex init` when Cursor is selected. See https://docs.cursor.com/en/cli/reference/authentication |
 | `CURSOR_MODEL` | optional Cursor model id for non-interactive host defaults; normal mobile chats send the selected model |

@@ -50,6 +50,7 @@ use tokio_tungstenite::{
 };
 
 pub mod acp;
+pub mod agents;
 mod approvals;
 mod attachments;
 mod backend;

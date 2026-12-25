@@ -8,5 +8,10 @@
     "sha512": "0lGD0Ua00p+xJKG3eH/+U7ydXTmSI4d55j5FpICMNtjySKa4ITheh+bjg5Gh+eWysABxoIRJqm3e6/0tdqi2lQ==",
     "license": "Apache-2.0",
     "minAgentVersion": "0.166.0"
+  },
+  "claude-agent-acp": {
+    "package": "@agentclientprotocol/claude-agent-acp",
+    "version": "0.119.2",
+    "node": ">=22"
   }
 }
