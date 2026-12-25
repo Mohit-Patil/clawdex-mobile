@@ -139,6 +139,28 @@ async fn the_mode_that_the_person_chose_for_new_sessions_holds_unless_one_is_nam
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_operator_chooses_the_model_and_the_agents_hear_how_the_call_ended() {
+    let bridge = Bridge::start();
+    let conn = run(&bridge);
+    bridge.agents.set_default_model("model-m");
+    let without_message = |create_id| CreateSession {
+        message: None,
+        ..new(create_id, None)
+    };
+    create(&bridge, &conn, without_message("c_1"), "s").await;
+    let applied = "codex:s apply First(Model)=Choice(\"model-m\")";
+    assert_eq!(bridge.asked()[1..], [applied]);
+
+    let failing = bridge.registry.create(without_message("c_2"));
+    let call = conn.expect("session/new").await;
+    call.fail(refusal(-32000, "Authentication required"));
+    let error = failing.await.unwrap_err();
+    assert_eq!(error.code(), ErrorCode::AgentSignedOut);
+    let heard = [None, Some(ErrorCode::AgentSignedOut)];
+    assert_eq!(bridge.agents.folder_calls(), heard);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_session_that_does_not_take_its_options_is_closed_again() {
     let bridge = Bridge::start();
     let conn = run(&bridge);

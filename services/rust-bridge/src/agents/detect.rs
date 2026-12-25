@@ -56,8 +56,7 @@ impl Host {
     ) -> Result<Launch> {
         let name = &agent.name;
         if !agent.enabled {
-            let message = format!("{name} is turned off on this bridge.");
-            return Err(CoreError::new(ErrorCode::AgentDisabled, message));
+            return Err(disabled(agent));
         }
         let program = self.find(&agent.program).await;
         let program = program.ok_or_else(|| not_installed(agent))?;
@@ -167,6 +166,20 @@ impl Host {
 }
 
 impl Detection {
+    /// An agent that nobody looks for, because the operator turned it off.
+    pub(super) fn disabled(agent: &CatalogEntry) -> Self {
+        Self {
+            version: None,
+            adapter_version: None,
+            launch: Err(disabled(agent)),
+        }
+    }
+
+    /// Why the agent cannot be started.
+    pub(super) fn problem(&self) -> Option<&CoreError> {
+        self.launch.as_ref().err()
+    }
+
     /// How the agent is started, or why it cannot be.
     pub fn launch(&self, agent: &CatalogEntry, trust: &Trust) -> Result<Launch> {
         let launch = self.launch.clone()?;
@@ -176,7 +189,7 @@ impl Detection {
 
     /// The agent as an app sees it before it is started.
     pub fn view(&self, agent: &CatalogEntry) -> AgentView {
-        let problem = self.launch.as_ref().err();
+        let problem = self.problem();
         AgentView {
             id: agent.id.clone(),
             name: agent.name.clone(),
@@ -217,6 +230,12 @@ impl Detection {
             quota: None,
         }
     }
+}
+
+fn disabled(agent: &CatalogEntry) -> CoreError {
+    let message = format!("{} is turned off on this bridge.", agent.name);
+    CoreError::new(ErrorCode::AgentDisabled, message)
+        .with(|data| data.agent_id = Some(agent.id.clone()))
 }
 
 fn not_installed(agent: &CatalogEntry) -> CoreError {

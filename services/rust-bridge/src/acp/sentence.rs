@@ -6,7 +6,7 @@ const MAX_READ: usize = 10 * MAX_LENGTH;
 
 /// The first sentence, without colour codes and without paths: they name the person and the folders
 /// of the computer. Empty when the text says nothing.
-pub(super) fn first_sentence(text: &str) -> String {
+pub(crate) fn first_sentence(text: &str) -> String {
     let start: String = text.trim_start().chars().take(MAX_READ).collect();
     let text = without_codes(&start);
     let line = text.lines().map(str::trim).find(|line| !line.is_empty());

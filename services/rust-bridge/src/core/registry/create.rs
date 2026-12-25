@@ -8,8 +8,8 @@ use crate::{
     },
     core::{
         api::{
-            CoreApi, CreateSession, Guard, Message, NewSession, OptionChange, OptionRef, Outgoing,
-            Reply,
+            CoreApi, CreateSession, Guard, Message, NewSession, OnlyIf, OptionChange, OptionRef,
+            Outgoing, Reply,
         },
         error::{CoreError, Result},
         model::{
@@ -92,7 +92,7 @@ impl Registry {
 
     async fn make(self: Arc<Self>, new: CreateSession) -> Result<NewSession> {
         let agent = self.agents.view(&new.agent_id).ok_or_else(no_agent)?;
-        let options = self.with_default_mode(&agent, new.options);
+        let options = self.with_defaults(&agent, new.options);
         if let Some(id) = self.made_before(&new.create_id).await? {
             // The bridge may have ended before the options were set and the message was sent. If
             // not, the session knows the id of the message.
@@ -273,32 +273,30 @@ impl Registry {
         rule.is_some_and(|rule| rule.recorded == RecordedTrust::Sessions)
     }
 
-    /// Puts the approval mode that the person chose for new sessions of the agent before the
-    /// options, unless they name one.
-    fn with_default_mode(
-        &self,
-        agent: &AgentView,
-        mut options: Vec<OptionChange>,
-    ) -> Vec<OptionChange> {
-        let Some(mode) = agent.defaults.mode.clone() else {
-            return options;
-        };
+    /// Puts what was chosen for new sessions of the agent before the options that name something
+    /// else: the approval mode of the person and the model of the operator.
+    fn with_defaults(&self, agent: &AgentView, options: Vec<OptionChange>) -> Vec<OptionChange> {
         let profile = self.agents.profile(&agent.id);
         let mode_option = profile.and_then(|profile| profile.mode_option);
-        let is_mode = |change: &OptionChange| match &change.option {
-            OptionRef::First(category) => *category == OptionCategory::Mode,
-            OptionRef::Id(id) => mode_option == Some(id.as_str()),
+        let names = |wanted, own_id: Option<&str>| {
+            options.iter().any(|change| match &change.option {
+                OptionRef::First(category) => *category == wanted,
+                OptionRef::Id(id) => own_id == Some(id.as_str()),
+            })
         };
-        if !options.iter().any(is_mode) {
-            let mode = OptionChange {
-                option: OptionRef::First(OptionCategory::Mode),
-                value: OptionValue::Choice(mode),
-                only_if: None,
-                required: true,
-            };
-            options.insert(0, mode);
-        }
-        options
+        let default = |category, value, only_if: Option<OnlyIf>| OptionChange {
+            option: OptionRef::First(category),
+            value: OptionValue::Choice(value),
+            required: only_if.is_none(),
+            only_if,
+        };
+        let mode = agent.defaults.mode.clone();
+        let mode = mode.filter(|_| !names(OptionCategory::Mode, mode_option));
+        let mode = mode.map(|mode| default(OptionCategory::Mode, mode, None));
+        let model = self.agents.default_model(&agent.id);
+        let model = model.filter(|_| !names(OptionCategory::Model, Some("model")));
+        let model = model.map(|model| default(OptionCategory::Model, model, Some(OnlyIf::Offered)));
+        mode.into_iter().chain(model).chain(options).collect()
     }
 
     /// Asks the agent to make a session. Returns our id of it, the agent's own, and the answer.
@@ -310,8 +308,7 @@ impl Registry {
         params: Value,
     ) -> Result<(SessionId, String, Value)> {
         let profile = self.agents.profile(&agent.id).ok_or_else(no_agent)?;
-        let result = conn.call(method, params, MAKE).await;
-        let result = result.map_err(|error| {
+        let result = conn.call(method, params, MAKE).await.map_err(|error| {
             let call = FailedCall {
                 agent,
                 profile,
@@ -319,7 +316,10 @@ impl Registry {
                 now: (self.now)(),
             };
             classify(&call, &error)
-        })?;
+        });
+        let ended = result.as_ref().err().map(CoreError::code);
+        self.agents.folder_call_ended(&agent.id, ended);
+        let result = result?;
         let own_id = result["sessionId"].as_str().unwrap_or_default().to_string();
         if own_id.is_empty() {
             let sentence = format!("{} did not say which chat it made.", agent.name);

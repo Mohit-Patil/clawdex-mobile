@@ -16,6 +16,8 @@ pub mod process;
 pub mod profile;
 mod sentence;
 
+pub(crate) use sentence::first_sentence;
+
 /// Nothing here panics while it holds a lock, so what a lock protects is always whole.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

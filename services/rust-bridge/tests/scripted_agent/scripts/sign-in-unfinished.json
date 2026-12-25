@@ -1,0 +1,17 @@
+{
+  "name": "waits for a person who does not come",
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {"auth": {"status": {}}},
+    "authMethods": [{"id": "chat-gpt-device-code", "name": "ChatGPT (device code)"}]
+  },
+  "steps": [
+    {"expect": "auth/status", "reply": {"state": "unauthenticated"}},
+    {"expect": "authenticate", "hold": true},
+    {"request": {"method": "elicitation/create", "params": {
+      "mode": "url", "requestId": 1, "elicitationId": "e1", "url": "https://auth.example.com/codex/device",
+      "message": "Sign in to ChatGPT and enter this code: MOCK-12345"}},
+     "expectResult": {"action": "accept"}},
+    {"expect": "$/cancel_request"}
+  ]
+}

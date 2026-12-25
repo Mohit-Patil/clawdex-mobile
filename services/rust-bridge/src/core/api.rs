@@ -19,11 +19,11 @@ use super::{
     error::Result,
     hub::ItemContent,
     model::{
-        AgentId, AgentOptions, AgentOptionsResult, AgentView, Answers, Delivery, HistoryPage, Item,
-        Lock, Ms, Opened, OptionCategory, OptionValue, Part, PartChunk, QueueResult, Request,
-        ResolveAction, Resolved, ResolvingClient, Rev, SeenResult, SendResult, SessionDetail,
-        SessionId, SessionRow, SessionsChanged, SessionsPage, ShownBlock, StopResult,
-        TrustFolderResult, Turn, Workspace,
+        AgentId, AgentOptions, AgentOptionsResult, AgentView, Answers, Delivery, ErrorCode,
+        HistoryPage, Item, Lock, Ms, Opened, OptionCategory, OptionValue, Part, PartChunk,
+        QueueResult, Request, ResolveAction, Resolved, ResolvingClient, Rev, SeenResult,
+        SendResult, SessionDetail, SessionId, SessionRow, SessionsChanged, SessionsPage,
+        ShownBlock, StopResult, TrustFolderResult, Turn, Workspace,
     },
 };
 use crate::acp::{agent::AgentConn, profile::AgentProfile};
@@ -205,6 +205,14 @@ pub trait AgentsApi: Send + Sync {
     /// As `trust_folder`, but because of a session that the person had in the project with the
     /// agent's own program.
     fn trust_by_sessions(&self, id: &AgentId, cwd: &Path) -> Result<()>;
+
+    /// How a call ended that handed a folder to the agent (`session/new`, `session/load`,
+    /// `session/resume`, `session/fork`): the word of its error, or `None`. Some agents say only so
+    /// whether they are signed in.
+    fn folder_call_ended(&self, id: &AgentId, error: Option<ErrorCode>);
+
+    /// The model that the operator chose for new sessions. The agent may not offer it.
+    fn default_model(&self, id: &AgentId) -> Option<String>;
 
     /// Every session tells what it offers when it is attached and when that changes.
     fn saw_options(&self, id: &AgentId, seen: AgentOptions);

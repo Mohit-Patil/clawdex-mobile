@@ -43,6 +43,8 @@ struct State {
     failure: Option<CoreError>,
     refused_folders: Option<CoreError>,
     trusted_by_sessions: Vec<PathBuf>,
+    folder_calls: Vec<Option<ErrorCode>>,
+    default_model: Option<String>,
     /// Counts the guards of `client_connected`. This is one more.
     clients: Arc<()>,
     /// The same for `in_use`.
@@ -64,6 +66,8 @@ impl FakeAgents {
                 failure: None,
                 refused_folders: None,
                 trusted_by_sessions: Vec::new(),
+                folder_calls: Vec::new(),
+                default_model: None,
                 clients: Arc::new(()),
                 in_use: HashMap::new(),
             }),
@@ -97,6 +101,15 @@ impl FakeAgents {
     /// The folders that `trust_by_sessions` was called with.
     pub fn trusted_by_sessions(&self) -> Vec<PathBuf> {
         self.state().trusted_by_sessions.clone()
+    }
+
+    /// What `folder_call_ended` was called with.
+    pub fn folder_calls(&self) -> Vec<Option<ErrorCode>> {
+        self.state().folder_calls.clone()
+    }
+
+    pub fn set_default_model(&self, model: &str) {
+        self.state().default_model = Some(model.to_string());
     }
 
     /// Publishes the change as well.
@@ -254,6 +267,14 @@ impl AgentsApi for FakeAgents {
         self.refuse_folders(None);
         self.state().trusted_by_sessions.push(cwd.to_path_buf());
         Ok(())
+    }
+
+    fn folder_call_ended(&self, _id: &AgentId, error: Option<ErrorCode>) {
+        self.state().folder_calls.push(error);
+    }
+
+    fn default_model(&self, _id: &AgentId) -> Option<String> {
+        self.state().default_model.clone()
     }
 
     fn saw_options(&self, id: &AgentId, seen: AgentOptions) {

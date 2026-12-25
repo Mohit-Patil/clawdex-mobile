@@ -79,6 +79,8 @@ pub struct AgentProfile {
     pub device_code_suffix: Option<&'static str>,
     /// What to type on the computer to sign in. "" when it is not known.
     pub sign_in_command: &'static str,
+    /// What to type on the computer to sign in with an API key. "" when it is not known.
+    pub api_key_command: &'static str,
     /// Whether an id tells when it was made.
     pub time_from_id: TimeFromId,
     /// Errors with a meaning of their own. They are looked at before the common rules.
@@ -91,6 +93,20 @@ pub struct AgentProfile {
     pub model_env: Option<&'static str>,
     /// The agent runs what a folder's own settings say, so the person must trust the folder first.
     pub trust: Option<TrustRule>,
+    /// Another way to the list of sessions, where `session/list` does not name all of them.
+    pub web_list: Option<WebList>,
+}
+
+/// A web server that the agent runs beside ACP. It listens on this computer only and wants a
+/// password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WebList {
+    /// Agents of this major version and newer do not need it.
+    pub before: u64,
+    /// The variable that gives the agent its password.
+    pub password_env: &'static str,
+    pub user: &'static str,
+    pub path: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,12 +282,14 @@ const GENERIC: AgentProfile = AgentProfile {
     slash: &[],
     device_code_suffix: None,
     sign_in_command: "",
+    api_key_command: "",
     time_from_id: TimeFromId::None,
     errors: &[],
     login: None,
     pass_env: &[],
     model_env: None,
     trust: None,
+    web_list: None,
 };
 
 /// Recorded with the adapter 2.18.0.
@@ -345,6 +363,7 @@ static CODEX: AgentProfile = AgentProfile {
     ],
     device_code_suffix: Some("device-code"),
     sign_in_command: "codex login",
+    api_key_command: "codex login --with-api-key",
     time_from_id: TimeFromId::UuidV7,
     trust: Some(TrustRule {
         settings: &[".codex"],
@@ -388,6 +407,13 @@ static OPENCODE: AgentProfile = AgentProfile {
         settings: &["opencode.json", "opencode.jsonc", ".opencode"],
         above_root: true,
         recorded: RecordedTrust::Sessions,
+    }),
+    // Version 1 lists over ACP only the project that it was started in.
+    web_list: Some(WebList {
+        before: 2,
+        password_env: "OPENCODE_SERVER_PASSWORD",
+        user: "opencode",
+        path: "/experimental/session?roots=true&limit=2000",
     }),
     ..GENERIC
 };

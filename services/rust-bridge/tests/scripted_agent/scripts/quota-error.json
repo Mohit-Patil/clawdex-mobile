@@ -1,0 +1,8 @@
+{
+  "name": "has no usage left",
+  "initialize": {"protocolVersion": 1},
+  "steps": [
+    {"expect": "session/prompt", "error": {
+      "code": -32003, "message": "The usage limit has been reached", "data": {"service": "session", "errorName": "provider.quota", "status": 429}}}
+  ]
+}

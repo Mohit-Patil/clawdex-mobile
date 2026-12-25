@@ -7,7 +7,7 @@ use codex_rust_bridge::acp::{
     agent::{AgentConn, AgentMsg},
     client::AgentEvent,
 };
-use harness::{play, play_as, script, update, within, Stage, LIMIT};
+use harness::{play, play_as, script, script_file, update, within, Stage, LIMIT};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::{sync::mpsc, time};
@@ -354,4 +354,25 @@ async fn messages_carry_the_generation_of_the_process() {
         AgentMsg::CallDone { generation: 8, .. }
     ));
     agent.finish().await;
+}
+
+#[tokio::test]
+async fn an_error_ends_the_prompt_behind_the_text_that_says_the_same() {
+    for (name, updates, code) in [
+        ("provider-error-twice.json", 2, "-32603"),
+        ("quota-error.json", 0, "-32003"),
+    ] {
+        let mut agent = Stage::new("codex", &script_file(name))
+            .play()
+            .await
+            .unwrap();
+        let mut mailbox = agent.route("s1", 8);
+        let call = agent.prompt("s1");
+        let texts = mailbox.texts(updates + 1).await;
+        let (end, before) = texts.split_last().unwrap();
+        assert!(before.iter().all(|text| text.starts_with("s1: ")));
+        assert!(end.starts_with(&format!("{call} failed: ")), "{end}");
+        assert!(end.contains(code), "{end}");
+        agent.finish().await;
+    }
 }

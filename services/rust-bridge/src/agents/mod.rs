@@ -6,6 +6,7 @@ mod custom;
 pub mod detect;
 pub mod host;
 mod install;
+pub mod supervisor;
 pub mod trust;
 
 use crate::core::model::AgentList;
