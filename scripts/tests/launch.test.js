@@ -52,6 +52,8 @@ describe("the launcher in the background", { concurrency: 4 }, () => {
     assert.equal(env.CLAWDEX_WORKSPACE_ROOT, computer.workspace);
     assert.equal(computer.read(path.join(computer.bridgeDir, "cwd")), computer.workspace);
     assert.equal(computer.read(".bridge.pid"), `${computer.bridges()[0]}\n`);
+    const log = fs.statSync(path.join(computer.workspace, ".bridge.log"));
+    assert.equal(log.mode & 0o777, 0o600, "the pairing code in the log has the token");
   });
 
   test("starts no second bridge", async (t) => {
@@ -313,6 +315,19 @@ rm -r "$folder" && cp -R '${newPackage}' "$folder"`,
     assert.equal(status, 0);
     assert.equal(report.state, "recovered");
     assert.match(report.message, /npm could not install clawdex-mobile@9\.9\.9/);
+    assert.equal(isRunning(computer.bridges()[1]), true);
+  });
+
+  test("a bridge that was stopped starts again when nothing can be reported", async (t) => {
+    const computer = await createComputer(t);
+    await launch(computer);
+    // As on a disk that npm has filled up.
+    const log = path.join(computer.packageDir, ".bridge-updater.log");
+    computer.addProgram("npm", `rm '${log}'; mkdir '${log}'; exit 1`);
+
+    await runUpdater(computer, { action: "update" });
+
+    assert.equal(computer.bridges().length, 2);
     assert.equal(isRunning(computer.bridges()[1]), true);
   });
 

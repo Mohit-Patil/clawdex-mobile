@@ -306,7 +306,9 @@ async function runInBackground({ command, args, cwd }, env, workspace) {
 
   // `clawdex stop` of version 5 finds the bridge only through this file.
   const pidFile = path.join(workspace, ".bridge.pid");
-  const log = fs.openSync(logPath, "a");
+  // The bridge writes its pairing code there, and that holds the token.
+  const log = fs.openSync(logPath, "a", 0o600);
+  fs.fchmodSync(log, 0o600);
   const child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", log, log] });
   child.unref();
   let failure = "";
