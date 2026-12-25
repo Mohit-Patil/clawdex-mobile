@@ -1,27 +1,28 @@
 //! How much an object shows of the texts and lists that agents and people make as long as they
-//! like. With these limits an item fits into a frame together with its turn, and so does a session
-//! without items: that is what the answers of a timeline need.
+//! like. The limits add up to less than a frame: those of an item with its turn, and those of a
+//! session with its open requests. That is what the answers of a timeline need.
 
 use super::{cut, json_len, INLINE_TEXT_BYTES, INPUT_BYTES};
 use crate::core::model::{
-    AnswerValue, Item, ItemBody, OptionDesc, OptionValue, Request, SessionDetail, ShownBlock,
+    AnswerValue, Choice, Item, ItemBody, OptionDesc, OptionValue, Request, SessionDetail,
+    ShownBlock, Turn,
 };
 use serde::Serialize;
 
 /// A title: more than any screen has room for.
 const LINE_BYTES: usize = 1_024;
-/// A text block of a message. `Item.text` has the text of a message that was sent.
+/// A text block of a message, or an error. `Item.text` has the text of a message that was sent.
 const BLOCK_TEXT_BYTES: usize = 4_096;
-/// Each list of an item, a turn or a request.
+/// Each list of an item or a turn.
 pub const LIST_BYTES: usize = 32_768;
-/// All options of a session: enough for 900 models.
-const OPTIONS_BYTES: usize = 98_304;
-const COMMANDS_BYTES: usize = 49_152;
+/// All options of a session: enough for 700 models.
+const OPTIONS_BYTES: usize = 81_920;
+const COMMANDS_BYTES: usize = 40_960;
 /// What a command says about itself. Some agents put a manual there.
 const COMMAND_TEXT_BYTES: usize = 256;
-/// The text blocks of all messages that wait.
-const QUEUE_BYTES: usize = 32_768;
-/// All open requests of a session: at least one, however long it is.
+/// The messages that wait.
+const QUEUE_BYTES: usize = 49_152;
+/// All open requests of a session. Alone, none of them is as long.
 const REQUESTS_BYTES: usize = 65_536;
 
 /// What a row shows as the title of a session: one line. Some agents give the whole first message.
@@ -61,14 +62,20 @@ pub fn item(item: &mut Item) {
     }
 }
 
+pub fn turn(turn: &mut Turn) {
+    if let Some(error) = &mut turn.error {
+        shorten(&mut error.message, BLOCK_TEXT_BYTES);
+    }
+}
+
 fn request(request: &mut Request) {
     shorten(&mut request.title, LINE_BYTES);
     shorten_if(&mut request.detail.command, INPUT_BYTES);
     if let Some(paths) = &mut request.detail.paths {
-        fit(paths, LIST_BYTES);
+        fit(paths, INPUT_BYTES);
     }
     if let Some(options) = &mut request.options {
-        fit(options, LIST_BYTES);
+        fit(options, INPUT_BYTES);
     }
     if let Some(fields) = &mut request.fields {
         fit(fields, LIST_BYTES);
@@ -93,34 +100,39 @@ pub fn requests(requests: &mut Vec<Request>) {
 
 pub fn session(session: &mut SessionDetail) {
     shorten(&mut session.row.title, LINE_BYTES);
+    shorten_if(&mut session.history.message, LINE_BYTES);
     options(&mut session.options);
     for command in &mut session.commands {
         shorten(&mut command.description, COMMAND_TEXT_BYTES);
     }
     fit(&mut session.commands, COMMANDS_BYTES);
-    // Every message that waits is shown. The more there are, the less each one shows.
+    // The more texts wait, the less of each is shown.
     let waiting = &mut session.queue.items;
-    let share = QUEUE_BYTES / waiting.len().max(1);
-    for message in waiting {
+    let blocks: usize = waiting.iter().map(|message| message.content.len()).sum();
+    let share = QUEUE_BYTES / 2 / blocks.max(1);
+    for message in waiting.iter_mut() {
         texts(&mut message.content, share.min(BLOCK_TEXT_BYTES));
     }
+    fit(waiting, QUEUE_BYTES);
 }
 
-/// Some agents offer more models than fit. The one that is set moves to the front and stays.
-fn options(options: &mut [OptionDesc]) {
-    let too_much = json_len(&options).saturating_sub(OPTIONS_BYTES);
-    let count = |option: &OptionDesc| option.choices.as_ref().map_or(0, Vec::len);
-    let Some(longest) = options.iter_mut().max_by_key(|option| count(option)) else {
-        return;
-    };
-    let Some(choices) = longest.choices.as_mut().filter(|_| too_much > 0) else {
-        return;
-    };
-    let is_set = |value: &str| longest.value == OptionValue::Choice(value.to_string());
-    if let Some(at) = choices.iter().position(|choice| is_set(&choice.value)) {
-        choices[..=at].rotate_right(1);
+/// Some agents offer more models than fit. The longest list gets shorter until all fit. The choice
+/// that is set moves to its front and stays.
+fn options(options: &mut Vec<OptionDesc>) {
+    while json_len(options) > OPTIONS_BYTES {
+        let options = options.iter_mut();
+        let lists = options.filter_map(|option| Some((&option.value, option.choices.as_mut()?)));
+        let longest = lists.max_by_key(|(_, choices)| choices.len());
+        let Some((set, choices)) = longest.filter(|(_, choices)| choices.len() > 1) else {
+            break;
+        };
+        let is_set = |choice: &Choice| *set == OptionValue::Choice(choice.value.clone());
+        if let Some(at) = choices.iter().position(is_set) {
+            choices[..=at].rotate_right(1);
+        }
+        choices.truncate(choices.len() * 7 / 8);
     }
-    fit(choices, json_len(choices).saturating_sub(too_much));
+    fit(options, OPTIONS_BYTES);
 }
 
 fn texts(content: &mut [ShownBlock], max: usize) {

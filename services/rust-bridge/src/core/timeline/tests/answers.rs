@@ -4,7 +4,7 @@ use super::*;
 use crate::core::model::{
     AnswerValue, Choice, ErrorCode, Location, OptionValue, Part, PlanBody, PlanEntry,
     PlanEntryStatus, QueueItem, Request, RequestChanged, RequestState, Resolution, ResolvedBy,
-    ShownBlock, SlashCommand, SyncMode, UserBody, UserIntent, UserOrigin,
+    ShownBlock, SlashCommand, SyncMode, TurnError, UserBody, UserIntent, UserOrigin,
 };
 use crate::id::instance;
 
@@ -399,6 +399,94 @@ fn a_session_without_end_keeps_its_newest_items() {
 }
 
 #[test]
+fn a_session_with_too_much_of_everything_still_shows_its_last_item_and_its_oldest_request() {
+    let long = awkward(300_000);
+    let mut timeline = timeline();
+    for number in 0..100 {
+        let mut item = approval(&format!("r_{number}"));
+        let ItemBody::Request { request } = &mut item.body else {
+            unreachable!()
+        };
+        request.title = long.clone();
+        request.detail.command = Some(long.clone());
+        request.detail.paths = Some(vec!["src/main.rs".to_string(); 5_000]);
+        let option = request.options.as_ref().unwrap()[0].clone();
+        request.options = Some(vec![option; 5_000]);
+        let field = serde_json::json!({
+            "id": "a", "label": "A", "type": "text", "required": true, "secret": false,
+        });
+        request.fields = Some(vec![serde_json::from_value(field).unwrap(); 5_000]);
+        timeline.put_item(item);
+    }
+    timeline.put_item(answer("last", "Done."));
+
+    let session = timeline.session_mut();
+    let choice = |n| Choice {
+        value: format!("provider/model-{n}"),
+        label: format!("Provider / Model {n}"),
+        description: None,
+        group: None,
+        access: None,
+    };
+    let mut models = session.options[0].clone();
+    models.choices = Some((0..5_000).map(choice).collect());
+    models.value = OptionValue::Choice("provider/model-4711".to_string());
+    session.options = vec![models; 3];
+    let command = |n| SlashCommand {
+        name: format!("command-{n}"),
+        description: long.clone(),
+        hint: None,
+    };
+    session.commands = (0..5_000).map(command).collect();
+    let block = ShownBlock::Text {
+        text: long.clone(),
+        truncated: None,
+    };
+    let message = |n| QueueItem {
+        id: format!("q_{n}"),
+        turn_id: format!("t_{n}"),
+        message_id: None,
+        content: vec![block.clone(); 5],
+        created_at: NOW,
+    };
+    session.queue.items = (0..1_000).map(message).collect();
+    session.history.message = Some(long.clone());
+    timeline.commit();
+
+    let opened = timeline.open(None, 60);
+    assert!(frame(&opened) <= FRAME_BYTES);
+    assert_eq!(ids(&opened.items).last(), Some(&"last"));
+    assert_eq!(opened.requests[0].id, "r_0");
+    let session = opened.session;
+    assert_eq!(session.options.len(), 3);
+    for option in session.options {
+        let choices = option.choices.unwrap();
+        assert!(choices.len() > 300 && choices[0].value == "provider/model-4711");
+    }
+    assert!(session.commands.len() > 100);
+    assert_eq!(session.queue.items[0].content.len(), 5);
+}
+
+#[test]
+fn an_error_as_long_as_a_book_stops_nobody_who_reads_on() {
+    let mut timeline = timeline();
+    let mut failed = turn("t_1");
+    failed.state = TurnState::Failed;
+    failed.error = Some(TurnError {
+        code: ErrorCode::AgentError,
+        message: awkward(300_000),
+        retryable: false,
+        retry_at: None,
+    });
+    timeline.put_turn(failed);
+    timeline.put_item(answer("a", "Hm."));
+    timeline.commit();
+    let opened = timeline.open(None, 60);
+    assert!(frame(&opened) <= FRAME_BYTES);
+    assert_eq!((opened.turns.len(), opened.items.len()), (1, 1));
+}
+
+#[test]
 fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
     let long = awkward(300_000);
     let mut timeline = timeline();
@@ -520,6 +608,8 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
             page.items[0].clone()
         });
         assert_eq!(item.id, id);
+        let asks = opened.requests.iter().any(|request| request.id == "ask");
+        assert_eq!(asks, timeline.item("ask").is_some());
         let session = opened.session;
         assert_eq!(
             (session.commands.len(), session.queue.items.len()),

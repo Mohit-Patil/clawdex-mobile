@@ -173,8 +173,9 @@ impl Timeline {
     /// Inserts at the end or replaces by id. An equal turn is no change.
     ///
     /// `commit` sets `rev`, `files` and `steps`: what the given turn says about them does not count.
-    /// `files` is the union of the edits of the turn that are done.
+    /// `files` is the union of the edits of the turn that are done. A long error is cut.
     pub fn put_turn(&mut self, mut turn: Turn) {
+        limits::turn(&mut turn);
         let at = match self.turn_at.get(&turn.id) {
             Some(&at) => {
                 let held = &mut self.turns[at];
