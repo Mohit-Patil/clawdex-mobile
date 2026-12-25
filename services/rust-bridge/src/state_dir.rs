@@ -3,7 +3,7 @@
 //! Losing them costs marks and settings, never a conversation, so a broken file does not stop the
 //! bridge: it is set aside and its reader starts empty.
 
-use crate::id::new_id;
+use crate::{clock::now, id::new_id};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -11,7 +11,6 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// The format of the files. A file with a higher number was written by a newer bridge.
@@ -86,7 +85,7 @@ impl StateDir {
         if held.len() == 28 && held.starts_with("b_") {
             return held;
         }
-        let id = new_id("b", milliseconds());
+        let id = new_id("b", now());
         if let Err(error) = replace_file(&path, format!("{id}\n").as_bytes()) {
             eprintln!("cannot write {}: {error}", path.display());
         }
@@ -226,15 +225,9 @@ fn unique_number() -> io::Result<u64> {
     Ok(u64::from_ne_bytes(bytes))
 }
 
-/// Since the Unix epoch.
-fn milliseconds() -> i64 {
-    let time = SystemTime::now().duration_since(UNIX_EPOCH);
-    time.map_or(0, |time| time.as_millis() as i64)
-}
-
 fn set_aside(path: &Path) {
     let mut name = path.as_os_str().to_os_string();
-    name.push(format!(".bad-{}", milliseconds() / 1_000));
+    name.push(format!(".bad-{}", now() / 1_000));
     match fs::rename(path, &name) {
         Ok(()) => eprintln!(
             "{} cannot be read. It was renamed to {} and starts empty.",

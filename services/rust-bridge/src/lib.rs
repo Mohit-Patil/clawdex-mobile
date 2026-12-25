@@ -53,6 +53,7 @@ pub mod acp;
 mod approvals;
 mod attachments;
 mod backend;
+pub mod clock;
 mod config;
 pub mod core;
 mod engine;
