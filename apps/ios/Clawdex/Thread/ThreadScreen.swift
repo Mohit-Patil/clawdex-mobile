@@ -36,11 +36,17 @@ struct ThreadScreen: View {
 struct TimelineList: View {
     let feed: SessionFeed
     @Environment(\.cx) private var cx
-    @State private var position = ScrollPosition(edge: .bottom)
+    /// No `.scrollTargetLayout()` in this list: with it, iOS 27.3 leaves the list standing past its end by the height of the
+    /// bottom inset, when a thread opens and after every jump to the end.
+    @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     /// True while the newest row is in view. While true the list follows growing text; a scroll away turns it off.
     @State private var isPinned = true
-    /// A finger is on the list, or the list still coasts after one.
-    @State private var isTouching = false
+    /// No finger on the list, no coasting, no animated scroll.
+    @State private var isIdle = true
+    /// The geometry seen last, and when its size or insets last differed from the one before. Compared here and not
+    /// with the old value the system passes: the system skips steps while a screen opens.
+    @State private var seen: ScrollGeometry?
+    @State private var areaChanged = ContinuousClock.now
 
     var body: some View {
         ScrollView {
@@ -54,15 +60,13 @@ struct TimelineList: View {
         // has scrolled away, growth happens below and nothing on screen moves.
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(isPinned ? .bottom : .top, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in
-            isTouching = phase == .tracking || phase == .interacting || phase == .decelerating
-        }
-        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in follow(old, new) }
+        .onScrollPhaseChange { _, phase in isIdle = phase == .idle }
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, new in follow(new) }
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier(AccessID.threadList) // before the overlay, or the button would get it too
         .overlay(alignment: .bottom) {
             if !isPinned {
-                Button { position.scrollTo(edge: .bottom) } label: {
+                Button { goToEnd() } label: {
                     Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold)).frame(width: 40, height: 40)
                 }
                 .buttonStyle(.plain)
@@ -75,17 +79,30 @@ struct TimelineList: View {
         }
     }
 
-    private func follow(_ old: ScrollGeometry, _ new: ScrollGeometry) {
-        // The anchors cover growing content, but not the keyboard or a card that rises over the end of the list.
-        let resized = old.contentSize != new.contentSize || old.containerSize != new.containerSize
-            || old.contentInsets != new.contentInsets
+    private func follow(_ new: ScrollGeometry) {
+        // The anchors cover growing content, but not the keyboard, a card that rises over the end of the list, or an
+        // offset the system moves while the screen opens. The content's size is left out of the comparison: streaming
+        // text changes it all the time.
+        if seen?.containerSize != new.containerSize || seen?.contentInsets != new.contentInsets { areaChanged = .now }
+        seen = new
+        let since = areaChanged.duration(to: .now)
         // `visibleRect` reaches behind the bars, so the inset below the last row belongs to the end.
         let distance = new.contentSize.height + new.contentInsets.bottom - new.visibleRect.maxY
-        switch TimelineRules.follow(isPinned: isPinned, distance: distance, resized: resized, isTouching: isTouching) {
+        switch TimelineRules.follow(isPinned: isPinned, distance: distance, isIdle: isIdle,
+                                    sinceAreaChanged: Double(since.components.seconds) + Double(since.components.attoseconds) / 1e18) {
         case .stay: break
         case .scrollToEnd: position.scrollTo(edge: .bottom)
         case .setPinned(let pinned): isPinned = pinned
         }
+    }
+
+    /// The one way to the end: the button, a sent message. Pinned first, so the size-change anchor is `.bottom` before
+    /// the scroll: with the anchor at `.top`, text that grows in the same update puts the offset back and the request
+    /// is lost. Counted as a change of the visible area, so a list left short of its end is sent there again.
+    private func goToEnd() {
+        isPinned = true
+        areaChanged = .now
+        position.scrollTo(edge: .bottom)
     }
 }
 

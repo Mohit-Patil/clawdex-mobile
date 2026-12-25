@@ -406,13 +406,21 @@ public enum TimelineRules {
         case stay, scrollToEnd, setPinned(Bool)
     }
 
-    /// Keeps the newest row in view until the person scrolls away from it.
-    /// `distance`: how far the end of the content is below the visible end, with what covers the list counted as not visible.
-    /// `resized`: the content, the window or what covers the list changed size (new text, the keyboard, a request card).
-    /// Such a change moves the end away without anybody scrolling, so a pinned list goes after it. `isTouching`: a finger
-    /// is on the list or the list still coasts; then the person decides.
-    public static func follow(isPinned: Bool, distance: Double, resized: Bool, isTouching: Bool) -> Follow {
-        if resized, isPinned, !isTouching { return distance > 1 ? .scrollToEnd : .stay }
+    /// A move of the list this soon after its visible area changed belongs to the layout, not to the person.
+    /// A request to go to the end ("Scroll to latest", a sent message) counts as such a change.
+    public static let layoutSettle = 0.3
+
+    /// Keeps the newest row in view until the person scrolls away from it. Called after every change of the list's
+    /// geometry. `distance`: how far the end of the content is below the visible end, with what covers the list
+    /// counted as not visible. `isIdle`: the scroll phase is idle (no finger, no coasting, no animation).
+    /// `sinceAreaChanged`: seconds since the list's size or insets last differed from the geometry seen before
+    /// (the keyboard, a request card, a turn of the device, a screen that opens).
+    /// Rule 1: pinned, idle and within `layoutSettle` of such a change: the layout moved the list, so it goes after
+    /// its end and stays pinned. Rule 2, everything else: pinned means "at most `pinDistance` from the end".
+    /// The scroll phase alone cannot decide: a tap on the status bar scrolls to the top in the idle phase.
+    /// Growing text needs no rule: the size-change anchor keeps the end in view while pinned.
+    public static func follow(isPinned: Bool, distance: Double, isIdle: Bool, sinceAreaChanged: Double) -> Follow {
+        if isPinned, isIdle, sinceAreaChanged < layoutSettle { return distance > 1 ? .scrollToEnd : .stay }
         let atEnd = distance <= pinDistance
         return atEnd == isPinned ? .stay : .setPinned(atEnd)
     }
