@@ -7,13 +7,34 @@ pub mod detect;
 pub mod host;
 mod install;
 
+use crate::core::model::AgentList;
+use catalog::Catalog;
+use futures_util::future::join_all;
+use host::Host;
 use std::{
     collections::BTreeMap,
     env,
     ffi::{OsStr, OsString},
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
+
+/// Prints the agents and what keeps them from running, for `clawdex agents`. It starts no agent and
+/// needs no running bridge.
+pub async fn print_list() -> io::Result<()> {
+    let env = Env::current()?;
+    let catalog = Catalog::load(&env);
+    for note in &catalog.notes {
+        eprintln!("{note}");
+    }
+    let workdir = env.home().to_path_buf();
+    let host = Host::new(env, workdir).await;
+    let agents = catalog.agents.iter();
+    let agents = agents.map(|agent| async { host.detect(agent).await.view(agent) });
+    let agents = join_all(agents).await;
+    let list = serde_json::to_string(&AgentList { agents })?;
+    writeln!(io::stdout(), "{list}")
+}
 
 /// The variables that the bridge was started with. Not `Debug`, because some of them are secrets.
 #[derive(Clone)]

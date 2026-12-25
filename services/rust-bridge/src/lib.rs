@@ -108,6 +108,14 @@ pub(crate) use workspace::*;
 /// Starts the bridge and returns when it has shut down. The binary calls this and nothing else.
 #[tokio::main]
 pub async fn run() {
+    if env::args_os().skip(1).eq(["agents", "--json"]) {
+        if let Err(error) = agents::print_list().await {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let config = match BridgeConfig::from_env() {
         Ok(config) => Arc::new(config),
         Err(error) => {
