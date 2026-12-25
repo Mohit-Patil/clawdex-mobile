@@ -212,16 +212,21 @@ fn a_session_is_news_when_a_turn_ended_by_itself_until_the_person_looks() {
     assert_eq!((seen.seen_at, seen.unread), (NOW + 20, false));
     assert!(!unread());
 
-    // The person stopped this one.
-    loaded.put_turn(turn("t_2", NOW + 30));
-    index.commit(&mut loaded);
-    loaded.put_turn(Turn {
-        state: TurnState::Interrupted,
-        ended_at: Some(NOW + 40),
-        ..turn("t_2", NOW + 30)
-    });
-    index.commit(&mut loaded);
-    assert!(!unread());
+    // The person stopped the next one, and the last one failed.
+    for (id, state, is_news) in [
+        ("t_2", TurnState::Interrupted, false),
+        ("t_3", TurnState::Failed, true),
+    ] {
+        loaded.put_turn(turn(id, NOW + 30));
+        index.commit(&mut loaded);
+        loaded.put_turn(Turn {
+            state,
+            ended_at: Some(NOW + 40),
+            ..turn(id, NOW + 30)
+        });
+        index.commit(&mut loaded);
+        assert_eq!(unread(), is_news, "{state:?}");
+    }
 }
 
 #[test]
