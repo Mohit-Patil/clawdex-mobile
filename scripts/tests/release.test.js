@@ -1,6 +1,6 @@
 "use strict";
 
-// What a release is made of: the adapters and the files of the npm package.
+// What a release is made of: the versions, the adapters and the files of the npm package.
 
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
@@ -11,7 +11,8 @@ const path = require("node:path");
 
 const { REPOSITORY, packedFiles } = require("./helpers");
 
-const ADAPTERS = "services/rust-bridge/vendor/acp";
+const BRIDGE = "services/rust-bridge";
+const ADAPTERS = `${BRIDGE}/vendor/acp`;
 
 /** A copy of the scripts and of some files of the repository. */
 class Checkout {
@@ -41,6 +42,34 @@ class Checkout {
     return { status, output: stdout + stderr };
   }
 }
+
+describe("npm run version:sync", () => {
+  const files = ["package.json", `${BRIDGE}/package.json`, `${BRIDGE}/Cargo.toml`, `${BRIDGE}/Cargo.lock`];
+
+  test("has nothing to do in this repository", (t) => {
+    const checkout = new Checkout(t, files);
+    const before = files.map((file) => checkout.read(file));
+    const { status, output } = checkout.run("sync-versions.js");
+    assert.equal(status, 0, output);
+    assert.deepEqual(files.map((file) => checkout.read(file)), before);
+  });
+
+  test("gives the bridge a new version, and fails until Cargo's lock has it as well", (t) => {
+    const checkout = new Checkout(t, files);
+    const { version } = JSON.parse(checkout.read("package.json"));
+    checkout.edit("package.json", `"version": "${version}"`, '"version": "99.0.0-next.1"');
+
+    const { status, output } = checkout.run("sync-versions.js");
+    assert.equal(status, 1);
+    assert.match(output, /Cargo\.lock does not have version 99\.0\.0-next\.1 yet\. Run 'cargo check'/);
+    assert.equal(JSON.parse(checkout.read(`${BRIDGE}/package.json`)).version, "99.0.0-next.1");
+    assert.match(checkout.read(`${BRIDGE}/Cargo.toml`), /^\[package\]\nname = .*\nversion = "99\.0\.0-next\.1"\n/);
+
+    const name = 'name = "codex-rust-bridge"\nversion = ';
+    checkout.edit(`${BRIDGE}/Cargo.lock`, `${name}"${version}"`, `${name}"99.0.0-next.1"`);
+    assert.equal(checkout.run("sync-versions.js").status, 0);
+  });
+});
 
 describe("update-acp-adapters.js --check", () => {
   test("accepts the adapters of this repository", (t) => {
