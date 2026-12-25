@@ -78,6 +78,7 @@ extension AppModel {
         let goodbyes = computers.filter { $0.isOnline && $0.liveLink != nil }.map { store in Task { _ = try? await store.call(SetPresence(active: false)) } }
         if !goodbyes.isEmpty { await within(1) { for goodbye in goodbyes { await goodbye.value } } }
         await saveNow()
+        await saveViewedNow()
         for store in computers {
             await store.saveNow()
             store.handle(.stop)

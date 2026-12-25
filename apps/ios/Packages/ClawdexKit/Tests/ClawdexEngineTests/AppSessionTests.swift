@@ -35,6 +35,9 @@ import Testing
         bench.model.outbox.entries = (0..<50).map { bench.entry("m\($0)", at: Double($0)) }
         #expect(await bench.model.startSession(on: "c1", plan: plan, text: "One more") == nil)
         #expect(bench.model.banner == AppBanner(title: "50 messages are waiting. Send or delete some first.", text: ""))
+        #expect(await until { bench.clock.asked.contains(6) })
+        await bench.clock.advance(6)
+        #expect(await until { bench.model.banner == nil })
         #expect(bench.model.router.selectedSession == nil && bench.store.pending.isEmpty)
     }
 

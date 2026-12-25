@@ -9,11 +9,12 @@ extension AppModel {
     /// Creates a session with its first message and opens it. Works offline: the row shows Queued and the session
     /// starts when the computer is back. Returns nil with `banner` set when it cannot even be queued.
     public func startSession(on computer: ComputerID, plan: NewSessionPlan, text: String, attachments: [DraftAttachment] = []) async -> SessionRef? {
+        if banner?.tone == .trouble { banner = nil } // what an earlier try said
         let ref = SessionRef(computer: computer, session: SessionID(env.newID()))
         let refusal = self.computer(computer) == nil ? "This computer is no longer paired."
             : await enqueue(text: text, attachments: attachments, to: ref, create: plan)
         if let refusal {
-            banner = AppBanner(title: refusal, text: "")
+            showRefusal(refusal)
             return nil
         }
         // The same step as the message's place in the outbox: the session cannot get its real id before its thread is open.

@@ -15,7 +15,7 @@ struct HomeScreen: View {
         List {
             Group {
                 if !showsSearch { HomeChips().padding(.top, Space.x4) }
-                if let news = model.banner { BannerBar(news.title == "Back online", title: news.title, text: news.text, isCard: true).modifier(HomeCard()) }
+                if let news = model.banner { BannerBar(news.tone == .good, title: news.title, text: news.text, isCard: true).modifier(HomeCard()) }
                 ForEach(notices) { NoticeCard(notice: $0) }
                 ForEach(model.home.sections) { section in
                     if section.kind == .earlier {

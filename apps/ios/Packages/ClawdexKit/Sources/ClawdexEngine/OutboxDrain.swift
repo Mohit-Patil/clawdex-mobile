@@ -8,6 +8,8 @@ struct DrainWork {
     var sent = 0
     /// Counts the banners, so only the last one's timer takes it away.
     var banner = 0
+    /// Counts refusals shown, so that a newer one stays its full time.
+    var refusals = 0
     /// Sessions that are being asked what became of a message the bridge had queued before it restarted.
     var asking: Set<SessionRef> = []
 }
@@ -251,6 +253,17 @@ extension AppModel {
         outbox.entries.removeAll { $0.id == entry.id }
         let files = entry.attachments.filter { $0.kind != .mention }.map { Storage.outboxFile($0.id) }
         if !files.isEmpty { Task { [env] in for file in files { try? await env.files.remove(file) } } }
+    }
+
+    /// Says over every screen why something did not start. It leaves after 6 s.
+    func showRefusal(_ sentence: String) {
+        banner = AppBanner(title: sentence, text: "")
+        drainWork.refusals += 1
+        let mine = drainWork.refusals
+        Task {
+            await env.sleep(6)
+            if drainWork.refusals == mine, banner?.tone == .trouble { banner = nil }
+        }
     }
 
     /// "Back online", with the number of messages that went out since. It leaves 2 s after its last change.
