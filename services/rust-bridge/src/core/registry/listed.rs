@@ -156,6 +156,15 @@ mod tests {
             ["pong", "The answer is 42."]
         );
 
+        // The agent stores it a moment after it wrote the title.
+        let mut late = rows[1].clone();
+        for (updated_at, shown) in [("00:53:39.628Z", false), ("00:53:39.629Z", true)] {
+            late["title"] = json!("New session - 2026-12-25T00:53:39.528Z");
+            late["updatedAt"] = json!(format!("2026-12-25T{updated_at}"));
+            let row = read(&agent(), &opencode(), &late, |_| false, NOW);
+            assert_eq!(row.is_some(), shown, "{updated_at}");
+        }
+
         // One that has a message and no title yet, and its child.
         let rows = recorded("opencode2-subagent-meta");
         assert_eq!(rows[1]["title"], "Look around");

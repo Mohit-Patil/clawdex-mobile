@@ -96,6 +96,17 @@ impl Bridge {
         });
     }
 
+    /// The content of a session of the list, as if it was loaded.
+    fn timeline(&self, id: &SessionId) -> Timeline {
+        let opened: Opened = crate::testing::result("session.open");
+        let row = self.registry.row(id).unwrap();
+        let session = SessionDetail {
+            row,
+            ..opened.session
+        };
+        Timeline::new(session, self.registry.index.start_rev())
+    }
+
     fn session(&self, id: &str) -> Arc<dyn SessionApi> {
         self.registry.session(&SessionId(id.to_string()))
     }
@@ -236,6 +247,23 @@ impl SessionApi for FakeSession {
     fn delete(&self) -> Reply<()> {
         self.note("delete");
         answered(Ok(()))
+    }
+}
+
+fn item(id: &str, body: ItemBody, text: &str) -> Item {
+    Item {
+        id: id.to_string(),
+        seq: 0,
+        turn_id: None,
+        status: ItemStatus::Done,
+        created_at: None,
+        title: String::new(),
+        text: text.to_string(),
+        text_bytes: 0,
+        truncated: false,
+        parent_item_id: None,
+        rev: 0,
+        body,
     }
 }
 
@@ -471,29 +499,12 @@ async fn an_answer_goes_to_the_session_that_asks_or_to_the_agents() {
         created_at: NOW + 1_000,
         ..serde_json::from_value(example).unwrap()
     };
-    let mut detail: SessionDetail = {
-        let opened: Opened = crate::testing::result("session.open");
-        opened.session
-    };
-    detail.row = bridge.registry.row(&id).unwrap();
-    let mut timeline = Timeline::new(detail, bridge.registry.index.start_rev());
+    let mut timeline = bridge.timeline(&id);
     let mut put = |request: &Request| {
-        timeline.put_item(Item {
-            id: request.id.clone(),
-            seq: 0,
-            turn_id: None,
-            status: ItemStatus::Pending,
-            created_at: None,
-            title: String::new(),
-            text: String::new(),
-            text_bytes: 0,
-            truncated: false,
-            parent_item_id: None,
-            rev: 0,
-            body: ItemBody::Request {
-                request: request.clone(),
-            },
-        });
+        let body = ItemBody::Request {
+            request: request.clone(),
+        };
+        timeline.put_item(item(&request.id, body, ""));
         bridge.registry.index.commit(&mut timeline);
     };
     put(&open);

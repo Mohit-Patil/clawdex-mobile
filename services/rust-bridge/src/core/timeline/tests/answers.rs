@@ -433,16 +433,14 @@ fn a_session_with_too_much_of_everything_still_shows_its_last_item_and_its_oldes
     models.choices = Some((0..5_000).map(choice).collect());
     models.value = OptionValue::Choice("provider/model-4711".to_string());
     session.options = vec![models; 3];
-    // Too long for a command and for a block. Thousands of longer ones do not fit into the memory.
-    let text = awkward(5_000);
     let command = |n| SlashCommand {
         name: format!("command-{n}"),
-        description: text.clone(),
+        description: long.clone(),
         hint: None,
     };
     session.commands = (0..1_000).map(command).collect();
     let block = ShownBlock::Text {
-        text: text.clone(),
+        text: long.clone(),
         truncated: None,
     };
     let message = |n| QueueItem {

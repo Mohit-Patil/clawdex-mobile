@@ -362,6 +362,9 @@ async fn a_copy_is_a_session_of_its_own_that_nobody_holds() {
     let bridge = Bridge::start();
     let conn = run(&bridge);
     bridge.listed("codex", &["a"]);
+    let mut original = bridge.timeline(&id("a"));
+    original.put_item(item("i_1", ItemBody::Assistant, "All tests pass."));
+    bridge.registry.index.commit(&mut original);
     let reply = bridge.registry.fork(&id("a"), "c_1");
     fork(&conn, "copy").await;
     let call = conn.expect("session/set_title").await;
@@ -383,6 +386,7 @@ async fn a_copy_is_a_session_of_its_own_that_nobody_holds() {
         ("A title (fork)", "/work")
     );
     assert_eq!((row.origin, row.lock), (SessionOrigin::Bridge, Lock::None));
+    assert_eq!(row.preview, "All tests pass.");
     assert_eq!((row.seen_at, row.last_turn), (row.created_at, None));
     assert!(!row.unread && row.created_at.is_some());
     // The original was not touched, and a repeat makes no second copy.
@@ -399,7 +403,7 @@ async fn a_copy_is_a_session_of_its_own_that_nobody_holds() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_copy_is_made_though_the_agent_refuses_what_follows() {
+async fn a_copy_is_made_though_the_agent_can_or_will_do_no_more() {
     let bridge = Bridge::start();
     let conn = run(&bridge);
     bridge.listed("codex", &["a"]);
@@ -414,6 +418,19 @@ async fn a_copy_is_made_though_the_agent_refuses_what_follows() {
     }
     assert_eq!(reply.await.unwrap().id, id("copy"));
     assert!(bridge.registry.row(&id("copy")).is_some());
+
+    let bridge = Bridge::start();
+    let init = InitInfo {
+        fork: true,
+        ..InitInfo::default()
+    };
+    let conn = FakeConn::new("codex", 1, init);
+    bridge.agents.run(conn.clone());
+    bridge.listed("codex", &["a"]);
+    let reply = bridge.registry.fork(&id("a"), "c_1");
+    fork(&conn, "copy").await;
+    assert_eq!(reply.await.unwrap().id, id("copy"));
+    conn.expect_nothing().await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -142,7 +142,8 @@ async fn marks_are_written_at_once_and_then_not_again_for_a_while() {
     let index = &bridge.index;
     index.listed(&agent(), vec![listed(1, NOW)]);
     tokio::spawn(index.clone().keep_marks());
-    let seen_at = || stored(&computer)["sessions"]["agent:1"]["seenAt"].as_i64();
+    let seen_at_of = |number| stored(&computer)["sessions"][id(number).0]["seenAt"].as_i64();
+    let seen_at = || seen_at_of(1);
     let moment = Duration::from_millis(10);
 
     index.set_seen(&id(1), None, NOW).unwrap();
@@ -160,6 +161,18 @@ async fn marks_are_written_at_once_and_then_not_again_for_a_while() {
     index.set_seen(&id(1), None, NOW + 6).unwrap();
     index.save_marks();
     assert_eq!(seen_at(), Some(NOW + 6));
+
+    // Who makes a session has seen it. A deleted one leaves no mark.
+    let made = Listed {
+        created_at: Some(NOW),
+        ..listed(2, NOW)
+    };
+    index.add(&agent(), made, String::new(), Lock::None);
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!(seen_at_of(2), Some(NOW));
+    index.delete(&id(2));
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!(seen_at_of(2), None);
 }
 
 #[test]
