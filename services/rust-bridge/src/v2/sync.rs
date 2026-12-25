@@ -248,11 +248,9 @@ impl Sync {
     }
 
     fn git(&self, changed: &GitChanged, frames: &mut Frames) {
-        let mut follows = self.follows.iter();
-        let concerns = follows.any(|(session, follow)| {
-            let row = follow.told.and_then(|_| self.edge.core.row(session));
+        let concerns = self.follows.keys().any(|session| {
             // The agent can name the folder by a link. The top level is named without one.
-            row.is_some_and(|row| {
+            self.edge.core.row(session).is_some_and(|row| {
                 row.cwd == changed.cwd || Path::new(&row.cwd).starts_with(&changed.status.top_level)
             })
         });
