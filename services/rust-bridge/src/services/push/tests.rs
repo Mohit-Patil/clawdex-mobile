@@ -36,7 +36,7 @@ impl Bridge {
         let service = move |State(calls): State<Arc<Mutex<usize>>>,
                             Call(call): Call<String>,
                             Json(body): Json<Value>| async move {
-            assert_eq!(call, "send");
+            assert!(call == "send" || call == "getReceipts");
             let number = {
                 let mut calls = calls.lock().unwrap();
                 *calls += 1;
@@ -44,6 +44,9 @@ impl Bridge {
             };
             let (status, answer) = reply(number, &body);
             tell.send(body).unwrap();
+            if status == 0 {
+                std::future::pending::<()>().await;
+            }
             let status = StatusCode::from_u16(status).unwrap();
             (status, [(RETRY_AFTER, "0")], Json(answer))
         };
@@ -298,4 +301,57 @@ async fn a_token_belongs_to_the_app_that_registered_it_last() {
     assert!(push.unregister(&device).unwrap());
     assert!(!push.unregister(&device).unwrap());
     assert!(push.unregister_token("other-token").unwrap());
+}
+
+#[tokio::test]
+async fn a_push_service_that_does_not_answer_delays_nothing() {
+    let mut bridge = Bridge::start(|_, _| (0, Value::Null)).await;
+    bridge.register();
+    let edge = crate::testing::edge(&bridge.core, "hello");
+    let mut client = crate::v2::Client::new(edge);
+    client.receive(&frames("hello.request")[0].to_string());
+    while client.take_frames().is_empty() {
+        client.work().await;
+    }
+    // More than the bridge keeps for the service.
+    for number in 0..=WAITING {
+        let id = number.to_string();
+        bridge
+            .core
+            .publish(Change::Request(Request { id, ..approval() }));
+        tokio::task::yield_now().await;
+    }
+    bridge.sent().await;
+    let last = json!(WAITING.to_string());
+    let told = async {
+        loop {
+            client.work().await;
+            for frame in client.take_frames() {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                if frame["params"]["request"]["id"] == last {
+                    return;
+                }
+            }
+        }
+    };
+    timeout(Duration::from_secs(5), told).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_token_that_a_receipt_calls_dead_is_forgotten() {
+    let bridge = Bridge::start(|_, _| {
+        let details = json!({ "error": "DeviceNotRegistered" });
+        (200, json!({ "data": { "one": { "status": "error", "details": details }, "two": { "status": "ok" } } }))
+    })
+    .await;
+    bridge.register();
+    let token = bridge.push.devices().devices[0].token.clone();
+    let read = |id: &str| {
+        let sent = vec![(id.to_string(), token.clone())];
+        bridge.push.clone().read_receipts(Client::new(), sent)
+    };
+    read("two").await;
+    assert_eq!(bridge.push.devices().devices.len(), 1);
+    read("one").await;
+    assert!(bridge.push.devices().devices.is_empty());
 }

@@ -22,8 +22,9 @@ use crate::{
         model::{AgentId, Feature, RequestState, SessionId},
     },
     preview::BrowserPreviewService,
-    push::PushService,
-    services::{front::Front, uploads::Uploads, GitService, TerminalService, UpdateService},
+    services::{
+        front::Front, push::Push, uploads::Uploads, GitService, TerminalService, UpdateService,
+    },
     state::BridgeStatus,
     PathRules,
 };
@@ -56,7 +57,7 @@ pub struct Services {
     pub(crate) terminal: Arc<TerminalService>,
     pub(crate) updater: Arc<UpdateService>,
     pub(crate) preview: Arc<BrowserPreviewService>,
-    pub(crate) push: Arc<PushService>,
+    pub(crate) push: Push,
     /// The sockets of the new apps, for `status`.
     pub(crate) front: Front,
     pub(crate) features: Vec<Feature>,

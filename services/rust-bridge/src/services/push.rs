@@ -308,14 +308,17 @@ impl Push {
                 .filter_map(|(ticket, token)| Some((ticket["id"].as_str()?.to_string(), token)))
                 .collect();
             if !sent.is_empty() {
-                tokio::spawn(self.clone().read_receipts(client.clone(), sent));
+                let (push, client) = (self.clone(), client.clone());
+                tokio::spawn(async move {
+                    sleep(RECEIPTS).await;
+                    push.read_receipts(client, sent).await;
+                });
             }
         }
     }
 
-    /// Looks up later what became of these messages: their ids and the tokens they went to.
+    /// Looks up what became of these messages: their ids and the tokens they went to.
     async fn read_receipts(self, client: Client, sent: Vec<(String, String)>) {
-        sleep(RECEIPTS).await;
         let ids: Vec<&String> = sent.iter().map(|(id, _)| id).collect();
         let answer = self
             .ask(&client, "getReceipts", &json!({ "ids": ids }))

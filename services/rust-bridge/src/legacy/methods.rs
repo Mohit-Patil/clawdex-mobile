@@ -20,7 +20,6 @@ use crate::{
     json_util::now_iso,
     preview::{BrowserPreviewCloseRequest, BrowserPreviewCreateRequest},
     protocol::*,
-    push::parse_push_event_preferences,
     ui_surface::*,
     voice::transcribe_voice,
     workspace::list_filesystem_entries,
@@ -89,11 +88,11 @@ pub(super) async fn call(
         "bridge/cursor/credentials/read" => Ok(Answer::Json(cursor(edge))),
         "bridge/push/register" => register(edge, &params).await,
         "bridge/push/unregister" => {
-            let removed = services.push.unregister(&token(&params)?).await;
+            let removed = services.push.unregister_token(&token(&params)?)?;
             Ok(Answer::Json(json!({ "ok": true, "removed": removed })))
         }
         "bridge/push/list" => {
-            let devices = services.push.list().await;
+            let devices = services.push.shipped();
             Ok(Answer::Json(json!({ "devices": devices })))
         }
         "bridge/browser/session/create" => {
@@ -367,9 +366,10 @@ async fn register(edge: &Edge, params: &Value) -> Result<Answer> {
     let platform = word("platform").map_or("unknown".to_string(), str::to_lowercase);
     let device = word("deviceName").filter(|name| !name.is_empty());
     let device = device.unwrap_or("Unknown device").to_string();
-    let events = parse_push_event_preferences(params.get("events"));
+    let events = params.get("events").cloned().unwrap_or_default();
+    let events = serde_json::from_value(events).unwrap_or_default();
     let push = &edge.services.push;
-    let count = push.register(token, platform, device, events).await;
+    let count = push.register_shipped(token, platform, device, events)?;
     Ok(Answer::Json(json!({ "ok": true, "deviceCount": count })))
 }
 

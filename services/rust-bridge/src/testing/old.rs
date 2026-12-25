@@ -4,10 +4,10 @@ use crate::{
     legacy::{Edge, Services},
     paths::PathRules,
     preview::BrowserPreviewService,
-    push::PushService,
     services::{
         front::Front,
         git::tell_changed,
+        push::Push,
         uploads::{folder, Uploads},
         GitService, TerminalService, UpdateService,
     },
@@ -22,7 +22,6 @@ pub async fn old_edge(core: &FakeCore, root: &Path) -> Arc<Edge> {
     let hello: HelloResult = super::result("hello");
     let state = StateDir::at(root.join("state")).unwrap();
     let services = Services {
-        uploads: Uploads::new(root, state),
         git: Arc::new(GitService::new(root, false)),
         terminal: Arc::new(TerminalService::new(
             root.to_path_buf(),
@@ -32,8 +31,9 @@ pub async fn old_edge(core: &FakeCore, root: &Path) -> Arc<Edge> {
         )),
         updater: Arc::new(UpdateService::discover()),
         preview: Arc::new(BrowserPreviewService::new(8787, 8788, None)),
-        push: PushService::load(root, "Clawdex".to_string()).await,
+        push: Push::new(state.clone(), root),
         front: Front::new(),
+        uploads: Uploads::new(root, state),
         features: hello.features,
         paths: paths.clone(),
     };
