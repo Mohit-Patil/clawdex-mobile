@@ -1,0 +1,41 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d55564e2fffeeHZt6ELEXnfuAv",
+"person": [
+{"after":3,"does":"send","text":"mock:shell touch made.txt && echo ok","call":2},
+{"after":6,"does":"answer","requestId":"r1","optionId":"always","sent":{"outcome":{"outcome":"selected","optionId":"always"}}},
+{"after":12,"does":"send","text":"mock:shell touch again.txt && echo ok","call":3}
+],
+"shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":12,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaa9b4c2001DFjC317BG3a7Bs","files":[],"steps":1},
+{"id":"t2","origin":"user","state":"completed","startedAt":12,"endedAt":20,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaa9b68d001AtOkpuFhvwmLIv","files":[],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:shell touch made.txt && echo ok","textBytes":36,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:shell touch made.txt && echo ok"}]}},
+{"id":"call_mock_0004","turnId":"t1","status":"done","createdAt":4,"title":"touch made.txt && echo ok","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"touch made.txt && echo ok","cwd":"/work/project","exitCode":0,"background":false,"startedAt":6,"endedAt":8,"locations":[{"path":"/work/project"}],"output":{"bytes":3,"tail":"ok\n","truncated":false}}},
+{"id":"r1","turnId":"t1","status":"done","createdAt":6,"title":"Approval needed","text":"touch made.txt && echo ok","textBytes":25,"truncated":false,"kind":"request","request":{"id":"r1","sessionId":"opencode:ses_d55564e2fffeeHZt6ELEXnfuAv","agentId":"opencode","turnId":"t1","aboutItemId":"call_mock_0004","kind":"approval","state":"answered","title":"touch made.txt && echo ok","detail":{"toolKind":"execute","command":"touch made.txt && echo ok","cwd":"/work/project"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"},{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"reject","name":"Reject","kind":"reject_once","endsTurn":true}],"createdAt":6,"resolvedAt":6,"resolution":{"by":"client","optionId":"always"}}},
+{"id":"msg_2aaa9b4c2001DFjC317BG3a7Bs","turnId":"t1","status":"done","createdAt":9,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":12,"title":"You","text":"mock:shell touch again.txt && echo ok","textBytes":37,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:shell touch again.txt && echo ok"}]}},
+{"id":"call_mock_0009","turnId":"t2","status":"done","createdAt":13,"title":"touch again.txt && echo ok","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"touch again.txt && echo ok","cwd":"/work/project","exitCode":0,"background":false,"startedAt":14,"endedAt":16,"locations":[{"path":"/work/project"}],"output":{"bytes":3,"tail":"ok\n","truncated":false}}},
+{"id":"msg_2aaa9b68d001AtOkpuFhvwmLIv","turnId":"t2","status":"done","createdAt":17,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}, {
+"id": "ses_d555647fdffeMOflJdyYPfWb39",
+"person": [
+{"after":21,"does":"send","text":"mock:shell touch third.txt && echo ok","call":5}
+],
+"shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":21,"endedAt":30,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaa9b87c001a7o72TOQpzPE3b","files":[],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":21,"title":"You","text":"mock:shell touch third.txt && echo ok","textBytes":37,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:shell touch third.txt && echo ok"}]}},
+{"id":"call_mock_000i","turnId":"t1","status":"done","createdAt":23,"title":"touch third.txt && echo ok","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"touch third.txt && echo ok","cwd":"/work/project","exitCode":0,"background":false,"startedAt":24,"endedAt":26,"locations":[{"path":"/work/project"}],"output":{"bytes":3,"tail":"ok\n","truncated":false}}},
+{"id":"msg_2aaa9b87c001a7o72TOQpzPE3b","turnId":"t1","status":"done","createdAt":27,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

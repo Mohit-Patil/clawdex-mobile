@@ -1,0 +1,26 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aabc-94ac-7271-a35e-769957d4a797",
+"person": [
+{"after":5,"does":"send","text":"mock:patch-multi","call":2},
+{"after":16,"does":"close","call":3},
+{"after":17,"does":"load","call":4}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"workspace-write","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":16,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0007","files":[{"path":"src/extra.txt","change":"add","added":2,"removed":0},{"path":"src/hello.txt","change":"modify","added":1,"removed":1},{"path":"src/long.txt","change":"modify","added":2,"removed":2},{"path":"src/greet.txt","change":"modify","added":0,"removed":0,"noDiff":true}],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:patch-multi","textBytes":16,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch-multi"}]}},
+{"id":"exec-800d9fc6-67f1-4b79-a141-52f41e2a578f","turnId":"t1","status":"done","createdAt":7,"title":"Editing files","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","startedAt":7,"endedAt":10,"locations":[{"path":"/work/project/src/extra.txt"},{"path":"/work/project/src/greet.txt"},{"path":"/work/project/src/hello.txt"},{"path":"/work/project/src/long.txt"}],"files":[{"path":"src/extra.txt","change":"add","added":2,"removed":0},{"path":"src/hello.txt","change":"modify","added":1,"removed":1},{"path":"src/long.txt","change":"modify","added":2,"removed":2},{"path":"src/greet.txt","change":"modify","added":0,"removed":0,"noDiff":true}]}},
+{"id":"msg_mock_0007","turnId":"t1","status":"done","createdAt":12,"title":"Codex","text":"Patched three files.","textBytes":20,"truncated":false,"kind":"assistant"}
+],
+"patches": [
+{"item":"exec-800d9fc6-67f1-4b79-a141-52f41e2a578f","path":"src/extra.txt","lineNumbers":false,"patch":"--- /dev/null\n+++ b/src/extra.txt\n@@ -0,0 +1,2 @@\n+extra one\n+extra two\n"},
+{"item":"exec-800d9fc6-67f1-4b79-a141-52f41e2a578f","path":"src/hello.txt","lineNumbers":false,"patch":"--- a/src/hello.txt\n+++ b/src/hello.txt\n@@ -1,2 +1,2 @@\n-hello world\n+hello mock\n second line\n"},
+{"item":"exec-800d9fc6-67f1-4b79-a141-52f41e2a578f","path":"src/long.txt","lineNumbers":false,"patch":"--- a/src/long.txt\n+++ b/src/long.txt\n@@ -1,3 +1,3 @@\n line 2\n-line 3\n+line three\n line 4\n@@ -1,3 +1,3 @@\n line 30\n-line 31\n+line thirty-one\n line 32\n"},
+{"item":"exec-800d9fc6-67f1-4b79-a141-52f41e2a578f","path":"src/greet.txt","lineNumbers":false,"patch":""}
+]
+}]
+}

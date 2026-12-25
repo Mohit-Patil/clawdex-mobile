@@ -1,0 +1,64 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d55531adeffePxCnLr099h2rXf",
+"person": [
+{"after":3,"does":"send","text":"mock:text","call":2},
+{"after":7,"does":"send","text":"mock:reasoning","call":3},
+{"after":13,"does":"send","text":"mock:shell","call":4},
+{"after":21,"does":"send","text":"mock:shell for i in 1 2 3; do echo tick $i; sleep 0.4; done","call":5},
+{"after":29,"does":"send","text":"mock:fail","call":6},
+{"after":37,"does":"send","text":"mock:patch","call":7},
+{"after":44,"does":"send","text":"mock:patch-add","call":8},
+{"after":51,"does":"send","text":"mock:plan","call":9},
+{"after":64,"does":"send","text":"mock:parallel","call":10}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":7,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaace731001EOe7pkwa2hl3wB","files":[]},
+{"id":"t2","origin":"user","state":"completed","startedAt":7,"endedAt":13,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaace908001qWW3p63Yg7mhFM","files":[]},
+{"id":"t3","origin":"user","state":"completed","startedAt":13,"endedAt":21,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaceb1a001HzLaMnXU5T4m4k","files":[],"steps":1},
+{"id":"t4","origin":"user","state":"completed","startedAt":21,"endedAt":29,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacf1aa001fZdZCNa3y1pysa","files":[],"steps":1},
+{"id":"t5","origin":"user","state":"completed","startedAt":29,"endedAt":37,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacf353001zR3mUjoSy942iX","files":[],"steps":1},
+{"id":"t6","origin":"user","state":"completed","startedAt":37,"endedAt":44,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacf500001ptsfE0BB6rZT1B","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":1},
+{"id":"t7","origin":"user","state":"completed","startedAt":44,"endedAt":51,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacf69c001yerzODaNjIbKom","files":[{"path":"src/new.txt","change":"modify","added":2,"removed":0}],"steps":1},
+{"id":"t8","origin":"user","state":"completed","startedAt":51,"endedAt":64,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacf86b001NSRuzyOBK0jitw","files":[],"steps":3},
+{"id":"t9","origin":"user","state":"completed","startedAt":64,"endedAt":75,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacfa170015YqkR2rxZuU3oU","files":[],"steps":2}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:text","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text"}]}},
+{"id":"msg_2aaace731001EOe7pkwa2hl3wB","turnId":"t1","status":"done","createdAt":5,"title":"OpenCode","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":7,"title":"You","text":"mock:reasoning","textBytes":14,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:reasoning"}]}},
+{"id":"msg_2aaace908001qWW3p63Yg7mhFM:reasoning:0","turnId":"t2","status":"done","createdAt":8,"title":"Thinking","text":"**Thinking about it**\n\nThe user wants a short answer.","textBytes":53,"truncated":false,"kind":"thought"},
+{"id":"msg_2aaace908001qWW3p63Yg7mhFM","turnId":"t2","status":"done","createdAt":10,"title":"OpenCode","text":"The answer is 42.","textBytes":17,"truncated":false,"kind":"assistant"},
+{"id":"t3:user","turnId":"t3","status":"done","createdAt":13,"title":"You","text":"mock:shell","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:shell"}]}},
+{"id":"call_mock_0005","turnId":"t3","status":"done","createdAt":14,"title":"echo hello-from-shell; ls","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"echo hello-from-shell; ls","cwd":"/work/project","exitCode":0,"background":false,"startedAt":15,"endedAt":17,"locations":[{"path":"/work/project"}],"output":{"bytes":31,"tail":"hello-from-shell\nREADME.md\nsrc\n","truncated":false}}},
+{"id":"msg_2aaaceb1a001HzLaMnXU5T4m4k","turnId":"t3","status":"done","createdAt":18,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"},
+{"id":"t4:user","turnId":"t4","status":"done","createdAt":21,"title":"You","text":"mock:shell for i in 1 2 3; do echo tick $i; sleep 0.4; done","textBytes":59,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:shell for i in 1 2 3; do echo tick $i; sleep 0.4; done"}]}},
+{"id":"call_mock_0008","turnId":"t4","status":"done","createdAt":22,"title":"for i in 1 2 3; do echo tick $i; sleep 0.4; done","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"for i in 1 2 3; do echo tick $i; sleep 0.4; done","cwd":"/work/project","exitCode":0,"background":false,"startedAt":23,"endedAt":25,"locations":[{"path":"/work/project"}],"output":{"bytes":21,"tail":"tick 1\ntick 2\ntick 3\n","truncated":false}}},
+{"id":"msg_2aaacf1aa001fZdZCNa3y1pysa","turnId":"t4","status":"done","createdAt":26,"title":"OpenCode","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"},
+{"id":"t5:user","turnId":"t5","status":"done","createdAt":29,"title":"You","text":"mock:fail","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:fail"}]}},
+{"id":"call_mock_000b","turnId":"t5","status":"failed","createdAt":30,"title":"echo to-stderr 1>&2; exit 3","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"echo to-stderr 1>&2; exit 3","cwd":"/work/project","exitCode":3,"background":false,"startedAt":31,"endedAt":33,"locations":[{"path":"/work/project"}],"output":{"bytes":10,"tail":"to-stderr\n","truncated":false}}},
+{"id":"msg_2aaacf353001zR3mUjoSy942iX","turnId":"t5","status":"done","createdAt":34,"title":"OpenCode","text":"The command failed.","textBytes":19,"truncated":false,"kind":"assistant"},
+{"id":"t6:user","turnId":"t6","status":"done","createdAt":37,"title":"You","text":"mock:patch","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch"}]}},
+{"id":"call_mock_000e","turnId":"t6","status":"done","createdAt":38,"title":"edit","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","name":"edit","startedAt":39,"endedAt":40,"locations":[{"path":"/work/project/src/greet.txt"}],"input":"{\"path\":\"src/greet.txt\",\"oldString\":\"hello world\",\"newString\":\"hello mock\"}","output":{"bytes":36,"tail":"Edited src/greet.txt (1 replacement)","truncated":false},"files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}]}},
+{"id":"msg_2aaacf500001ptsfE0BB6rZT1B","turnId":"t6","status":"done","createdAt":41,"title":"OpenCode","text":"Patched the file.","textBytes":17,"truncated":false,"kind":"assistant"},
+{"id":"t7:user","turnId":"t7","status":"done","createdAt":44,"title":"You","text":"mock:patch-add","textBytes":14,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch-add"}]}},
+{"id":"call_mock_000h","turnId":"t7","status":"done","createdAt":45,"title":"write","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","name":"write","startedAt":46,"endedAt":47,"locations":[{"path":"/work/project/src/new.txt"}],"input":"{\"path\":\"src/new.txt\",\"content\":\"line one\\nline two\\n\"}","output":{"bytes":38,"tail":"Created file successfully: src/new.txt","truncated":false},"files":[{"path":"src/new.txt","change":"modify","added":2,"removed":0}]}},
+{"id":"msg_2aaacf69c001yerzODaNjIbKom","turnId":"t7","status":"done","createdAt":48,"title":"OpenCode","text":"Added the file.","textBytes":15,"truncated":false,"kind":"assistant"},
+{"id":"t8:user","turnId":"t8","status":"done","createdAt":51,"title":"You","text":"mock:plan","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:plan"}]}},
+{"id":"call_mock_000k","turnId":"t8","status":"failed","createdAt":52,"title":"todo_write","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"other","name":"todo_write","startedAt":53,"endedAt":54,"locations":[],"input":"{\"todos\":[{\"id\":\"1\",\"content\":\"Read the code\",\"status\":\"in_progress\",\"priority\":\"medium\"},{\"id\":\"2\",\"content\":\"Change the code\",\"status\":\"pending\",\"priority\":\"medium\"}]}","output":{"bytes":98,"tail":"No tool named \"todo_write\" is currently available. Please use a tool from the available tool list.","truncated":false}}},
+{"id":"call_mock_000m","turnId":"t8","status":"failed","createdAt":55,"title":"todo_write","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"other","name":"todo_write","startedAt":56,"endedAt":57,"locations":[],"input":"{\"todos\":[{\"id\":\"1\",\"content\":\"Read the code\",\"status\":\"completed\",\"priority\":\"medium\"},{\"id\":\"2\",\"content\":\"Change the code\",\"status\":\"in_progress\",\"priority\":\"medium\"}]}","output":{"bytes":98,"tail":"No tool named \"todo_write\" is currently available. Please use a tool from the available tool list.","truncated":false}}},
+{"id":"call_mock_000o","turnId":"t8","status":"failed","createdAt":58,"title":"todo_write","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"other","name":"todo_write","startedAt":59,"endedAt":60,"locations":[],"input":"{\"todos\":[{\"id\":\"1\",\"content\":\"Read the code\",\"status\":\"completed\",\"priority\":\"medium\"},{\"id\":\"2\",\"content\":\"Change the code\",\"status\":\"completed\",\"priority\":\"medium\"}]}","output":{"bytes":98,"tail":"No tool named \"todo_write\" is currently available. Please use a tool from the available tool list.","truncated":false}}},
+{"id":"msg_2aaacf86b001NSRuzyOBK0jitw","turnId":"t8","status":"done","createdAt":61,"title":"OpenCode","text":"Plan complete.","textBytes":14,"truncated":false,"kind":"assistant"},
+{"id":"t9:user","turnId":"t9","status":"done","createdAt":64,"title":"You","text":"mock:parallel","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:parallel"}]}},
+{"id":"call_mock_000r","turnId":"t9","status":"done","createdAt":65,"title":"echo one","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"echo one","cwd":"/work/project","exitCode":0,"background":false,"startedAt":67,"endedAt":71,"locations":[{"path":"/work/project"}],"output":{"bytes":4,"tail":"one\n","truncated":false}}},
+{"id":"call_mock_000s","turnId":"t9","status":"done","createdAt":66,"title":"echo two","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"shell","command":"echo two","cwd":"/work/project","exitCode":0,"background":false,"startedAt":68,"endedAt":72,"locations":[{"path":"/work/project"}],"output":{"bytes":4,"tail":"two\n","truncated":false}}},
+{"id":"msg_2aaacfa170015YqkR2rxZuU3oU","turnId":"t9","status":"done","createdAt":73,"title":"OpenCode","text":"Both ran.","textBytes":9,"truncated":false,"kind":"assistant"}
+],
+"patches": [
+{"item":"call_mock_000e","path":"src/greet.txt","lineNumbers":true,"patch":"Index: src/greet.txt\n===================================================================\n--- src/greet.txt\n+++ src/greet.txt\n@@ -1,3 +1,3 @@\n-hello world\n+hello mock\n second line\n third line\n"},
+{"item":"call_mock_000h","path":"src/new.txt","lineNumbers":false,"patch":"--- a/src/new.txt\n+++ b/src/new.txt\n@@ -0,0 +1,2 @@\n+line one\n+line two\n"}
+]
+}]
+}

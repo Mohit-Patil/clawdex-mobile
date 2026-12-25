@@ -1,0 +1,24 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aaa0-40f3-7782-a629-dc50575ecc57",
+"person": [
+{"after":5,"does":"send","text":"mock:background","call":2},
+{"after":21,"does":"send","text":"mock:text next turn","call":4},
+{"after":28,"does":"close","call":5}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":17,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0007","files":[],"steps":1},
+{"id":"t2","origin":"user","state":"completed","startedAt":21,"endedAt":26,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0009","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:background","textBytes":15,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:background"}]}},
+{"id":"exec-882a1dfa-8b00-4b62-8161-64f56b5ecb16","turnId":"t1","status":"interrupted","createdAt":9,"title":"for i in $(seq 1 30); do echo bg $i; sleep 1; done","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"exec_command","command":"for i in $(seq 1 30); do echo bg $i; sleep 1; done","cwd":"/work/project","exitCode":null,"background":true,"startedAt":9,"endedAt":29,"locations":[],"output":{"bytes":30,"tail":"bg 2\nbg 3\nbg 4\nbg 5\nbg 6\nbg 7\n","truncated":false}}},
+{"id":"msg_mock_0007","turnId":"t1","status":"done","createdAt":12,"title":"Codex","text":"Started it in the background.","textBytes":29,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":21,"title":"You","text":"mock:text next turn","textBytes":19,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text next turn"}]}},
+{"id":"msg_mock_0009","turnId":"t2","status":"done","createdAt":23,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

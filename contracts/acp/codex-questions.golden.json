@@ -1,0 +1,29 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aaa0-40b6-7f30-80d9-7b71c4b37aa8",
+"person": [
+{"after":5,"does":"send","text":"mock:ask","call":2},
+{"after":11,"does":"answer","requestId":"r1","answers":{"question_0":"Staging","question_0_note":"none","question_1":"none"},"sent":{"action":"accept","content":{"question_0":"Staging","question_0_note":"none","question_1":"none"}}},
+{"after":18,"does":"send","text":"mock:ask","call":3},
+{"after":21,"does":"answer","requestId":"r2","action":"decline","sent":{"action":"decline"}},
+{"after":28,"does":"load","call":4}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":18,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0009","files":[]},
+{"id":"t2","origin":"user","state":"completed","startedAt":18,"endedAt":28,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000e","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:ask","textBytes":8,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:ask"}]}},
+{"id":"call_mock_0002","turnId":"t1","status":"done","createdAt":7,"title":"Codex","text":"Which environment?\n- Staging\n- Production\n\nAny notes?","textBytes":53,"truncated":false,"kind":"assistant"},
+{"id":"r1","turnId":"t1","status":"done","createdAt":8,"title":"Question","text":"Which environment? (+1 more)","textBytes":28,"truncated":false,"kind":"request","request":{"id":"r1","sessionId":"codex:01a2aaa0-40b6-7f30-80d9-7b71c4b37aa8","agentId":"codex","turnId":"t1","aboutItemId":null,"kind":"question","state":"answered","title":"Which environment? (+1 more)","detail":{},"fields":[{"id":"question_0","label":"Which environment?","type":"choice","options":[{"value":"Staging","label":"Staging"},{"value":"Production","label":"Production"},{"value":"None of the above","label":"None of the above","description":"Provide a different answer in the note field."}],"required":false,"secret":false,"otherFieldId":"question_0_note"},{"id":"question_0_note","label":"Additional answer or note","type":"text","required":false,"secret":false},{"id":"question_1","label":"Any notes?","type":"text","required":false,"secret":false}],"declineEndsTurn":false,"createdAt":8,"resolvedAt":11,"resolution":{"by":"client","answers":{"question_0":"Staging","question_0_note":"none","question_1":"none"}}}},
+{"id":"msg_mock_0009","turnId":"t1","status":"done","createdAt":13,"title":"Codex","text":"I asked, and keep working.","textBytes":26,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":18,"title":"You","text":"mock:ask","textBytes":8,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:ask"}]}},
+{"id":"call_mock_000b","turnId":"t2","status":"done","createdAt":20,"title":"Codex","text":"Which environment?\n- Staging\n- Production\n\nAny notes?","textBytes":53,"truncated":false,"kind":"assistant"},
+{"id":"r2","turnId":"t2","status":"done","createdAt":21,"title":"Question","text":"Which environment? (+1 more)","textBytes":28,"truncated":false,"kind":"request","request":{"id":"r2","sessionId":"codex:01a2aaa0-40b6-7f30-80d9-7b71c4b37aa8","agentId":"codex","turnId":"t2","aboutItemId":null,"kind":"question","state":"answered","title":"Which environment? (+1 more)","detail":{},"fields":[{"id":"question_0","label":"Which environment?","type":"choice","options":[{"value":"Staging","label":"Staging"},{"value":"Production","label":"Production"},{"value":"None of the above","label":"None of the above","description":"Provide a different answer in the note field."}],"required":false,"secret":false,"otherFieldId":"question_0_note"},{"id":"question_0_note","label":"Additional answer or note","type":"text","required":false,"secret":false},{"id":"question_1","label":"Any notes?","type":"text","required":false,"secret":false}],"declineEndsTurn":false,"createdAt":21,"resolvedAt":21,"resolution":{"by":"client","action":"decline"}}},
+{"id":"msg_mock_000e","turnId":"t2","status":"done","createdAt":23,"title":"Codex","text":"I asked, and keep working.","textBytes":26,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

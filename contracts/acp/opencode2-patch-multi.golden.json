@@ -1,0 +1,25 @@
+{
+"agent": "opencode",
+"sessions": [{
+"id": "ses_d5543345dffe9nrey1vQJ5mo6Q",
+"person": [
+{"after":3,"does":"send","text":"mock:patch-multi","call":2},
+{"after":12,"does":"close","call":3},
+{"after":13,"does":"load","call":4}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/model-b","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":12,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aabcd06a001gQh3adG25ns6Tx","files":[{"path":"src/long.txt","change":"modify","added":2,"removed":2},{"path":"src/extra.txt","change":"add","added":2,"removed":0},{"path":"src/hello.txt","oldPath":"src/greet.txt","change":"rename","added":1,"removed":1}],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:patch-multi","textBytes":16,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch-multi"}]}},
+{"id":"call_mock_0003","turnId":"t1","status":"done","createdAt":5,"title":"patch","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","name":"patch","startedAt":6,"endedAt":7,"locations":[{"path":"/work/project/src/long.txt"},{"path":"/work/project/src/extra.txt"},{"path":"/work/project/src/greet.txt"},{"path":"/work/project/src/hello.txt"}],"input":"{\"patchText\":\"*** Begin Patch\\n*** Update File: src/long.txt\\n@@\\n line 2\\n-line 3\\n+line three\\n line 4\\n@@\\n line 30\\n-line 31\\n+line thirty-one\\n line 32\\n*** Add File: src/extra.txt\\n+extra one\\n+extra two\\n*** Update File: src/greet.txt\\n*** Move to: src/hello.txt\\n@@\\n-hello world\\n+hello mock\\n second line\\n*** End Patch\"}","output":{"bytes":84,"tail":"Success. Updated the following files:\nM src/long.txt\nA src/extra.txt\nM src/hello.txt","truncated":false},"files":[{"path":"src/long.txt","change":"modify","added":2,"removed":2},{"path":"src/extra.txt","change":"add","added":2,"removed":0},{"path":"src/hello.txt","oldPath":"src/greet.txt","change":"rename","added":1,"removed":1}]}},
+{"id":"msg_2aabcd06a001gQh3adG25ns6Tx","turnId":"t1","status":"done","createdAt":9,"title":"OpenCode","text":"Patched three files.","textBytes":20,"truncated":false,"kind":"assistant"}
+],
+"patches": [
+{"item":"call_mock_0003","path":"src/long.txt","lineNumbers":true,"patch":"Index: /work/project/src/long.txt\n===================================================================\n--- /work/project/src/long.txt\n+++ /work/project/src/long.txt\n@@ -1,7 +1,7 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n line 5\n line 6\n line 7\n@@ -27,9 +27,9 @@\n line 27\n line 28\n line 29\n line 30\n-line 31\n+line thirty-one\n line 32\n line 33\n line 34\n line 35\n"},
+{"item":"call_mock_0003","path":"src/extra.txt","lineNumbers":true,"patch":"Index: /work/project/src/extra.txt\n===================================================================\n--- /work/project/src/extra.txt\n+++ /work/project/src/extra.txt\n@@ -0,0 +1,2 @@\n+extra one\n+extra two\n"},
+{"item":"call_mock_0003","path":"src/hello.txt","lineNumbers":true,"patch":"Index: /work/project/src/greet.txt\n===================================================================\n--- /work/project/src/greet.txt\n+++ /work/project/src/greet.txt\n@@ -1,3 +1,3 @@\n-hello world\n+hello mock\n second line\n third line\n"}
+]
+}]
+}

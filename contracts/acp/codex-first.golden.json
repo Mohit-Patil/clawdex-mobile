@@ -1,0 +1,19 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aa97-2d6b-7841-aee5-fa11153fdc0f",
+"person": [
+{"after":5,"does":"send","text":"mock:text","call":3}
+],
+"shown": {"title":"mock:text","usage":{"used":1234,"size":258400},"options":{"model":"mock-model","mode":"agent","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":14,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:text","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text"}]}},
+{"id":"t1:x1","turnId":"t1","status":"done","createdAt":7,"title":"Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.","text":"Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.","textBytes":122,"truncated":false,"kind":"notice","notice":{"level":"warning","code":"agent_notice"}},
+{"id":"msg_mock_0002","turnId":"t1","status":"done","createdAt":9,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

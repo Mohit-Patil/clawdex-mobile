@@ -1,0 +1,24 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aa9c-71e0-71f2-a8e5-eb37a26c3ab2",
+"person": [
+{"after":5,"does":"send","text":"mock:approval","call":2},
+{"after":18,"does":"send","text":"mock:approval touch mock-deny.txt","call":3}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":18,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0009","files":[],"steps":1},
+{"id":"t2","origin":"user","state":"completed","startedAt":18,"endedAt":29,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000g","files":[],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:approval","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:approval"}]}},
+{"id":"exec-b8736845-5f30-4997-8f6a-3b0acea65ea1","turnId":"t1","status":"done","createdAt":9,"title":"touch approved.txt && echo approved","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"exec_command","command":"touch approved.txt && echo approved","cwd":"/work/project","exitCode":0,"background":false,"startedAt":9,"endedAt":12,"locations":[],"output":{"bytes":9,"tail":"approved\n","truncated":false},"review":{"status":"approved","rationale":"Mock reviewer allowed this."}}},
+{"id":"msg_mock_0009","turnId":"t1","status":"done","createdAt":14,"title":"Codex","text":"Approval flow finished.","textBytes":23,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":18,"title":"You","text":"mock:approval touch mock-deny.txt","textBytes":33,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:approval touch mock-deny.txt"}]}},
+{"id":"exec-74cf9880-c3c9-412a-b99d-3e003f748065","turnId":"t2","status":"failed","createdAt":20,"title":"touch mock-deny.txt","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"touch mock-deny.txt","cwd":"/work/project","exitCode":null,"background":false,"startedAt":20,"endedAt":23,"locations":[],"output":{"bytes":0,"tail":"","truncated":false},"review":{"status":"denied","rationale":"Mock reviewer denied this."}}},
+{"id":"msg_mock_000g","turnId":"t2","status":"done","createdAt":25,"title":"Codex","text":"Approval flow finished.","textBytes":23,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}

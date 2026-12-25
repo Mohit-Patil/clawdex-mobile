@@ -1,6 +1,5 @@
 //! What the profiles say about the agents is what the agents sent. The recordings do not show
-//! Claude, Cursor and the questions of OpenCode, and they hold only what the agents said, not what
-//! they were told.
+//! Claude and Cursor, and they hold only what the agents said, not what they were told.
 
 #[path = "scripted_agent/recordings.rs"]
 mod recordings;
