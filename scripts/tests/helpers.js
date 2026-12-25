@@ -21,7 +21,7 @@ const TIME_LIMIT_MS = 60_000;
 // The programs of the system that the scripts use. The rest of the real PATH stays out of reach, so
 // that no test starts a real agent.
 const SYSTEM_PROGRAMS = [
-  ..."awk cat cp dirname env fold git grep head id lsof mkdir paste ps readlink rm sed sh sleep".split(" "),
+  ..."awk cat cp dirname env fold git grep head id ls lsof mkdir paste ps readlink rm sed sh sleep".split(" "),
   ..."tput tr uname which".split(" "),
 ];
 
@@ -173,7 +173,7 @@ class Computer {
   write(file, text) {
     const target = path.resolve(this.workspace, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, text);
+    fs.writeFileSync(target, text, { mode: 0o600 }); // as the setup does
   }
 
   /** The environment of the bridge program when it was started last. */

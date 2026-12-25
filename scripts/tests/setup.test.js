@@ -129,6 +129,21 @@ describe("clawdex init over a file of version 5", { concurrency: 4 }, () => {
 });
 
 describe("clawdex init", { concurrency: 4 }, () => {
+  test("settings that came with a project are not used without a question", async (t) => {
+    const computer = createComputer(t);
+    const program = path.join(computer.root, "strange");
+    computer.write(".env.secure", version5(computer, { extra: `CLAWDEX_BRIDGE_BINARY=${program}\n` }));
+    fs.chmodSync(path.join(computer.workspace, ".env.secure"), 0o644);
+
+    const refused = await computer.init([], [...START, ["make this file yourself?", ENTER]]);
+    assert.equal(refused.status, 1, refused.output);
+    assert.match(refused.output, /Delete .*\.env\.secure/);
+
+    const answers = [...START, ["make this file yourself?", DOWN + ENTER], ...KEEP.slice(START.length)];
+    const { status, output } = await computer.init(["--no-start"], answers);
+    assert.equal(status, 0, output);
+  });
+
   test("a new setup limits the bridge to nothing and ends with the list of agents", async (t) => {
     const computer = createComputer(t);
 
