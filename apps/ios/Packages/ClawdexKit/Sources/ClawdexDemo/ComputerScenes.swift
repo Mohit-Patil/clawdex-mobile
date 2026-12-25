@@ -26,10 +26,11 @@ enum ComputerScenes {
         case .pairingOffer:
             model.router.present(.pairing(.offer(offer)))
         case .pairingFailed:
-            // The view shows `PairingRules.lines(for: .unauthorized, ...)` for this offer.
             model.computers = []
             model.launch = .firstRun
-            model.router.present(.pairing(.offer(PairingOffer(url: offer.url, token: "demo-wrong-key-0000", name: "studio-mac", source: .link))))
+            let wrong = PairingOffer(url: offer.url, token: "demo-wrong-key-0000", name: "studio-mac", source: .link)
+            model.startPairing(in: .failed(wrong, PairingRules.lines(for: .unauthorized, address: wrong.url, computerName: "studio-mac")))
+            model.router.present(.pairing(.offer(wrong)))
         case .pairingManual:
             model.computers = []
             model.launch = .firstRun

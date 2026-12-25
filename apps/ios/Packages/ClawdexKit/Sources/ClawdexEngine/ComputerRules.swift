@@ -270,6 +270,11 @@ extension PairingRules {
         agents.isEmpty ? "No agent is ready yet." : "\(Wording.count(agents.count, "agent")) \(agents.count == 1 ? "is" : "are") ready: \(agents.joined(separator: ", "))."
     }
 
+    /// The bridge is what is too old, not this app: the update can start from the phone.
+    public static func needsBridgeUpdate(_ lines: [PairingCheckLine]) -> Bool {
+        lines.contains { $0.result == .failed(tooOld) }
+    }
+
     /// "Copy details": the checks as text. The address is in it, the key is not.
     public static func details(_ lines: [PairingCheckLine]) -> String {
         lines.map { line in

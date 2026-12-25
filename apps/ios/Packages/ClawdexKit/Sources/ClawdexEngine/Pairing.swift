@@ -52,6 +52,8 @@ public enum PairingRules {
     /// What a pairing says when `maxComputers` are paired already.
     public static let full = "Eight computers are paired. Forget one first."
 
+    static let tooOld = "The bridge is older than this app needs. Update it from here, or run clawdex update on the computer."
+
     /// The five check lines for a failed attempt: of a pairing, or of the last try to reach a paired computer (its
     /// page shows them while it is offline). Rule: checks before the failing one passed, the failing one carries the
     /// sentence, later ones were not reached. Order: phoneOnline, reached, isBridge, keyAccepted, versionsMatch.
@@ -69,7 +71,7 @@ public enum PairingRules {
         case .notABridge, .protocolError: (.isBridge, "Something answered, but it is not a Clawdex bridge.")
         case .unauthorized: (.keyAccepted, "The pairing key is wrong or was replaced. Run clawdex init again and scan the new code.")
         case .bridgeHasNoToken: (.keyAccepted, "This bridge runs without a pairing key. Run clawdex init on the computer to set one up.")
-        case .bridgeTooOld: (.versionsMatch, "The bridge is older than this app needs. Update it from here, or run clawdex update on the computer.")
+        case .bridgeTooOld: (.versionsMatch, tooOld)
         case .appTooOld: (.versionsMatch, "The bridge is newer than this app. Update Clawdex from the App Store.")
         }
         let titles: [PairingCheck: String] = [

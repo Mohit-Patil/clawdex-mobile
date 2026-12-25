@@ -2,13 +2,17 @@ import ClawdexDomain
 import Foundation
 
 /// What this file keeps between calls. Only this file adds fields to it and reads them.
-struct ComputersWork {}
+struct ComputersWork {
+    /// Where the next pairing starts. Demo scenes set it, to show how one ends without a computer.
+    var pairingStart = PairingState.idle
+}
 
 /// Pairing, merging two pairings of one bridge, and the sample computer.
 extension AppModel {
     /// A new pairing attempt. The flow adds the computer when the handshake passes.
     public func pairing() -> PairingFlow {
         let flow = PairingFlow()
+        flow.state = computersWork.pairingStart
         flow.parse = env.parsePairing
         flow.pair = { [weak self] offer in await self?.pair(offer) ?? .failed(offer, []) }
         return flow
@@ -141,6 +145,32 @@ extension AppModel {
         }
     }
 
+    /// The next pairing sheet starts in this state.
+    package func startPairing(in state: PairingState) { computersWork.pairingStart = state }
+
+    /// "Update bridge" after a pairing that failed because the bridge is too old. The update needs a computer to speak to,
+    /// and the bridge accepted the key, so it is kept: its connection completes the pairing when the new bridge answers.
+    /// Nil when eight are paired, or the key cannot be saved.
+    public func keep(_ offer: PairingOffer) -> ComputerID? {
+        for known in computers {
+            guard let endpoint = known.computer.endpoints.first(where: { $0.url == offer.url }) else { continue }
+            guard (try? env.secrets.write(offer.token, for: .token(known.id, endpoint: endpoint.id))) != nil else { return nil }
+            reconnect(known, with: known.computer.endpoints)
+            return known.id
+        }
+        guard computers.count(where: { !$0.computer.isSample }) < PairingRules.maxComputers else { return nil }
+        let id = ComputerID(env.newID()), endpoint = Endpoint(id: env.newID(), url: offer.url, network: offer.network)
+        guard (try? env.secrets.write(offer.token, for: .token(id, endpoint: endpoint.id))) != nil else { return nil }
+        add(Computer(id: id, name: PairingRules.name(for: offer), endpoints: [endpoint], pairedAt: env.now()))
+        dropSamples()
+        return id
+    }
+
+    private func dropSamples() {
+        isSample = false
+        for sample in computers.filter(\.computer.isSample) { Task { await remove(sample.id) } }
+    }
+
     private func failed(_ offer: PairingOffer, _ failure: LinkFailure) -> PairingState {
         .failed(offer, PairingRules.lines(for: failure, address: offer.url, computerName: PairingRules.name(for: offer)))
     }
@@ -165,8 +195,7 @@ extension AppModel {
             add(Computer(id: id, name: name, endpoints: [endpoint], bridgeID: hello.bridge.bridgeID, pairedAt: env.now()))
         }
         lostPairing = false
-        isSample = false
-        for sample in computers.filter(\.computer.isSample) { Task { await remove(sample.id) } }
+        dropSamples()
         return .paired(id, name: name, agents: hello.agents.filter(\.isUsable).map(\.name))
     }
 

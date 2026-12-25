@@ -11,17 +11,20 @@ import VisionKit
 /// and decides what to do. UI spec: 6.11 Pairing.
 /// Why not SwiftUI alone: the system's scanner (VisionKit) is a view controller.
 struct QRScannerView: View {
-    /// False where scanning cannot work: the simulator, a device without a camera, or a person who said no to the
-    /// camera. The pairing screen then opens the by-hand form instead of the scanner.
+    /// False where scanning cannot work: the simulator or a device without a camera. The pairing screen then opens the
+    /// by-hand form. A person who said no to the camera sees here how to allow it.
     static var isAvailable: Bool {
         #if canImport(VisionKit) && canImport(UIKit)
-        DataScannerViewController.isSupported && ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
+        DataScannerViewController.isSupported
         #else
         false
         #endif
     }
 
     let onCode: (String) -> Void
+    /// "Enter the address by hand", offered when the camera is off.
+    let byHand: () -> Void
+    @Environment(\.openURL) private var openURL
     /// Nil while iOS asks for the camera.
     @State private var mayScan: Bool? = nil
 
@@ -43,7 +46,12 @@ struct QRScannerView: View {
         #endif
     }
 
-    private var noCamera: some View { EmptyState(title: "The camera is not available", message: "Enter the address by hand instead.") {} }
+    private var noCamera: some View {
+        EmptyState(title: "Camera access is off", message: "Allow the camera in Settings, or enter the address by hand.") {
+            Button("Open Settings") { if let page = AppLink.settings { openURL(page) } }.buttonStyle(CxButtonStyle())
+            Button("Enter the address by hand", action: byHand).buttonStyle(CxButtonStyle(kind: .secondary))
+        }
+    }
 }
 
 #if canImport(VisionKit) && canImport(UIKit)

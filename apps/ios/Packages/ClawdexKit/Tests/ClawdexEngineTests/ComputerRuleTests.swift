@@ -78,4 +78,17 @@ import Testing
         let failed = PairingRules.lines(for: .unauthorized, address: try #require(URL(string: "http://100.101.102.103:8787")), computerName: "studio-mac")
         #expect(PairingRules.details(failed).contains("[failed] Pairing key accepted\nThe pairing key is wrong"))
     }
+
+    @Test func aBridgeTooOldToPairIsKeptForItsUpdate() async throws {
+        let bench = Bench(), offer = PairingOffer(url: try #require(URL(string: "http://100.101.1.2:8787")), token: "k2", name: "old-mac", source: .qr)
+        bench.links.refuse(BridgeError(.bridgeTooOld))
+        let flow = bench.model.pairing()
+        flow.received(offer)
+        await flow.confirm()
+        guard case .failed(_, let lines) = flow.state else { Issue.record("not failed"); return }
+        #expect(PairingRules.needsBridgeUpdate(lines))
+        let id = try #require(bench.model.keep(offer)), store = try #require(bench.model.computer(id))
+        #expect(await until { store.link == .blocked(.bridgeTooOld) })
+        #expect(store.computer.name == "old-mac" && bench.model.keep(offer) == id && bench.model.computers.count == 2)
+    }
 }
