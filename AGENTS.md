@@ -2,12 +2,13 @@
 
 ## Purpose
 
-This repo is a monorepo for controlling Codex from a phone.
+This repo is a monorepo for controlling the coding agents on a computer (Codex, OpenCode, Claude, Cursor) from a phone.
 
 - Primary product path:
   - `apps/mobile`: Expo React Native client
-  - `services/rust-bridge`: current backend bridge (`codex app-server` adapter + terminal/git/attachments/voice helpers)
+  - `services/rust-bridge`: the bridge. It is a client of the Agent Client Protocol (ACP) and also serves terminal, Git, files, preview, voice and push
   - `bin/clawdex.js` + `scripts/*`: operator CLI and setup/runtime automation
+- In development, not released: `apps/ios`, a native iOS app that uses `/v2/rpc`
 - Legacy/reference path:
   - `services/mac-bridge`: older TypeScript bridge with useful tests/reference code, but not the primary runtime
 
@@ -18,6 +19,8 @@ The bridge is intended for trusted/private networks only. Do not treat this repo
 Use the existing docs as the source of truth instead of duplicating them in code comments or PR notes.
 
 - Quick start and command map: `README.md`
+- Agents, versions, sign-in, folder trust: `docs/agents.md`
+- Wire contracts: `docs/bridge-protocol.md` (`/v2/rpc`) and `docs/legacy-contract.md` (`/rpc`, for the released apps), with their examples in `contracts/`
 - Setup, secure env flow, verification, smoke tests, API summary: `docs/setup-and-operations.md`
 - Troubleshooting and recovery commands: `docs/troubleshooting.md`
 - Realtime/live-sync constraints: `docs/realtime-streaming-limitations.md`
@@ -27,9 +30,10 @@ Use the existing docs as the source of truth instead of duplicating them in code
 - Releasing the native iOS app: `docs/ios-release.md`
 - Open-source and notice obligations: `docs/open-source-license-requirements.md`
 - App review template: `docs/app-review-notes.md`
-- App-server/CLI parity tracker: `docs/codex-app-server-cli-gap-tracker.md`
+- Cards in the mobile app: `docs/bridge-ui-surfaces.md`
+- Mac menu bar app: `docs/macos-desktop-app.md`
 
-`docs/plans/*` are historical design/implementation plans, not current operating policy.
+`docs/plans/*` are historical design/implementation plans, not current operating policy. `docs/plans/2026-12-25-acp-bridge-design.md` explains why the bridge is built as it is; comments in the code name its sections.
 
 ## Repo Map
 
@@ -40,34 +44,40 @@ Use the existing docs as the source of truth instead of duplicating them in code
   - `src/api/*`: bridge client, websocket transport, typed contracts
   - `src/screens/*`: main UI surfaces
   - `src/components/*`: chat UI pieces
-  - `ios/*`: active Expo native iOS project
   - `plugins/withAndroidCleartextTraffic.js`: Android manifest patch for local/insecure bridge access
 - `services/rust-bridge`
-  - `src/main.rs`: main Axum server, JSON-RPC router, app-server bridge, replay/live-sync logic
-  - `src/services/git.rs`: git helpers
-  - `src/services/terminal.rs`: terminal execution helpers
+  - `src/lib.rs`, `src/bridge.rs`: start, and how the parts are joined
+  - `src/agents/*`: which agents there are, finding and starting them, folder trust
+  - `src/acp/*`: the ACP connection; `profile.rs` holds what is special about each agent
+  - `src/core/*`: sessions, turns, items, requests. It knows neither agents nor clients
+  - `src/v2/*`, `src/legacy/*`: the two client contracts on top of the core
+  - `src/server/*`: HTTP and WebSocket
+  - `src/services/*`: Git, terminal, files, uploads, preview, voice, push, update
+  - `src/testing/*`, `tests/scripted_agent`, `tests/mock-model`: fakes, a scripted agent, a stand-in for the model
+  - `vendor/acp/*`: the Codex adapter and its lock. Only `scripts/update-acp-adapters.js` changes them
+- `contracts/*`
+  - example frames and recorded agent sessions that the bridge and the apps test against
+- `apps/macos`: menu bar app for the Mac that runs the bridge
+- `apps/ios`: native iOS app, in development
 - `scripts/*`
-  - secure setup/start helpers, Expo bootstrap, service stop/cleanup, version sync
+  - secure setup/start helpers, agents and trust commands, Expo bootstrap, service stop/cleanup, version sync
 - `.github/workflows/*`
-  - CI, npm release, and Pages publishing
+  - CI, nightly measurements and tests with real agents, npm release, iOS checks, and Pages publishing
 - `site/*`
   - static support/privacy/terms site
 
 ### Legacy or easy-to-confuse paths
 
 - `services/mac-bridge/*`: legacy TypeScript bridge; useful for reference and tests, not the default runtime
-- `ios/*` at repo root: older native iOS tree (`codexmobilecontrol`), not the active Expo app path
-- `apps/mobile/ios/*`: this is the active iOS native project for the shipped mobile app
-- `apps/telegram-miniapp/*`: currently not a primary maintained source tree; it mostly contains built output/environment leftovers
+- `apps/mobile/ios`, `apps/mobile/android`: not checked in. Expo generates them for a native build; do not mix them up with `apps/ios`
 
 ### Generated/vendor paths to avoid editing by hand
 
 - `node_modules/*`
 - `.expo/*`
-- `apps/mobile/ios/Pods/*`
-- `ios/Pods/*`
-- `ios/build/*`
-- `apps/telegram-miniapp/dist/*`
+- `apps/mobile/ios/*`, `apps/mobile/android/*`
+- `services/rust-bridge/vendor/acp/*`
+- `contracts/acp/*.jsonl` (recordings)
 
 ## Current Architecture
 
@@ -90,18 +100,18 @@ Use the existing docs as the source of truth instead of duplicating them in code
 - The supported backend is `services/rust-bridge`.
 - The bridge exposes:
   - `GET /health`
-  - `GET /rpc` for WebSocket JSON-RPC
+  - `GET /status`: state of the bridge, the phones and the agents
+  - `GET /rpc`: WebSocket JSON-RPC for the released apps. Frozen: nothing in `docs/legacy-contract.md` may be removed
+  - `GET /v2/rpc`, `POST /v2/uploads`, `GET /v2/files`: the protocol for new clients
   - `GET /local-image` for mobile image rendering of local/absolute paths
-- The Rust bridge spawns `codex app-server --listen stdio://` and forwards an allowlist of `thread/*`, `turn/*`, `review/start`, `model/list`, `skills/list`, `app/list`, and related methods.
-- Bridge-native RPC methods include attachments upload, voice transcription, terminal exec, git operations, approvals, user-input resolution, and event replay.
+- Each agent is one process that speaks ACP over stdio. OpenCode and Cursor speak it themselves; Codex and Claude run through a Node.js adapter.
+- What only one agent does belongs in its profile (`src/acp/profile.rs`), not in `src/core`.
+- The agents store the conversations. The bridge stores only marks, turn times, trust decisions and devices, in `~/.clawdex/bridge-<port>/`.
 
 ### Realtime model
 
-- Mobile realtime is hybrid:
-  - live WS notifications when the bridge owns the stream
-  - replay buffer recovery via `bridge/events/replay`
-  - snapshot/poll convergence for persisted history
-  - rollout/session tailing in Rust for best-effort CLI-origin live sync
+- The core keeps the state of open sessions. `/v2/rpc` sends a snapshot and then numbered changes; `/rpc` translates the same changes into the events of the released apps, with replay through `bridge/events/replay`.
+- A chat that runs in another program is read again every 2 seconds and shows finished items only.
 - If work touches missing live updates, read `docs/realtime-streaming-limitations.md` before changing the bridge or mobile sync loop.
 
 ## Primary Workflows
@@ -111,6 +121,8 @@ Use the existing docs as the source of truth instead of duplicating them in code
 - Published CLI:
   - `clawdex init`
   - `clawdex stop`
+  - `clawdex agents list`, `clawdex agents doctor`
+  - `clawdex trust <folder>`
 - Monorepo equivalents:
   - `npm run setup:wizard`
   - `npm run stop:services`
@@ -140,7 +152,8 @@ From repo root:
 - `scripts/start-bridge-secure.sh` sources `.env.secure` and runs the Rust bridge in dev or release mode.
 - `npm run bridge` is only a shorthand for local development and does not load `.env.secure`.
 - Do not restart the running bridge automatically as part of debugging or verification unless the user explicitly asks for a restart.
-- Real-device iOS work should be run from `apps/mobile`, not the repo-root `ios/` tree.
+- Work on the released iOS app is run from `apps/mobile`.
+- `node bin/clawdex.js dev-bridge` starts a bridge with a scripted agent, without an account, for work on the apps.
 
 ## Environment and Config
 
@@ -162,8 +175,11 @@ Important Rust bridge env knobs:
 - `BRIDGE_ALLOW_OUTSIDE_ROOT_CWD`
 - `BRIDGE_DISABLE_TERMINAL_EXEC`
 - `BRIDGE_TERMINAL_ALLOWED_COMMANDS`
-- `CODEX_CLI_BIN`
-- `CODEX_CLI_TIMEOUT_MS`
+- `BRIDGE_ENABLED_ENGINES`, `BRIDGE_ACTIVE_ENGINE`
+- `CODEX_CLI_BIN`, `OPENCODE_CLI_BIN`, `CLAUDE_CLI_BIN`, `CURSOR_CLI_BIN`
+- `CLAWDEX_NODE_BIN`
+
+`docs/setup-and-operations.md` explains all of them.
 
 ### Mobile
 
@@ -187,11 +203,7 @@ Current behavior:
 ## Editing Rules For This Repo
 
 - Prefer changing active source files under `apps/mobile/src` and `services/rust-bridge/src`.
-- Keep bridge contract changes mirrored across:
-  - `services/rust-bridge/src/main.rs`
-  - `apps/mobile/src/api/types.ts`
-  - `apps/mobile/src/api/client.ts`
-  - relevant tests and docs
+- A wire shape changes only together with its document (`docs/bridge-protocol.md` or `docs/legacy-contract.md`) and its example in `contracts/`, in one commit. For `/rpc`, `apps/mobile/src/api/*` is the reader.
 - If you change secure setup/runtime behavior, check:
   - `scripts/setup-wizard.sh`
   - `scripts/setup-secure-dev.sh`
@@ -199,8 +211,7 @@ Current behavior:
   - `scripts/start-expo.sh`
   - `docs/setup-and-operations.md`
   - `docs/troubleshooting.md`
-- If you bump app/package versions for an internal or npm release, also sync `services/rust-bridge/Cargo.lock`. The release workflow builds the bridge with `cargo --locked`, so a stale bridge package version in the lockfile will fail every binary job before publish.
-- Do not confuse `apps/mobile/ios` with the older repo-root `ios/` directory.
+- `npm run version:sync` copies the version of the root package to `services/rust-bridge/package.json`, `Cargo.toml` and `Cargo.lock`. The release workflow builds the bridge with `cargo --locked`, so a stale bridge package version in the lockfile will fail every binary job before publish.
 - Do not edit vendored/generated files unless the change is deliberately maintained through a script or checked-in config.
 
 ## Testing Expectations
@@ -219,13 +230,16 @@ Workspace-specific:
 - `npm run -w apps/mobile lint`
 - `npm run -w apps/mobile typecheck`
 - `npm run -w apps/mobile test`
-- `cargo fmt --check` / `cargo check` / `cargo test` in `services/rust-bridge`
+- `cargo fmt --check` / `cargo clippy --locked --all-targets -- -D warnings` / `cargo test --locked` in `services/rust-bridge`
+- `node --test scripts/tests/*.test.js`
+- `scripts/e2e-agents.sh`: the bridge with the real Codex and OpenCode and a stand-in for the model, without an account. It runs every night, not for every change
 
 ### Existing test coverage
 
 - `apps/mobile` has Jest unit tests for API mapping, websocket logic, notification helpers, and small UI helpers
 - `services/mac-bridge` has the densest unit-test coverage among service layers
-- `services/rust-bridge` relies on `cargo test` plus inline/unit coverage in `main.rs`; there is not a separate large test harness
+- `services/rust-bridge` has unit tests beside the code, tests against `contracts/` in `tests/`, and tests of a whole running bridge in `tests/edges`
+- `scripts/tests` covers the command line and the setup scripts
 
 ### Manual smoke tests
 
@@ -244,11 +258,12 @@ Use `docs/setup-and-operations.md` as the canonical smoke-test runbook. Minimum 
 - `BRIDGE_ALLOW_INSECURE_NO_AUTH=true` disables auth and is for local debugging only.
 - Bearer auth is preferred; query-token auth exists for mobile compatibility and Android WebSocket fallback.
 - `BRIDGE_ALLOW_OUTSIDE_ROOT_CWD` defaults to permissive behavior unless explicitly disabled. Be careful when changing terminal/git cwd logic.
+- Agent settings in a project folder can start programs. No path to an agent may skip the trust check in `src/agents/trust.rs`.
 - Terminal execution and git mutation are high-risk surfaces. Any new execution endpoint needs explicit auth and scope review first.
 
 ## Common Pitfalls
 
-- Two iOS trees exist. The active mobile app is under `apps/mobile/ios`, not repo-root `ios/`.
+- Two iOS apps exist. The released one is `apps/mobile` (Expo). `apps/ios` is in development.
 - Real devices must use LAN/Tailscale bridge URLs, not localhost.
 - `MainScreen.tsx` is very large; broad refactors there are risky.
 - Internal release bumps can fail in GitHub Actions if `services/rust-bridge/Cargo.lock` still references the previous `codex-rust-bridge` version. When package versions change, verify `cargo check --locked` passes in `services/rust-bridge` before triggering the release workflow.
@@ -260,6 +275,10 @@ Use `docs/setup-and-operations.md` as the canonical smoke-test runbook. Minimum 
 
 Update the relevant docs when changing these areas:
 
+- Agents, their versions, or folder trust:
+  - `docs/agents.md`
+- What a notification contains:
+  - `docs/push-notifications.md`, `docs/privacy-policy.md` and `site/privacy/index.html`
 - Setup, env flow, bridge start, or verification:
   - `docs/setup-and-operations.md`
 - Runtime recovery steps:

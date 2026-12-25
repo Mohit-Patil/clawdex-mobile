@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### Added
+- The bridge speaks the Agent Client Protocol (ACP) with every agent. New agents: Claude (experimental, not shown in the mobile app yet) and agents of your own in `~/.clawdex/agents.json`.
+- `clawdex agents list`, `clawdex agents doctor` and `clawdex agents install claude`: which agents work, and what to do when one does not.
+- `clawdex trust <folder>`: a folder that brings its own agent settings opens only after you agree, because such settings can start programs on your computer.
+- `/v2/rpc`, a new protocol for clients (`docs/bridge-protocol.md`). The released apps keep `/rpc`.
+- Notifications for questions, for plans that wait for review and for failed turns.
+- `clawdex dev-bridge`, a bridge with a scripted agent for work on the apps.
+
+### Improved
+- One agent that fails no longer empties the chat list, and the bridge answers before the agents are ready.
+- Stop always ends a turn. Approvals disappear when the turn or the agent has ended.
+- Questions that came while the app was closed appear when you open it. Events that the app missed also survive a restart of the bridge.
+- Attachments of 20 MiB work.
+- "Update bridge" in the app works on every installation from npm.
+
+### Changed
+- Codex needs version 0.166.0 or newer, and Node.js 18.17 or newer on the computer.
+- Cursor runs through its own program `cursor-agent` and is experimental. The bundled `cursor-app-server` is gone. Chats that were made with it are not listed.
+- Without `BRIDGE_ENABLED_ENGINES` every installed agent is on.
+- An empty `BRIDGE_TERMINAL_ALLOWED_COMMANDS` means `pwd`, `ls`, `cat` and `git`. Use `*` to allow every command.
+- A Codex chat that runs in a terminal shows finished messages and tools on the phone, not text while it is written. You can send to it about a minute after you have closed it in the terminal.
+- "Normal" approvals use the mode `read-only` of Codex. The number of questions can differ from before.
+- Denying a command of Codex ends the turn. "Session" for an approval of OpenCode allows it once.
+- Sub-agents appear inside their chat, not as chats of their own. Checklists appear as a tool row, and there is no card for Codex goals any more.
+- The account page shows the type of the account, without email and plan.
+
+### Removed
+- `BRIDGE_OPENCODE_*`, `OPENCODE_SERVER_USERNAME`, `OPENCODE_SERVER_PASSWORD`, `CODEX_CLI_TIMEOUT_MS`, `CURSOR_APP_SERVER_BIN`, `BRIDGE_CHATGPT_ACCOUNT_ID` and `BRIDGE_CHATGPT_PLAN_TYPE` have no effect.
+
 ## 5.2.3 - 2026-05-30
 
 ### Added

@@ -304,7 +304,7 @@ A session detail has every field of the summary, plus:
 
 `plan` payload: either `entries` (array of `text`, `status`: `pending`, `in_progress`, `completed`) or `markdown` (a plan proposed for review).
 
-`notice` payload: `level` (`info`, `warning`, `error`), `code` (a word: `retrying`, `compacted`, `agent_notice`, `mode_not_applied`, `agent_crashed`, `stop_forced`, or the error word of a failed turn; draw an unknown word by `level`), `retryAt` (opt) and `attempt` (opt) for `retrying`. `title` and `text` are ready to show (example in 9.1).
+`notice` payload: `level` (`info`, `warning`, `error`), `code` (a word: `retrying`, `compacted`, `agent_notice`, `mode_not_applied`, `agent_crashed`, `stop_forced`, `not_recorded`, or the error word of a failed turn; draw an unknown word by `level`), `retryAt` (opt) and `attempt` (opt) for `retrying`. `title` and `text` are ready to show (example in 9.1).
 
 `request` payload: the Request object of section 6.6. The item's `id` equals the request's `id`. For a plan review the plan text is not in the request: it is the item named by `aboutItemId` (kind `plan`).
 

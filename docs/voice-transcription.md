@@ -11,7 +11,7 @@ Phone (expo-audio)        Rust Bridge              OpenAI
   insert text in composer <-- { text: "..." }    <-- gpt-4o-transcribe response
 ```
 
-The flow mirrors Codex CLI 0.105.0's TUI push-to-talk feature — same API, same model (`gpt-4o-transcribe`), same auth. The bridge acts as the HTTP proxy since the phone doesn't hold API keys directly.
+The bridge acts as the HTTP proxy since the phone doesn't hold API keys directly.
 
 ## Auth Resolution
 
@@ -19,10 +19,8 @@ The bridge resolves transcription credentials in order:
 
 1. `OPENAI_API_KEY` env var → `https://api.openai.com/v1/audio/transcriptions` (model: `gpt-4o-transcribe`)
 2. `BRIDGE_CHATGPT_ACCESS_TOKEN` env var → `https://chatgpt.com/backend-api/transcribe` (no model param)
-3. Legacy ChatGPT auth tokens previously handed to Codex from the mobile app:
-   - cached in bridge memory
-   - persisted in `~/.clawdex/chatgpt-auth.json`
-4. `~/.codex/auth.json` fallback:
+3. `~/.clawdex/chatgpt-auth.json`: the ChatGPT token that a bridge before version 6 stored when somebody signed in with the mobile app. The bridge still reads this file but does not write it.
+4. `$CODEX_HOME/auth.json`, then `~/.codex/auth.json`: the sign-in of Codex on this computer
    - `OPENAI_API_KEY` field present → same as path 1
    - `auth_mode: "chatgpt"` with `tokens.access_token` → same as path 2
 
@@ -33,7 +31,7 @@ The bridge resolves transcription credentials in order:
 | File | What |
 |------|------|
 | `services/rust-bridge/Cargo.toml` | Added `reqwest` (multipart, json, rustls-tls) |
-| `services/rust-bridge/src/voice.rs` | `transcribe()`: finds the credentials, sends the recording, turns failures into sentences |
+| `services/rust-bridge/src/services/voice.rs` | `transcribe()`: finds the credentials, sends the recording, turns failures into sentences |
 
 ### Mobile
 

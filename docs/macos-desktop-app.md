@@ -7,7 +7,7 @@ The product shape is:
 - a native SwiftUI menu-bar app named Clawdex
 - a bundled `codex-rust-bridge` binary in `Clawdex.app/Contents/Resources`
 - first-run setup for work folder, phone-reachable host, port, token, and mobile defaults
-- a Settings window for connection, enabled engines, approval mode, transcript visibility, appearance, and advanced pairing options
+- a Settings window for connection, engines (Codex, OpenCode, Claude, Cursor), approval mode, transcript visibility, appearance, and advanced pairing options
 - menu-bar status for bridge health, connected phone clients, and the pairing QR
 - no public internet exposure; the bridge remains private-network software
 
@@ -24,6 +24,8 @@ The desktop app owns the bridge process. It launches the Rust bridge with the sa
 - `BRIDGE_ACTIVE_ENGINE`
 - `BRIDGE_ENABLED_ENGINES`
 - `CLAWDEX_NODE_BIN`, only when a Node path is set under Engines
+
+Codex is always on. A switch for each other engine is under Engines. Claude and Cursor are experimental; Claude also needs `clawdex agents install claude` once. The app does not install agents: [agents.md](agents.md) has the commands.
 
 Codex and Claude run on Node.js. An app started from the Finder does not see what a shell start file adds to the PATH, so the bridge searches the usual places by itself. The Node path field is for the case where it finds nothing or the wrong version.
 
@@ -62,7 +64,7 @@ The bridge exposes an authenticated `GET /status` endpoint and matching `bridge/
 }
 ```
 
-`agents` lists the coding agents the bridge knows. `message` says why one cannot be used; the Engines settings show it under the agent's switch.
+`agents` lists the coding agents the bridge knows. `message` says why one cannot be used; the Engines settings show it under the agent's switch, for example "Node.js was not found on this computer."
 
 The bridge stops its agents before it ends, which can take some seconds. The app shows "Stopping" until the process is gone, because the port is taken until then. A second click on Stop ends it at once.
 

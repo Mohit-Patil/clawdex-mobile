@@ -2,12 +2,8 @@
 
 ## Bridge startup seems slow
 
-- `clawdex init` no longer starts Expo for the shipped app.
-- Published npm installs should use a bundled bridge binary on `darwin-arm64`, `darwin-x64`, `linux-x64`, and `win32-x64`.
-- `clawdex init` should not run a repo `npm install` on the published CLI path.
-- Published CLI installs should not pull Expo/React Native or ship the mobile source tree.
-- If startup is still compiling Rust, you are usually on a source checkout, an unsupported host, or a package without bundled bridge binaries.
-- The slow parts are usually npm dependency install/repair or the first Rust bridge build on source-based setups.
+- An installation from npm brings the bridge for `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `linux-armv7l` and `win32-x64`. It compiles nothing and starts in seconds.
+- If Rust compiles, you are in a source checkout, on another system, or in a package without the bridge program. The first build takes some minutes.
 - If you want to skip the interactive wizard after initial setup, use `npm run secure:bridge`.
 
 ## Expo starts but QR/network is wrong
@@ -37,17 +33,26 @@ npm run stop:services
 - For a local dev build, also ensure `BRIDGE_AUTH_TOKEN` in `.env.secure` matches `EXPO_PUBLIC_HOST_BRIDGE_TOKEN` in `apps/mobile/.env`.
 - Restart the bridge after token changes.
 - On secure-launcher installs, `Settings > Bridge Maintenance > Restart bridge safely` can do that from the phone.
-- If an in-app bridge update fails, inspect `.bridge-updater.log` and `.bridge-update-status.json` in the bridge install root.
+- If you update from a version before 5.2, the bridge gets a new token. Pair the phone again.
 
-## Voice transcription says no credentials were found
+## An update from the phone fails
 
-- The bridge can transcribe with `OPENAI_API_KEY`, `BRIDGE_CHATGPT_ACCESS_TOKEN`, a legacy bridge token cache, or the Codex-managed ChatGPT token in `$CODEX_HOME/auth.json`.
-- If Codex login just completed, restart the bridge once so it reloads the Codex auth home:
+- The bridge that is installed starts again by itself, and the app shows the reason.
+- `.bridge-updater.log` and `.bridge-update-status.json` say more. They are in the folder of the package: `$(npm root -g)/clawdex-mobile`.
+- Run `clawdex upgrade --restart` on the computer instead.
 
-```bash
-npm run secure:bridge
-```
+## The bridge does not start
 
+- `.bridge.log` holds the reason, in the folder in which you ran `clawdex init`.
+- If the port is taken, `clawdex stop` ends the other bridge of this folder. Or choose another `BRIDGE_PORT` in `.env.secure`.
+- "cannot write to ..." names a file in `~/.clawdex/bridge-<port>/`. The bridge works without it, but forgets names, trust decisions and devices at the next start. Give the folder back to your user.
+- A file that ends with `.bad-<number>` there was broken. The bridge has put it aside and started with an empty one.
+
+## Voice input: "Voice transcription is not set up on this computer."
+
+- The bridge needs one of these: `OPENAI_API_KEY`, `BRIDGE_CHATGPT_ACCESS_TOKEN`, or a sign-in of Codex in `$CODEX_HOME/auth.json`.
+- After `codex login` it works without a restart.
+- "The transcription service does not accept the sign-in of this computer." means that the token is too old. Use Codex once, or run `codex login`.
 - You can inspect whether Codex saved auth:
 
 ```bash
@@ -70,10 +75,67 @@ ls -la "${CODEX_HOME:-$HOME/.codex}/auth.json"
 - Verify host and phone are on the same Tailscale network
 - Check host IP (`tailscale ip -4`) and the bridge URL saved in the mobile app
 
-## `codex` not found
+## An agent does not work
 
-- Ensure `codex` is in `PATH`
-- Or set `CODEX_CLI_BIN` explicitly
+Start here, in the folder in which you ran `clawdex init`:
+
+```bash
+clawdex agents doctor
+```
+
+It shows every agent with its state and what to do. The app shows the same sentences.
+
+| What you see | What to do |
+|---|---|
+| "Codex is not installed on this computer." | Run the command that is named with it. If the program is installed in an unusual place, set `CODEX_CLI_BIN`, `OPENCODE_CLI_BIN`, `CLAUDE_CLI_BIN` or `CURSOR_CLI_BIN` in `.env.secure` |
+| "Codex ... is too old. Version 0.166.0 or newer is needed." | `npm i -g @openai/codex@latest` |
+| "Node.js was not found on this computer." | Install Node.js, or set `CLAWDEX_NODE_BIN` in `.env.secure` to the path of `node`. In the Mac app: `Settings > Engines > Node path` |
+| "Node.js ... is too old for Codex." | Install the version that the sentence names, or a newer one |
+| "The Claude adapter is not installed on this computer." | `clawdex agents install claude` |
+| "Codex speaks a newer protocol than this bridge." | `clawdex upgrade --restart` |
+| "Codex is signed out on this computer." | `codex login`; for Cursor `cursor-agent login`; for OpenCode `opencode auth login`. No restart is needed |
+| "Codex stopped unexpectedly. Send again to restart it." | Send the message again. Other running turns of that agent have ended too |
+| The agent stops at every start | The app shows the first line of its error. Run the agent once in a terminal to see more. Three starts in a minute are the limit; then wait a minute |
+| "Codex did not answer in time." | Try again. After three calls without an answer the bridge starts the agent again |
+| "Codex is turned off on this bridge." | `BRIDGE_ENABLED_ENGINES` in `.env.secure` does not name it. Run `clawdex stop`, then `clawdex init --engines` with all agents that you want |
+| Cursor is not in the app | The app shows Cursor only when it is named: `clawdex stop`, then `clawdex init --engines codex,opencode,cursor` |
+
+After a change of `.env.secure`, run `clawdex stop` and `clawdex init`.
+
+## A folder is not opened: "This folder has its own ... settings"
+
+The project brings settings for the agent, and these can start programs on your computer. Look at the files that the sentence names. If you trust them:
+
+```bash
+clawdex trust <folder>                    # Codex
+clawdex trust --agent opencode <folder>   # OpenCode
+```
+
+Then try again. No restart is needed. [agents.md](agents.md) says more. If Cursor refuses a folder, open the folder once with `cursor-agent` on the computer.
+
+## A turn fails or does not end
+
+| What you see | What it means |
+|---|---|
+| "Turn failed" with a sentence about a limit | The usage limit of your account. Wait until it resets, then send again |
+| "Turn failed" with another sentence | The model provider had an error. Send again |
+| "The bridge restarted while this turn was running." | Waiting messages are gone too. Look at the chat first: the agent may have done a part of the work |
+| "Note: Reconnecting... waiting for network" | The computer has no network. Codex goes on trying. Wait, or press Stop |
+| The turn ends after Stop only some seconds later | The agent did not confirm. The bridge ends the turn after at most 20 seconds |
+| Something goes on after Stop | OpenCode cannot stop a background command of a sub-agent. `clawdex stop` and `clawdex init` end it, and every other running turn |
+| "Codex did not accept mode ... Nothing was sent." | The setup of your account or company does not allow this approval mode. Choose the other one in Settings |
+| "Note: This request cannot be answered from this app. Press Stop to end the turn." | The agent offers no answer that the app knows. Press Stop |
+
+## A chat cannot be opened or used
+
+| What you see | What to do |
+|---|---|
+| "This chat is open in another Codex client. Close it there, wait a minute, then send again." | Close the chat in the terminal. Codex frees it about a minute later. Your message waits in the queue |
+| "The agent no longer has this chat. You can still read what is cached here." | It was deleted in the agent. Start a new chat |
+| "This chat is not on the computer any more." | The same, or it is a Cursor chat from a bridge before version 6 |
+| A long chat opens slowly | The agent reads the whole history the first time |
+| Chats of one agent are missing | The bridge cannot list them now. `clawdex agents doctor` says why |
+| A chat in a terminal does not show live text on the phone | See [realtime-streaming-limitations.md](realtime-streaming-limitations.md) |
 
 ## Bridge build fails with `linker 'cc' not found`
 
@@ -137,18 +199,12 @@ npx expo install --fix
 npm run start -- --clear
 ```
 
-## Plan mode errors (`RPC-32600` invalid `collaborationMode`)
+## No notifications
 
-- Restart the app and reconnect to the bridge
-- Ensure bridge/mobile revisions match
-- Run API test if needed:
+- Allow them in the settings of the phone and in the app under `Settings > Notifications`.
+- The computer must reach `https://exp.host`. Only notifications are missing when it does not.
+- No banner is shown while the app is open.
 
-```bash
-npm run -w apps/mobile test -- --runInBand src/api/__tests__/client.test.ts
-```
+## A terminal command is refused
 
-## Stop button does not interrupt a run
-
-- Ensure revision supports `turn/interrupt`
-- If run already finished, stop button disappears by design
-- Pull latest, restart bridge, then retry from the mobile app
+The terminal of the app runs `pwd`, `ls`, `cat` and `git`. To allow more, list them in `.env.secure`, for example `BRIDGE_TERMINAL_ALLOWED_COMMANDS=pwd,ls,cat,git,npm`, or set it to `*` for every command. Then run `clawdex stop` and `clawdex init`. No shell reads the command, so `;`, `|`, `&`, `<` and `>` do not work.

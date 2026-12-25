@@ -193,7 +193,7 @@ Text deltas are kept out of the ring's way: the bridge joins the deltas of one i
         "supports": {
           "reviewStart": false,
           "turnSteer": true,
-          "compact": false,
+          "compact": true,
           "fork": true
         }
       }
@@ -1512,7 +1512,7 @@ A command that ended with exit code 1. The live frame says `completed`; `thread/
         "supports": {
           "reviewStart": false,
           "turnSteer": true,
-          "compact": false,
+          "compact": true,
           "fork": true
         }
       }

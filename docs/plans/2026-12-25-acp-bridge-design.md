@@ -325,7 +325,7 @@ Internal state that never reaches a wire:
 | Tool item | the agent's `toolCallId` | agent |
 | Assistant or thought item | the agent's `messageId`; when absent `<turnId>:a<n>` or `<turnId>:th<n>`, `n` counting segments of that kind in the turn | agent or bridge |
 | User item | `<turnId>:user`; a steered message `<turnId>:steer:<n>` | bridge |
-| Plan item | `<turnId>:plan:<planId>`, or `<turnId>:plan` without a plan id | bridge |
+| Plan item | `<turnId>:plan:<planId>`, or `<turnId>:plan` without a plan id. For the plan of a sub-agent the id of its tool item comes in between: `<turnId>:plan:<parentItemId>:<planId>` | bridge |
 | Notice item | `<turnId>:x<n>`; `x_<ULID>` for a notice outside any turn | bridge |
 | Request and its item | `r_<ULID>` (the item id is the request id) | bridge |
 | Queue item | `q_<ULID>` | bridge |
@@ -1002,6 +1002,7 @@ Notice items, all of them. `title` is always filled (the protocol promises it fo
 | The error word of a failed turn (`provider_error`, `quota_exceeded`, `agent_signed_out`, ...) | `error` | "Turn failed" | The error's sentence | T3, T13, and 7.2 for Codex's own error text |
 | `agent_crashed` | `error` | "`<Agent>` stopped" | "`<Agent>` stopped unexpectedly. Send again to restart it." | T14 |
 | `stop_forced` | `warning` | "Stop forced" | "`<Agent>` did not confirm the stop. The bridge ended the turn." | T16 |
+| `not_recorded` | `info` | "Not recorded" | "The agent has no record of this turn." | A turn that the ledger knows and the agent's history does not hold |
 
 The legacy edge shows the `warning` ones and `mode_not_applied` as a `Note:` message, `compacted` as its own item type, and none of the others (`legacy-contract.md` 5.3).
 
@@ -1842,7 +1843,7 @@ CI runs the Rust tests on Linux, macOS and Windows. Helper programs in tests are
 |---|---|---|
 | `contracts/v2/` | The 208 single frames and 16 scenarios of `bridge-protocol.md`. | Rust (`v2_contract.rs`, model round trip), the Swift package |
 | `contracts/legacy/` | The 74 example files of `legacy-contract.md` (70 single frames and 4 scenarios: a turn, an approval, a question that outlives its turn, two approvals at once), plus the 5.2.3 recordings that test L1 of `legacy-contract.md` section 12 asks for. | Rust (`legacy_contract.rs`), Jest |
-| `contracts/acp/` | Agent-to-client lines of these lab transcripts, scrubbed: `codex-first`, `codex-tools`, `codex-caps-cursors`, `codex-approval-*`, `codex-patch-multi`, `codex-patch-ask`, `codex-planmode-*`, `codex-questions`, `codex-late-answer`, `codex-subagent-approval-full`, `codex-cancel`, `codex-steering`, `codex-background`, `codex-stop-task`, `codex-goal`, `codex-persist-1`, `codex-persist-2`, `codex-pages`, `codex-auth-device`, `codex-errors`, `codex-kill-child`, `codex-cli`, `codex-follow-b`, `codex-writers-2`, `codex-daemon2`, `codex-misc`, `opencode2-tools`, `opencode2-permission-*`, `opencode2-patch-multi`, `opencode2-patch-ask`, `opencode2-question`, `opencode2-subagent-meta`, `opencode2-background`, `opencode2-goal`, `opencode2-retry`, `opencode2-errors`, `opencode2-misc`, `opencode2-persist-1`, `opencode2-persist-2`, `opencode1-persist-2`, `cursor-signed-out`, plus the two capability runs (`codex-chiefcaps`, `opencode2-chiefcaps`). | Rust (`transcripts.rs`) |
+| `contracts/acp/` | Agent-to-client lines of these lab transcripts, scrubbed: `codex-first`, `codex-tools`, `codex-caps-cursors`, `codex-approval-*`, `codex-patch-multi`, `codex-patch-ask`, `codex-planmode-*`, `codex-questions`, `codex-late-answer`, `codex-subagent-approval-full`, `codex-cancel`, `codex-steering`, `codex-background`, `codex-goal`, `codex-persist-1`, `codex-persist-2`, `codex-pages`, `codex-auth-device`, `codex-errors`, `codex-kill-child`, `codex-cli`, `codex-follow-b`, `opencode2-tools`, `opencode2-permission-*`, `opencode2-patch-multi`, `opencode2-patch-ask`, `opencode2-question`, `opencode2-subagent-meta`, `opencode2-background`, `opencode2-goal`, `opencode2-retry`, `opencode2-errors`, `opencode2-persist-1`, `opencode2-persist-2`, `opencode1-persist-2`, plus the two capability runs (`codex-chiefcaps`, `opencode2-chiefcaps`). | Rust (`transcripts.rs`) |
 | `contracts/acp/`, further recordings | `codex-core1` (turn markers in a replay, cancel of work without a prompt), `codex-core5-codex` and `opencode2-core5-opencode2` (the list while the bridge itself works), `codex-core6` (a prompt written during work without a prompt), `codex-core7`, `opencode2-core2` (a steered message in a replay), `opencode2-core3`, `opencode2-core4` (cancel and close with a background sub-agent), `codex-decline-steer` (send after a rejecting answer), `codex-q-other` (the answer forms of a question), `codex-no-network` (a prompt while the model cannot be reached: six reconnect updates, no answer). | Rust (`transcripts.rs`) |
 
 Each transcript has a golden file next to it: the timeline (turns and items as wire JSON) the normaliser must produce. Goldens are generated once, read by a person against the rules of section 7, and then only change with a rule.

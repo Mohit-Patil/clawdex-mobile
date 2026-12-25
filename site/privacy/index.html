@@ -16,7 +16,7 @@
         <p class="eyebrow">Privacy Policy</p>
         <h1>Clawdex Mobile privacy policy.</h1>
         <p>
-          Last updated: March 11, 2026
+          Last updated: December 25, 2026
         </p>
       </section>
       <section class="card">
@@ -32,8 +32,8 @@
         <p>
           Clawdex Mobile can process chat prompts and assistant responses, bridge connection
           details, terminal command text and output, Git repository status and metadata, file or
-          image attachments you choose to send, and optional voice input audio used for
-          speech-to-text features.
+          image attachments you choose to send, optional voice input audio used for speech-to-text
+          features, and the push token of your device if you allow notifications.
         </p>
       </section>
       <section class="card">
@@ -42,7 +42,8 @@
           The app uses this information to connect your phone to your self-hosted bridge, display
           and continue assistant threads, execute approved terminal and Git workflows on
           infrastructure you control, upload user-selected files and images to your own workflow,
-          and support optional voice-to-text input.
+          support optional voice-to-text input, and notify you when an agent has finished or waits
+          for you.
         </p>
       </section>
       <section class="card">
@@ -55,11 +56,24 @@
         </p>
       </section>
       <section class="card">
+        <h2>Push notifications</h2>
+        <p>
+          If you allow notifications, your bridge sends them through the push service of Expo,
+          which passes them on through Apple (iOS) or Google (Android). A notification can contain
+          the name of the agent, of the project folder and of your computer, a short part of the
+          agent's answer or a question of the agent, what an approval is about (for example the
+          command), an error message, ids of the chat and of the approval, and the push token of
+          your device. This text leaves your private network. Whole conversations, diffs and
+          command output are not sent. You can turn notifications off in the app under Settings,
+          Notifications, or in the settings of your phone.
+        </p>
+      </section>
+      <section class="card">
         <h2>Sharing and security</h2>
         <p>
           Clawdex Mobile does not include advertising SDKs. Data may be transmitted to third-party
           model or infrastructure providers only when you configure and use those services as part
-          of your own setup. Security depends on how you configure your bridge and network.
+          of your own setup. Notifications are sent as described above. Security depends on how you configure your bridge and network.
         </p>
       </section>
       <section class="card">

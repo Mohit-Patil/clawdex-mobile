@@ -34,6 +34,7 @@
     "LICENSE",
     "README.md",
     "bin/clawdex.js",
+    "docs/agents.md",
     "docs/setup-and-operations.md",
     "docs/troubleshooting.md",
     "scripts/agents.js",
