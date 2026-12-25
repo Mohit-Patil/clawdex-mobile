@@ -102,8 +102,12 @@ pub trait SessionApi: Send + Sync {
     /// agent, so options and commands are empty until the bridge has seen them.
     fn detail(&self) -> Reply<SessionDetail>;
 
-    /// Everything, for the projection to the shipped apps. `None` when nothing changed since
-    /// `have`, so that they can poll. It reads what is new from the agent, at most once a second.
+    /// Everything, for the shipped apps, which draw a chat from nothing else: also the text and the
+    /// output of what still runs, and never less than the changes that were published before the
+    /// call. `None` when nothing changed since `have`, so that they can poll.
+    ///
+    /// When the history is loaded it answers from memory. Only for a session that is not attached
+    /// it first reads what is new from the agent, at most once a second.
     fn whole(&self, have: Option<Rev>) -> Reply<Option<Whole>>;
 
     fn history(&self, before: &str, limit: usize) -> Reply<HistoryPage>;

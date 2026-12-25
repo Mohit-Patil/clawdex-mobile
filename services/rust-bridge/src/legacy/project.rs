@@ -9,7 +9,7 @@ use crate::{
         api::{OptionChange, Whole},
         error::CoreError,
         hub::Change,
-        model::{AgentId, AgentView, Feature, OptionDesc, SessionDetail, SessionRow},
+        model::{AgentId, AgentView, Feature, OptionDesc, Request, SessionDetail, SessionRow},
     },
 };
 use serde_json::Value;
@@ -17,8 +17,14 @@ use serde_json::Value;
 /// The agents that shipped apps get to see, the one they mean when they name none first.
 pub type Shown = Vec<(AgentId, &'static AgentProfile)>;
 
-/// A thread. With `whole` it has its `turns`, else that field is missing.
-pub fn thread(row: &SessionRow, whole: Option<&Whole>) -> Value {
+/// A thread without its `turns`.
+pub fn thread(row: &SessionRow) -> Value {
+    todo!()
+}
+
+/// A thread with its `turns`. `open` are its open requests. A tool that waits for an approval is
+/// left out, because the apps say of every tool that it ran.
+pub fn thread_with_turns(whole: &Whole, open: &[Request]) -> Value {
     todo!()
 }
 
@@ -79,7 +85,8 @@ pub fn error(error: &CoreError) -> Value {
 }
 
 /// Turns the changes of the core into notifications (section 7). It remembers what the apps were
-/// told, so that they hear each thing once.
+/// told, so that they hear each thing once. Only a request can come again: an app shows one
+/// approval and one question of a thread, so when one ends, the oldest that is left is sent again.
 #[derive(Debug)]
 pub struct Projector {}
 
