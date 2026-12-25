@@ -55,6 +55,24 @@ fn only_what_changed_in_a_list_is_told_and_the_first_one_says_that_it_is_the_fir
 }
 
 #[test]
+fn a_row_follows_the_list_of_its_agent() {
+    let bridge = Computer::new().start();
+    let index = &bridge.index;
+    index.listed(&agent(), vec![listed(1, NOW)]);
+    let moved = Listed {
+        title: "Another name".to_string(),
+        cwd: "/moved".to_string(),
+        ..listed(1, NOW + 5)
+    };
+    index.listed(&agent(), vec![moved]);
+    let row = index.row(&id(1)).unwrap();
+    assert_eq!(
+        (row.title.as_str(), row.cwd.as_str(), row.updated_at),
+        ("Another name", "/moved", NOW + 5)
+    );
+}
+
+#[test]
 fn a_session_goes_when_two_lists_in_a_row_lack_it() {
     let mut bridge = Computer::new().start();
     let index = &bridge.index;

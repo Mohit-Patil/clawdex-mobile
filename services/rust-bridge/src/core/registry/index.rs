@@ -120,6 +120,7 @@ impl Index {
             if held.entries.contains_key(&session.id) {
                 held.settle(&session.id, None, |entry| {
                     entry.missing = Some(0);
+                    entry.row.cwd = session.cwd;
                     entry.title = session.title;
                     entry.listed_at = session.updated_at;
                 });
