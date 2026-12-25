@@ -12,10 +12,9 @@ use crate::core::{
     hub::{Change, Hub, ItemContent},
     model::{
         AgentId, ArchiveResult, Created, Empty, HistoryPage, Lock, Ms, Opened, OptionValue, Part,
-        PartChunk, QueueUpdateResult, QueueView, ReleaseResult, RenameResult, Request,
-        RequestState, Resolved, ResolvingClient, Rev, SeenResult, SendResult, SessionDetail,
-        SessionId, SessionRow, SessionsChanged, SessionsPage, SetOptionResult, StopResult,
-        Workspace, Workspaces,
+        PartChunk, QueueUpdateResult, QueueView, ReleaseResult, RenameResult, Request, Resolved,
+        ResolvingClient, Rev, SeenResult, SendResult, SessionDetail, SessionId, SessionRow,
+        SessionsChanged, SessionsPage, SetOptionResult, StopResult, Workspace, Workspaces,
     },
 };
 use serde::de::DeserializeOwned;
@@ -72,6 +71,18 @@ impl FakeCore {
             held: watch::Sender::new(false),
             state: Mutex::new(State::new(&frames)),
         }))
+    }
+
+    /// As `new`, for an app that only looks on: somebody else makes the calls of the examples.
+    /// `play` goes past them, and every question is answered from the state.
+    pub fn watched(examples: &[&str]) -> Self {
+        let core = Self::new(examples);
+        for step in &mut core.state().script {
+            if matches!(step, Step::Call(_)) {
+                *step = Step::Other;
+            }
+        }
+        core
     }
 
     pub fn hub(&self) -> Hub {
@@ -282,9 +293,7 @@ impl CoreApi for FakeCore {
     }
 
     fn open_requests(&self, max: usize) -> Vec<Request> {
-        let mut requests = self.state().requests.clone();
-        requests.retain(|request| request.state == RequestState::Open);
-        requests.sort_by_key(|request| request.created_at);
+        let mut requests = self.state().open_requests();
         requests.truncate(max);
         requests
     }
@@ -306,7 +315,9 @@ struct FakeSession {
 impl SessionApi for FakeSession {
     fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)> {
         let opened = self.core.ask("session.open", &self.id.0, |state| {
-            Ok(opened(&state.whole(&self.id)?, have, limit))
+            let mut requests = state.open_requests();
+            requests.retain(|request| request.session_id.as_ref() == Some(&self.id));
+            Ok(opened(&state.whole(&self.id)?, requests, have, limit))
         });
         self.core.reply(opened.map(|opened| {
             let mut state = self.core.state();

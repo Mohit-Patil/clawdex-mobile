@@ -251,6 +251,14 @@ impl State {
         change
     }
 
+    /// The oldest first.
+    pub fn open_requests(&self) -> Vec<Request> {
+        let mut requests = self.requests.clone();
+        requests.retain(|request| request.state == RequestState::Open);
+        requests.sort_by_key(|request| request.created_at);
+        requests
+    }
+
     pub fn newest_first(&self) -> Vec<SessionRow> {
         let mut rows = self.rows.clone();
         rows.sort_by_key(|row| Reverse(row.updated_at));
@@ -307,17 +315,10 @@ impl State {
     }
 }
 
-/// The answer to `open` as the state has it.
-pub fn opened(whole: &Whole, have: Option<Rev>, limit: usize) -> Opened {
+/// The answer to `open` as the state has it. `requests` are the open ones of the session.
+pub fn opened(whole: &Whole, requests: Vec<Request>, have: Option<Rev>, limit: usize) -> Opened {
     let mut turns = whole.turns.clone();
     let mut items = whole.items.clone();
-    let requests = items.iter().filter_map(|item| match &item.body {
-        ItemBody::Request { request } if request.state == RequestState::Open => {
-            Some(request.clone())
-        }
-        _ => None,
-    });
-    let requests = requests.collect();
     if let Some(have) = have.filter(|have| *have <= whole.rev) {
         turns.retain(|turn| turn.rev > have);
         items.retain(|item| item.rev > have);

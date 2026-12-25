@@ -77,6 +77,7 @@ pub mod state_dir;
 pub mod testing;
 mod thread_list_stream;
 mod ui_surface;
+pub mod v2;
 mod voice;
 mod workspace;
 

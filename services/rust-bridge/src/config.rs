@@ -185,9 +185,9 @@ impl BridgeConfig {
     }
 }
 
-pub(crate) fn extract_bearer_token<'a>(headers: &'a HeaderMap) -> Option<&'a str> {
+pub(crate) fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
     let raw = headers.get("authorization")?.to_str().ok()?;
-    let mut parts = raw.trim().split_whitespace();
+    let mut parts = raw.split_whitespace();
     let scheme = parts.next()?;
     let token = parts.next()?;
     if !scheme.eq_ignore_ascii_case("bearer") || parts.next().is_some() {

@@ -1,0 +1,420 @@
+use super::{
+    examples::{read, result},
+    FakeCore,
+};
+use crate::{
+    core::{
+        api::{AgentsApi, CoreApi, Whole},
+        model::{
+            AgentList, AgentView, DeltaField, HelloResult, HistoryState, Item, ItemBody, Opened,
+            Request, RequestChanged, RequestState, Rev, SessionDetail, SessionEvent, SessionEvents,
+            SessionId, SessionRow, SessionsChanged, SyncMode, Turn,
+        },
+        timeline::{FRAME_BYTES, OUTPUT_TAIL_BYTES},
+    },
+    services::front::Front,
+    v2::Edge,
+};
+use futures_util::FutureExt;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashMap},
+    mem,
+    sync::Arc,
+};
+
+/// An app that does what docs/bridge-protocol.md, section 10, tells it, and nothing more. So what
+/// it shows is right only if the frames are.
+///
+/// It fails the test when the bridge breaks a promise of section 5: a frame that is too large, a
+/// hole between two events of a session, an event of a session that it does not follow, or an
+/// answer to nothing.
+#[derive(Debug, Clone, Default)]
+pub struct Phone {
+    /// The start of the bridge that the counters below belong to.
+    instance: Option<String>,
+    list_rev: Rev,
+    pub rows: BTreeMap<SessionId, SessionRow>,
+    pub requests: BTreeMap<String, Request>,
+    pub agents: Vec<AgentView>,
+    /// The sessions on its screen.
+    pub chats: BTreeMap<SessionId, Chat>,
+    /// How many items it asks for when it opens a session.
+    pub limit: Option<u64>,
+    /// Calls without an answer.
+    calls: HashMap<i64, Sent>,
+    last_call: i64,
+    out: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Chat {
+    /// `None`: there is no copy that a difference could be added to.
+    pub rev: Option<Rev>,
+    pub session: Option<SessionDetail>,
+    pub turns: Vec<Turn>,
+    pub items: Vec<Item>,
+    /// `session.open` was answered on this connection.
+    follows: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Sent {
+    Hello,
+    Open(SessionId),
+    Leave(SessionId),
+    /// `session.open` of a copy that is gone. The answer does not fit any more.
+    OldOpen,
+}
+
+impl Phone {
+    /// Steps 1 and 2, on a new connection.
+    pub fn connect(&mut self) {
+        self.calls.clear();
+        self.out.clear();
+        for chat in self.chats.values_mut() {
+            chat.follows = false;
+        }
+        let mut hello = json!({
+            "protocol": {"min": 1, "max": 1},
+            "client": {
+                "name": "phone",
+                "version": "1.0.0",
+                "platform": "test",
+                "deviceId": "d_phone",
+            },
+        });
+        if let Some(instance) = &self.instance {
+            hello["resume"] = json!({"instanceId": instance, "listRev": self.list_rev});
+        }
+        self.call("hello", hello, Sent::Hello);
+    }
+
+    /// Puts a session on the screen. Without a connection it is opened as soon as there is one.
+    pub fn open(&mut self, id: &SessionId) {
+        self.chats.entry(id.clone()).or_default();
+        if self.instance.is_some() {
+            self.open_again(id);
+        }
+    }
+
+    /// Step 16.
+    pub fn leave(&mut self, id: &SessionId) {
+        self.chats.remove(id);
+        self.forget_opens(id);
+        let params = json!({ "sessionId": id });
+        self.call("session.leave", params, Sent::Leave(id.clone()));
+    }
+
+    /// The frames that it wants to send.
+    pub fn send(&mut self) -> Vec<String> {
+        mem::take(&mut self.out)
+    }
+
+    /// Calls that it waits for.
+    pub fn waits(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
+    pub fn receive(&mut self, frame: &str) {
+        assert!(frame.len() <= FRAME_BYTES, "a frame of {}", frame.len());
+        let mut frame: Value = serde_json::from_str(frame).unwrap();
+        if let Some(method) = frame["method"].as_str().map(str::to_string) {
+            return self.notified(&method, frame["params"].take());
+        }
+        let sent = frame["id"].as_i64().and_then(|id| self.calls.remove(&id));
+        let Some(sent) = sent else {
+            panic!("an answer to nothing: {frame}");
+        };
+        let result = frame.get_mut("result").map(Value::take);
+        match (sent, result) {
+            (Sent::Hello, Some(result)) => self.greeted(read(result)),
+            (Sent::Open(id), Some(result)) => self.opened(&id, read(result)),
+            // The session does not exist.
+            (Sent::Open(id), None) => {
+                self.chats.remove(&id);
+            }
+            (Sent::Leave(_), Some(_)) | (Sent::OldOpen, _) => {}
+            (sent, _) => panic!("{sent:?} got {frame}"),
+        }
+    }
+
+    fn call(&mut self, method: &str, params: Value, sent: Sent) {
+        self.last_call += 1;
+        let id = self.last_call;
+        self.calls.insert(id, sent);
+        let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.out.push(frame.to_string());
+    }
+
+    fn forget_opens(&mut self, id: &SessionId) {
+        for sent in self.calls.values_mut() {
+            if *sent == Sent::Open(id.clone()) {
+                *sent = Sent::OldOpen;
+            }
+        }
+    }
+
+    /// Steps 3 to 7.
+    fn greeted(&mut self, hello: HelloResult) {
+        let instance = Some(hello.bridge.instance_id);
+        if self.instance != instance {
+            self.instance = instance;
+            for chat in self.chats.values_mut() {
+                chat.rev = None;
+            }
+        }
+        if hello.sessions.mode == SyncMode::Snapshot {
+            self.rows.clear();
+        }
+        self.list(SessionsChanged {
+            rev: hello.sessions.rev,
+            sessions: hello.sessions.sessions,
+            removed: hello.sessions.removed,
+        });
+        let requests = hello.requests.into_iter();
+        self.requests = requests.map(|it| (it.id.clone(), it)).collect();
+        self.agents = hello.agents;
+        for id in self.chats.keys().cloned().collect::<Vec<_>>() {
+            self.open_again(&id);
+        }
+    }
+
+    /// Step 7.
+    fn open_again(&mut self, id: &SessionId) {
+        let have = self.chats[id].rev.map(|rev| json!({ "rev": rev }));
+        let mut params = json!({ "sessionId": id });
+        if let Some(have) = have {
+            params["have"] = have;
+        }
+        if let Some(limit) = self.limit {
+            params["limit"] = limit.into();
+        }
+        self.call("session.open", params, Sent::Open(id.clone()));
+    }
+
+    /// Step 8.
+    fn opened(&mut self, id: &SessionId, opened: Opened) {
+        let chat = self.chats.get_mut(id).expect("a session on the screen");
+        chat.follows = true;
+        if opened.mode == SyncMode::Delta {
+            assert!(chat.rev.is_some(), "a difference to nothing");
+        } else if opened.session.history.state == HistoryState::Ready {
+            chat.turns.clear();
+            chat.items.clear();
+        }
+        opened.turns.into_iter().for_each(|turn| chat.turn(turn));
+        opened.items.into_iter().for_each(|item| chat.item(item));
+        chat.session = Some(opened.session);
+        chat.rev = Some(opened.rev);
+        self.requests.retain(|_, held| {
+            held.state != RequestState::Open || held.session_id.as_ref() != Some(id)
+        });
+        for request in opened.requests {
+            self.requests.insert(request.id.clone(), request);
+        }
+    }
+
+    fn notified(&mut self, method: &str, params: Value) {
+        assert!(self.instance.is_some(), "{method} came before hello");
+        match method {
+            "session.event" => self.event(read(params)),
+            "sessions.changed" => self.list(read(params)),
+            "request.changed" => {
+                // Step 12.
+                let RequestChanged { request } = read(params);
+                let ended = self.requests.get(&request.id);
+                let ended = ended.is_some_and(|held| held.state != RequestState::Open);
+                if !ended || request.state != RequestState::Open {
+                    self.requests.insert(request.id.clone(), request);
+                }
+            }
+            "agents.changed" => self.agents = read::<AgentList>(params).agents,
+            "bridge.changed" | "git.changed" => {}
+            _ => panic!("the protocol has no notification {method}"),
+        }
+    }
+
+    /// Steps 4 and 10.
+    fn list(&mut self, changed: SessionsChanged) {
+        for row in changed.sessions {
+            let held = self.rows.get(&row.id);
+            if held.is_none_or(|held| held.list_rev <= row.list_rev) {
+                self.rows.insert(row.id.clone(), row);
+            }
+        }
+        for id in changed.removed {
+            self.rows.remove(&id);
+        }
+        self.list_rev = changed.rev;
+    }
+
+    /// Steps 9 and 14.
+    fn event(&mut self, events: SessionEvents) {
+        let id = events.session_id;
+        let Some(chat) = self.chats.get_mut(&id) else {
+            // The answer to `session.leave` may still be on its way.
+            let leaves = self
+                .calls
+                .values()
+                .any(|sent| *sent == Sent::Leave(id.clone()));
+            assert!(leaves, "{id:?} is not on the screen");
+            return;
+        };
+        assert!(chat.follows, "{id:?} has an event before its answer");
+        let Some(rev) = chat.rev else {
+            // After a reset it waits for an answer.
+            return;
+        };
+        assert_eq!(rev, events.prev, "{id:?} has a hole");
+        for event in events.events {
+            match event {
+                SessionEvent::Session { session } => chat.session = Some(*session),
+                SessionEvent::Turn { turn } => chat.turn(turn),
+                SessionEvent::Item { item } => chat.item(item),
+                SessionEvent::Delta {
+                    item_id,
+                    field,
+                    offset,
+                    text,
+                } => chat.delta(&item_id, field, offset, &text),
+                SessionEvent::Reset { .. } => {
+                    chat.rev = None;
+                    chat.turns.clear();
+                    chat.items.clear();
+                    self.forget_opens(&id);
+                    return self.open_again(&id);
+                }
+                SessionEvent::Unlisted => {}
+            }
+        }
+        chat.rev = Some(events.rev);
+    }
+
+    /// It shows what the core knows: the whole list, every open request, all agents, and of each
+    /// session on its screen everything from its first item on.
+    pub fn check(&self, core: &FakeCore) {
+        let rows = core.rows_since(0, usize::MAX).unwrap();
+        assert_eq!(self.list_rev, rows.rev);
+        assert_eq!(self.rows.len(), rows.sessions.len());
+        for row in &rows.sessions {
+            assert_eq!(self.rows.get(&row.id), Some(row));
+        }
+        assert_eq!(self.agents, core.agents().views());
+        let open = self.requests.values();
+        let open: Vec<_> = open.filter(|it| it.state == RequestState::Open).collect();
+        let expected = core.open_requests(usize::MAX);
+        assert_eq!(open.len(), expected.len());
+        for request in &expected {
+            assert_eq!(self.requests.get(&request.id), Some(request));
+        }
+        for (id, chat) in &self.chats {
+            let whole = core.session(id).whole(None).now_or_never();
+            let whole = whole.expect("an answer").expect("a session");
+            chat.check(&whole.expect("its content"));
+        }
+    }
+}
+
+impl Chat {
+    /// Step 11.
+    fn turn(&mut self, turn: Turn) {
+        match self.turns.iter_mut().find(|held| held.id == turn.id) {
+            Some(held) if held.rev > turn.rev => {}
+            Some(held) => *held = turn,
+            None => self.turns.push(turn),
+        }
+    }
+
+    /// Step 11, and the exception of step 13: a longer text that has no hole stays.
+    fn item(&mut self, mut item: Item) {
+        if let Some(held) = self.items.iter_mut().find(|held| held.id == item.id) {
+            if held.rev > item.rev {
+                return;
+            }
+            if item.truncated && held.text.len() as u64 >= item.text_bytes {
+                item.text = mem::take(&mut held.text);
+            }
+            *held = item;
+            return;
+        }
+        let place = self.items.partition_point(|held| held.seq <= item.seq);
+        if place > 0 || self.items.is_empty() {
+            self.items.insert(place, item);
+        }
+    }
+
+    /// Step 13. Text behind a hole is not shown here.
+    fn delta(&mut self, id: &str, field: DeltaField, offset: u64, text: &str) {
+        let Some(item) = self.items.iter_mut().find(|held| held.id == id) else {
+            return;
+        };
+        let bytes = offset + text.len() as u64;
+        match (&mut item.body, field) {
+            (ItemBody::Tool { tool }, DeltaField::Output) => {
+                let output = tool.output.as_mut().expect("something to go on with");
+                assert!(offset >= output.bytes, "{id} gets the same output twice");
+                if offset > output.bytes {
+                    output.tail.clear();
+                }
+                output.tail.push_str(text);
+                let from = output.tail.len().saturating_sub(OUTPUT_TAIL_BYTES);
+                let cut = (from..).find(|at| output.tail.is_char_boundary(*at));
+                output.tail.drain(..cut.unwrap_or(0));
+                output.bytes = bytes;
+            }
+            _ => {
+                assert!(offset >= item.text_bytes, "{id} gets the same text twice");
+                if offset == item.text.len() as u64 {
+                    item.text.push_str(text);
+                }
+                item.text_bytes = bytes;
+            }
+        }
+    }
+
+    fn check(&self, whole: &Whole) {
+        assert_eq!(self.rev, Some(whole.rev));
+        assert_eq!(self.session.as_ref(), Some(&whole.session));
+        if whole.session.history.state != HistoryState::Ready {
+            // It shows the copy that it has.
+            return;
+        }
+        for turn in &self.turns {
+            assert!(whole.turns.contains(turn), "{turn:?}");
+        }
+        let first = self.items.first();
+        let first = first.and_then(|first| whole.items.iter().position(|it| it.id == first.id));
+        let items = &whole.items[first.unwrap_or(whole.items.len())..];
+        assert_eq!(self.items.len(), items.len());
+        assert_eq!(self.items.is_empty(), whole.items.is_empty());
+        for (held, item) in self.items.iter().zip(items) {
+            // A delta does not carry the counter.
+            let rev = item.rev;
+            assert_eq!(
+                &Item {
+                    rev,
+                    ..held.clone()
+                },
+                item
+            );
+        }
+        if first == Some(0) {
+            assert_eq!(self.turns.len(), whole.turns.len());
+        }
+    }
+}
+
+/// What the connections of the new apps work with, on the bridge that gave the answer in this
+/// example of `hello`.
+pub fn edge(core: &FakeCore, hello: &str) -> Arc<Edge> {
+    let hello: HelloResult = result(hello);
+    Arc::new(Edge {
+        core: Arc::new(core.clone()),
+        agents: core.agents(),
+        hub: core.hub(),
+        front: Front::new(),
+        bridge: hello.bridge,
+        features: hello.features,
+    })
+}
