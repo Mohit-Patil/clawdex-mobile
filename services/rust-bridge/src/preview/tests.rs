@@ -1,5 +1,4 @@
 use super::*;
-use crate::tests::{build_test_state, shutdown_test_backend};
 use axum::{
     body::{to_bytes, Body},
     extract::{Request, State},
@@ -8,7 +7,7 @@ use axum::{
 };
 use base64::{engine::general_purpose, Engine as _};
 use reqwest::Url;
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 use tokio::net::{TcpListener, TcpSocket};
 
 fn service() -> BrowserPreviewService {
@@ -81,12 +80,14 @@ fn only_this_computer_can_be_previewed() {
 
 #[tokio::test]
 async fn a_web_server_is_found_and_shown_where_it_listens() {
-    let state = build_test_state().await;
-    state.preview.set_available(true);
+    let previews = Arc::new(service());
     let ask = |path: &str, cookie: &str| {
         let request = Request::builder().uri(path).header(header::COOKIE, cookie);
         let request = request.header(header::ORIGIN, "http://phone:8788");
-        preview_entry_handler(State(state.clone()), request.body(Body::empty()).unwrap())
+        preview_entry_handler(
+            State(previews.clone()),
+            request.body(Body::empty()).unwrap(),
+        )
     };
     // The page shows the origin that it was told. A web server refuses a form from another one.
     let page = |headers: HeaderMap| async move {
@@ -103,9 +104,9 @@ async fn a_web_server_is_found_and_shown_where_it_listens() {
         let server = Router::new().fallback(page);
         tokio::spawn(async move { axum::serve(listener, server).await });
 
-        let target = loopback_http_url(&state.preview.http, port).await.unwrap();
+        let target = loopback_http_url(&previews.http, port).await.unwrap();
         assert_eq!(target, format!("http://{host}:{port}"));
-        let preview = state.preview.create_session(&target).await.unwrap();
+        let preview = previews.create_session(&target).await.unwrap();
         let opened = ask(&preview.bootstrap_path, "").await;
         let cookie = opened.headers()[header::SET_COOKIE].to_str().unwrap();
         let shown = ask("/", cookie.split(';').next().unwrap()).await;
@@ -114,7 +115,6 @@ async fn a_web_server_is_found_and_shown_where_it_listens() {
         assert_eq!(shown, target);
     }
     assert_eq!(ask("/", "").await.status(), StatusCode::UNAUTHORIZED);
-    shutdown_test_backend(&state.backend).await;
 }
 
 #[tokio::test]

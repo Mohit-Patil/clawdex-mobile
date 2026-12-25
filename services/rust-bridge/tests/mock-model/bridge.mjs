@@ -68,7 +68,7 @@ export class Computer {
       ...Object.fromEntries(chosen.map((name) => [name, process.env[name]])),
       BRIDGE_ENABLED_ENGINES: "codex,opencode",
       ...(signedOut && {
-        CODEX_APP_SERVER_LOGIN_ISSUER: it.mock.baseUrl.replace(/\/v1$/, ""),
+        CODEX_APP_SERVER_LOGIN_ISSUER: it.mock.tlsUrl,
         SSL_CERT_FILE: it.mock.caFile,
         NODE_EXTRA_CA_CERTS: it.mock.caFile,
       }),
@@ -296,7 +296,7 @@ export class Chat {
   /** Waits until the turn with this number, from 1, has ended. */
   async turn(number = 1) {
     const { turns, items } = await this.until(`turn ${number} ends`, ({ turns: all }) => {
-      return all.length >= number && all[number - 1].endedAt;
+      return ["completed", "interrupted", "failed"].includes(all[number - 1]?.state);
     });
     const turn = turns[number - 1];
     const own = items.filter((item) => item.turnId === turn.id);

@@ -59,6 +59,7 @@ pub mod agents;
 mod approvals;
 mod attachments;
 mod backend;
+mod bridge;
 pub mod clock;
 mod config;
 pub mod core;
@@ -172,7 +173,7 @@ async fn serve() -> Result<(), String> {
         &services::uploads::folder(&config.workdir),
         services::files::private_paths(&config.workdir, &state_dir, workspace),
     );
-    let uploads = Uploads::new(paths.root(), state_dir);
+    let uploads = Uploads::new(paths.root(), state_dir.clone());
     tokio::spawn(uploads.clone().sweep_daily());
 
     let ending = Arc::new(AtomicBool::new(false));
@@ -180,19 +181,39 @@ async fn serve() -> Result<(), String> {
         ending.store(true, Ordering::SeqCst);
         eprintln!("shutdown signal received ({signal})");
     };
+    let has_preview = preview_listener.is_ok();
+    let preview = Arc::new(BrowserPreviewService::new(
+        config.port,
+        config.preview_port,
+        config.preview_connect_url.clone(),
+    ));
+    preview.set_available(has_preview);
+
+    // Until the old engines are deleted, the core that replaces them runs only on demand.
+    let bridge = match env::var_os("CLAWDEX_NEW_CORE") {
+        None => None,
+        Some(_) => {
+            let own = (state_dir.clone(), paths.clone(), uploads.clone());
+            let bridge = bridge::Bridge::start(&config, own, preview.clone(), ending.clone());
+            Some(bridge.await?)
+        }
+    };
     let (engines, ready) = watch::channel(None);
+    let pages = match &bridge {
+        Some(bridge) => bridge.pages(&config, &paths),
+        None => Router::new()
+            .route("/status", get(late(status_handler, &ready)))
+            .route("/local-image", get(late(local_image_handler, &ready)))
+            .route("/rpc", get(late(ws_handler, &ready))),
+    };
     let new_apps = NewApps {
         token: config.auth_token.clone(),
         paths: paths.clone(),
         uploads: uploads.clone(),
-        // The new core does not run yet.
-        sockets: None,
+        sockets: bridge.as_ref().map(|bridge| bridge.sockets.clone()),
     };
-    let app = Router::new()
+    let app = pages
         .route("/health", get(health_handler).with_state(started_at))
-        .route("/status", get(late(status_handler, &ready)))
-        .route("/local-image", get(late(local_image_handler, &ready)))
-        .route("/rpc", get(late(ws_handler, &ready)))
         .merge(new_apps.router())
         .layer(from_fn_with_state(ending.clone(), unless_ending));
     let listener = listener.tap_io(|connection| {
@@ -203,10 +224,10 @@ async fn serve() -> Result<(), String> {
     tokio::spawn(async { axum::serve(listener, app).await });
     println!("rust-bridge listening on {}:{}", config.host, config.port);
 
-    let has_preview = preview_listener.is_ok();
     match preview_listener {
         Ok(listener) => {
-            let app = Router::new().fallback(late(preview_entry_handler, &ready));
+            let app = Router::new().fallback(preview_entry_handler);
+            let app = app.with_state(preview.clone());
             tokio::spawn(async { axum::serve(listener, app).await });
             println!(
                 "browser preview listening on {}:{}",
@@ -227,14 +248,22 @@ async fn serve() -> Result<(), String> {
     }
     maybe_print_pairing_qr(&config);
 
+    if let Some(bridge) = bridge {
+        end(signals.next().await);
+        // The port stays taken until the end, so that the next bridge does not meet this one.
+        tokio::select! {
+            () = bridge.shutdown() => {}
+            signal = signals.next() => eprintln!("shutdown signal received again ({signal})"),
+        }
+        return Ok(());
+    }
     let state = tokio::select! {
-        state = start_engines(config, started_at, paths, uploads) => state?,
+        state = start_engines(config, started_at, paths, uploads, preview) => state?,
         signal = signals.next() => {
             end(signal);
             return Ok(());
         }
     };
-    state.preview.set_available(has_preview);
     engines.send_replace(Some(state.clone()));
 
     end(signals.next().await);
@@ -282,6 +311,7 @@ async fn start_engines(
     started_at: Instant,
     paths: PathRules,
     uploads: Uploads,
+    preview: Arc<BrowserPreviewService>,
 ) -> Result<Arc<AppState>, String> {
     let hub = Arc::new(ClientHub::new());
     let backend = RuntimeBackend::start(&config, hub.clone()).await?;
@@ -296,11 +326,6 @@ async fn start_engines(
         config.allow_outside_root_cwd,
     ));
     let updater = Arc::new(UpdateService::discover());
-    let preview = Arc::new(BrowserPreviewService::new(
-        config.port,
-        config.preview_port,
-        config.preview_connect_url.clone(),
-    ));
     let queue = BridgeQueueService::new(backend.clone(), hub.clone());
 
     let project_label = config

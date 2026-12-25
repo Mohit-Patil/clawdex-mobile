@@ -3,7 +3,7 @@ use crate::*;
 pub(crate) const BROWSER_PREVIEW_HTTP_BODY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 
 pub(crate) async fn preview_entry_handler(
-    State(state): State<Arc<AppState>>,
+    State(previews): State<Arc<BrowserPreviewService>>,
     request: Request,
 ) -> Response {
     let (mut parts, body) = request.into_parts();
@@ -13,10 +13,10 @@ pub(crate) async fn preview_entry_handler(
     }
 
     if is_websocket_upgrade_request(&parts.method, &parts.headers) {
-        return handle_preview_websocket_request(state, &mut parts).await;
+        return handle_preview_websocket_request(previews, &mut parts).await;
     }
 
-    handle_preview_http_request(state, parts, body).await
+    handle_preview_http_request(previews, parts, body).await
 }
 
 pub(crate) fn preview_runtime_script_response() -> Response {
@@ -29,20 +29,15 @@ pub(crate) fn preview_runtime_script_response() -> Response {
 }
 
 pub(crate) async fn handle_preview_http_request(
-    state: Arc<AppState>,
+    previews: Arc<BrowserPreviewService>,
     parts: axum::http::request::Parts,
     body: Body,
 ) -> Response {
-    let resolved_request = match resolve_preview_session_from_request(
-        &state.preview,
-        &parts.headers,
-        &parts.uri,
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(response) => return response,
-    };
+    let resolved_request =
+        match resolve_preview_session_from_request(&previews, &parts.headers, &parts.uri).await {
+            Ok(result) => result,
+            Err(response) => return response,
+        };
     let session = resolved_request.session;
     let bootstrap_session_id = resolved_request.bootstrap_session_id;
     let bootstrap_token = resolved_request.bootstrap_token;
@@ -125,8 +120,7 @@ pub(crate) async fn handle_preview_http_request(
         }
     };
 
-    let mut upstream_request = state
-        .preview
+    let mut upstream_request = previews
         .http
         .request(to_reqwest_method(&parts.method), upstream_url.clone())
         .body(body_bytes);
@@ -266,19 +260,14 @@ pub(crate) async fn handle_preview_http_request(
 }
 
 pub(crate) async fn handle_preview_websocket_request(
-    state: Arc<AppState>,
+    previews: Arc<BrowserPreviewService>,
     parts: &mut axum::http::request::Parts,
 ) -> Response {
-    let resolved_request = match resolve_preview_session_from_request(
-        &state.preview,
-        &parts.headers,
-        &parts.uri,
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(response) => return response,
-    };
+    let resolved_request =
+        match resolve_preview_session_from_request(&previews, &parts.headers, &parts.uri).await {
+            Ok(result) => result,
+            Err(response) => return response,
+        };
     let session = resolved_request.session;
     let sanitized_path_and_query = resolved_request.sanitized_path_and_query;
 
@@ -346,7 +335,7 @@ pub(crate) async fn handle_preview_websocket_request(
         }
     };
 
-    let websocket_upgrade = match WebSocketUpgrade::from_request_parts(parts, &state).await {
+    let websocket_upgrade = match WebSocketUpgrade::from_request_parts(parts, &previews).await {
         Ok(upgrade) => upgrade,
         Err(error) => {
             return preview_error_response(

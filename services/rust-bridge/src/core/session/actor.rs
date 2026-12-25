@@ -630,6 +630,7 @@ fn is_fact(update: &Value) -> bool {
             "config_option_update"
                 | "current_mode_update"
                 | "available_commands_update"
+                | "session_info_update"
                 | "usage_update"
         )
     )

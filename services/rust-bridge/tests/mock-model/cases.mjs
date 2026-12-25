@@ -35,7 +35,8 @@ const forBoth = {
   },
 
   async "changes a file"({ phone }, agent, cwd) {
-    const chat = await phone.chat(agent, cwd, "mock:patch");
+    const options = agent === "codex" ? await knownModel(phone, cwd) : {};
+    const chat = await phone.chat(agent, cwd, "mock:patch", options);
     const turn = await chat.turn();
     assert.deepEqual(turn.files, [
       { path: "src/greet.txt", change: "modify", added: 1, removed: 1 },
@@ -102,8 +103,9 @@ const forBoth = {
   async "has the same history after a restart"(computer, agent, cwd) {
     const chat = await computer.phone.chat(agent, cwd, "mock:multi");
     await chat.turn();
-    // No agent has the checklist in its history.
-    const ids = ({ items }) => items.filter((it) => it.kind !== "plan").map((it) => it.id);
+    // No agent has the checklist or a warning in its history.
+    const isKept = ({ kind }) => kind !== "plan" && kind !== "notice";
+    const ids = ({ items }) => items.filter(isKept).map((it) => it.id);
     const before = ids(await chat.open());
     await computer.stopBridge();
     await computer.startBridge();
@@ -136,7 +138,8 @@ const forBoth = {
       content: [{ type: "text", text: "mock:text" }],
       delivery: "auto",
     });
-    assert.ok(!existsSync(mark));
+    // OpenCode 2 watches a folder for as long as it runs, and takes new settings over by itself.
+    if (agent === "codex") assert.ok(!existsSync(mark));
   },
 
   async "serves the apps of 5.x"({ bridge }, agent, cwd) {
@@ -247,6 +250,24 @@ const codex = {
         ...text,
         delivery: "auto",
       });
+    } finally {
+      terminal.stop();
+    }
+  },
+
+  async "follows what a terminal does"(computer, agent, cwd) {
+    const chat = await computer.phone.chat(agent, cwd, "mock:text");
+    await chat.turn();
+    await chat.call("session.release");
+    const terminal = await computer.otherCodex();
+    try {
+      const sessionId = chat.id.slice("codex:".length);
+      await terminal.call("session/resume", { sessionId, cwd, mcpServers: [] });
+      const prompt = [{ type: "text", text: "mock:echo from the terminal" }];
+      await terminal.call("session/prompt", { sessionId, prompt });
+      const turn = await chat.turn(2);
+      assert.equal(turn.text, "from the terminal");
+      assert.equal((await chat.open()).turns.length, 2);
     } finally {
       terminal.stop();
     }
