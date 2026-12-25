@@ -98,8 +98,8 @@ pub trait SessionApi: Send + Sync {
     /// programs do in it.
     fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)>;
 
-    /// The session without its content. It never waits for the agent, so options and commands are
-    /// empty until the bridge has seen them.
+    /// The session without its content. For a session that is in the list it never waits for the
+    /// agent, so options and commands are empty until the bridge has seen them.
     fn detail(&self) -> Reply<SessionDetail>;
 
     /// Everything, for the projection to the shipped apps. `None` when nothing changed since
