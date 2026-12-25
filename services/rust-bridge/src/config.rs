@@ -1,3 +1,6 @@
+//! The settings of the bridge: environment variables, which the start script takes from
+//! `.env.secure`.
+
 use crate::*;
 
 #[derive(Clone)]
@@ -60,67 +63,56 @@ impl BridgeConfig {
 }
 
 impl BridgeConfig {
+    /// The error is a sentence for the person who started the bridge.
     pub(crate) fn from_env() -> Result<Self, String> {
-        let host = env::var("BRIDGE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-        let port = env::var("BRIDGE_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .unwrap_or(8787);
-        let preview_port = env::var("BRIDGE_PREVIEW_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .unwrap_or_else(|| port.checked_add(1).unwrap_or(8788));
+        Self::read(&|name| {
+            let value = env::var_os(name)?;
+            Some(value.to_string_lossy().into_owned())
+        })
+    }
+
+    /// `variable` gives the value of an environment variable. An empty one counts as not set, as in
+    /// `agents::Env`: the setup script writes lines without a value.
+    fn read(variable: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let set = |name: &str| {
+            let value = variable(name)?.trim().to_string();
+            (!value.is_empty()).then_some(value)
+        };
+        let flag = |name: &str, default: bool| match set(name) {
+            None => default,
+            Some(value) if value.eq_ignore_ascii_case("true") => true,
+            Some(value) if value.eq_ignore_ascii_case("false") => false,
+            Some(value) => {
+                eprintln!("{name}={value} is neither true nor false. The bridge takes {default}");
+                default
+            }
+        };
+        let port_of = |name: &str, default: u16| match set(name) {
+            None => default,
+            Some(value) => value.parse().unwrap_or_else(|_| {
+                eprintln!("{name}={value} is not a port. The bridge takes {default}");
+                default
+            }),
+        };
+        let url = |name: &str| match set(name) {
+            None => Ok(None),
+            Some(value) => normalize_connect_url(&value)
+                .map(Some)
+                .ok_or_else(|| format!("{name} must be a valid http:// or https:// base URL")),
+        };
+
+        let port = port_of("BRIDGE_PORT", 8787);
+        let preview_port = port_of("BRIDGE_PREVIEW_PORT", port.checked_add(1).unwrap_or(8788));
         if preview_port == port {
             return Err("BRIDGE_PREVIEW_PORT must differ from BRIDGE_PORT".to_string());
         }
-        let connect_url = parse_connect_url_env("BRIDGE_CONNECT_URL")?;
-        let preview_connect_url = parse_connect_url_env("BRIDGE_PREVIEW_CONNECT_URL")?;
-
-        let configured_workdir = env::var("BRIDGE_WORKDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        let workdir = resolve_bridge_workdir(configured_workdir)?;
-
-        let cli_bin = env::var("CODEX_CLI_BIN").unwrap_or_else(|_| "codex".to_string());
-        let opencode_cli_bin =
-            env::var("OPENCODE_CLI_BIN").unwrap_or_else(|_| "opencode".to_string());
-        let cursor_app_server_bin =
-            env::var("CURSOR_APP_SERVER_BIN").unwrap_or_else(|_| "cursor-app-server".to_string());
-        let requested_active_engine = match env::var("BRIDGE_ACTIVE_ENGINE") {
-            Ok(raw) => parse_bridge_runtime_engine(raw.trim())
-                .ok_or_else(|| format!("unsupported BRIDGE_ACTIVE_ENGINE value: {raw}"))?,
-            Err(_) => BridgeRuntimeEngine::Codex,
+        let workdir = match set("BRIDGE_WORKDIR") {
+            Some(path) => PathBuf::from(path),
+            None => env::current_dir().map_err(|error| format!("no folder to work in: {error}"))?,
         };
-        let enabled_engines = parse_enabled_bridge_engines_env()?
-            .unwrap_or_else(|| legacy_default_enabled_engines(requested_active_engine));
-        let active_engine = if enabled_engines.contains(&requested_active_engine) {
-            requested_active_engine
-        } else {
-            enabled_engines[0]
-        };
-        let opencode_host =
-            env::var("BRIDGE_OPENCODE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-        let opencode_port = env::var("BRIDGE_OPENCODE_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .unwrap_or(4090);
-        let auth_token = env::var("BRIDGE_AUTH_TOKEN")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-        let opencode_server_username = env::var("BRIDGE_OPENCODE_SERVER_USERNAME")
-            .or_else(|_| env::var("OPENCODE_SERVER_USERNAME"))
-            .unwrap_or_else(|_| "opencode".to_string())
-            .trim()
-            .to_string();
-        let opencode_server_password = env::var("BRIDGE_OPENCODE_SERVER_PASSWORD")
-            .or_else(|_| env::var("OPENCODE_SERVER_PASSWORD"))
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .or_else(|| auth_token.clone());
 
-        let allow_insecure_no_auth = parse_bool_env("BRIDGE_ALLOW_INSECURE_NO_AUTH");
+        let auth_token = set("BRIDGE_AUTH_TOKEN");
+        let allow_insecure_no_auth = flag("BRIDGE_ALLOW_INSECURE_NO_AUTH", false);
         if auth_token.is_none() && !allow_insecure_no_auth {
             return Err(
                 "BRIDGE_AUTH_TOKEN is required. Set BRIDGE_ALLOW_INSECURE_NO_AUTH=true only for local development."
@@ -128,42 +120,40 @@ impl BridgeConfig {
             );
         }
 
-        let auth_enabled = auth_token.is_some();
-        let allow_query_token_auth = parse_bool_env("BRIDGE_ALLOW_QUERY_TOKEN_AUTH");
-        let allow_outside_root_cwd =
-            parse_bool_env_with_default("BRIDGE_ALLOW_OUTSIDE_ROOT_CWD", true);
-        let disable_terminal_exec = parse_bool_env("BRIDGE_DISABLE_TERMINAL_EXEC");
-        let show_pairing_qr = parse_bool_env_with_default("BRIDGE_SHOW_PAIRING_QR", true);
-
-        let terminal_allowed_commands = parse_csv_env(
-            "BRIDGE_TERMINAL_ALLOWED_COMMANDS",
-            &["pwd", "ls", "cat", "git"],
-        );
-
+        let or = |name: &str, default: &str| set(name).unwrap_or_else(|| default.to_string());
+        let (active_engine, enabled_engines) =
+            engines(set("BRIDGE_ACTIVE_ENGINE"), set("BRIDGE_ENABLED_ENGINES"));
         Ok(Self {
-            host,
+            host: or("BRIDGE_HOST", "127.0.0.1"),
             port,
             preview_port,
-            connect_url,
-            preview_connect_url,
-            workdir,
-            cli_bin,
-            opencode_cli_bin,
-            cursor_app_server_bin,
+            connect_url: url("BRIDGE_CONNECT_URL")?,
+            preview_connect_url: url("BRIDGE_PREVIEW_CONNECT_URL")?,
+            workdir: resolve_bridge_workdir(workdir)?,
+            cli_bin: or("CODEX_CLI_BIN", "codex"),
+            opencode_cli_bin: or("OPENCODE_CLI_BIN", "opencode"),
+            cursor_app_server_bin: or("CURSOR_APP_SERVER_BIN", "cursor-app-server"),
             active_engine,
             enabled_engines,
-            opencode_host,
-            opencode_port,
-            opencode_server_username,
-            opencode_server_password,
+            opencode_host: or("BRIDGE_OPENCODE_HOST", "127.0.0.1"),
+            opencode_port: port_of("BRIDGE_OPENCODE_PORT", 4090),
+            opencode_server_username: set("BRIDGE_OPENCODE_SERVER_USERNAME")
+                .unwrap_or_else(|| or("OPENCODE_SERVER_USERNAME", "opencode")),
+            opencode_server_password: set("BRIDGE_OPENCODE_SERVER_PASSWORD")
+                .or_else(|| set("OPENCODE_SERVER_PASSWORD"))
+                .or_else(|| auth_token.clone()),
+            auth_enabled: auth_token.is_some(),
             auth_token,
-            auth_enabled,
             allow_insecure_no_auth,
-            allow_query_token_auth,
-            allow_outside_root_cwd,
-            disable_terminal_exec,
-            terminal_allowed_commands,
-            show_pairing_qr,
+            allow_query_token_auth: flag("BRIDGE_ALLOW_QUERY_TOKEN_AUTH", false),
+            allow_outside_root_cwd: flag("BRIDGE_ALLOW_OUTSIDE_ROOT_CWD", true),
+            disable_terminal_exec: flag("BRIDGE_DISABLE_TERMINAL_EXEC", false),
+            terminal_allowed_commands: or("BRIDGE_TERMINAL_ALLOWED_COMMANDS", "pwd,ls,cat,git")
+                .split(',')
+                .map(|command| command.trim().to_string())
+                .filter(|command| !command.is_empty())
+                .collect(),
+            show_pairing_qr: flag("BRIDGE_SHOW_PAIRING_QR", true),
         })
     }
 
@@ -228,27 +218,6 @@ pub(crate) fn resolve_bridge_workdir(raw_workdir: PathBuf) -> Result<PathBuf, St
     Ok(normalize_path(&canonical))
 }
 
-pub(crate) fn parse_bool_env(name: &str) -> bool {
-    env::var(name)
-        .map(|v| v.trim().eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}
-
-pub(crate) fn parse_bool_env_with_default(name: &str, default: bool) -> bool {
-    env::var(name)
-        .map(|raw| {
-            let value = raw.trim();
-            if value.eq_ignore_ascii_case("true") {
-                true
-            } else if value.eq_ignore_ascii_case("false") {
-                false
-            } else {
-                default
-            }
-        })
-        .unwrap_or(default)
-}
-
 pub(crate) fn read_non_empty_env(name: &str) -> Option<String> {
     env::var(name)
         .ok()
@@ -284,16 +253,6 @@ pub(crate) fn normalize_connect_url(raw: &str) -> Option<String> {
     Some(parsed.to_string().trim_end_matches('/').to_string())
 }
 
-pub(crate) fn parse_connect_url_env(name: &str) -> Result<Option<String>, String> {
-    let Some(raw) = read_non_empty_env(name) else {
-        return Ok(None);
-    };
-
-    normalize_connect_url(&raw)
-        .ok_or_else(|| format!("{name} must be a valid http:// or https:// base URL"))
-        .map(Some)
-}
-
 pub(crate) fn constant_time_eq(left: &str, right: &str) -> bool {
     let left_bytes = left.as_bytes();
     let right_bytes = right.as_bytes();
@@ -309,16 +268,33 @@ pub(crate) fn constant_time_eq(left: &str, right: &str) -> bool {
     diff == 0
 }
 
-pub(crate) fn parse_csv_env(name: &str, fallback: &[&str]) -> HashSet<String> {
-    match env::var(name) {
-        Ok(raw) => raw
-            .split(',')
-            .map(|entry| entry.trim())
-            .filter(|entry| !entry.is_empty())
-            .map(str::to_string)
-            .collect(),
-        Err(_) => fallback.iter().map(|entry| entry.to_string()).collect(),
-    }
+/// The engine that is meant when nobody names one, and the ones that are on. `agents::catalog` reads
+/// the same settings, with the same rules, for the agents that take their place.
+fn engines(
+    active: Option<String>,
+    enabled: Option<String>,
+) -> (BridgeRuntimeEngine, Vec<BridgeRuntimeEngine>) {
+    use BridgeRuntimeEngine::{Codex, Cursor, Opencode};
+    let wanted = active.and_then(|name| {
+        let engine = parse_bridge_runtime_engine(&name);
+        if engine.is_none() {
+            eprintln!("BRIDGE_ACTIVE_ENGINE={name} is no engine of this bridge");
+        }
+        engine
+    });
+    let on = match enabled {
+        None => legacy_default_enabled_engines(wanted.unwrap_or(Codex)),
+        Some(list) => parse_enabled_bridge_engines_csv(&list).unwrap_or_else(|error| {
+            // The list was meant as a limit, so it does not turn on every engine.
+            eprintln!("{error}. Only codex is on");
+            vec![Codex]
+        }),
+    };
+    let first = [Codex, Opencode, Cursor]
+        .into_iter()
+        .find(|it| on.contains(it));
+    let active = wanted.filter(|it| on.contains(it)).or(first);
+    (active.unwrap_or(Codex), on)
 }
 
 pub(crate) fn parse_enabled_bridge_engines_csv(
@@ -349,16 +325,6 @@ pub(crate) fn parse_enabled_bridge_engines_csv(
     Ok(parsed)
 }
 
-pub(crate) fn parse_enabled_bridge_engines_env() -> Result<Option<Vec<BridgeRuntimeEngine>>, String>
-{
-    let raw = match env::var("BRIDGE_ENABLED_ENGINES") {
-        Ok(raw) => raw,
-        Err(_) => return Ok(None),
-    };
-
-    Ok(Some(parse_enabled_bridge_engines_csv(&raw)?))
-}
-
 pub(crate) fn legacy_default_enabled_engines(
     requested_active_engine: BridgeRuntimeEngine,
 ) -> Vec<BridgeRuntimeEngine> {
@@ -371,6 +337,158 @@ pub(crate) fn legacy_default_enabled_engines(
         }
         BridgeRuntimeEngine::Cursor => {
             vec![BridgeRuntimeEngine::Cursor, BridgeRuntimeEngine::Codex]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use BridgeRuntimeEngine::{Codex, Cursor, Opencode};
+
+    /// Reads a file of settings that has a token and a folder, unless `lines` say otherwise.
+    fn read(lines: &str) -> Result<BridgeConfig, String> {
+        let workdir = env::temp_dir().to_string_lossy().into_owned();
+        let lines = format!("BRIDGE_AUTH_TOKEN=secret\nBRIDGE_WORKDIR={workdir}\n{lines}");
+        let set: HashMap<&str, &str> = lines
+            .lines()
+            .filter_map(|line| line.trim().split_once('='))
+            .collect();
+        BridgeConfig::read(&|name| set.get(name).map(|value| value.to_string()))
+    }
+
+    fn refused(lines: &str) -> String {
+        match read(lines) {
+            Ok(_) => panic!("{lines} is accepted"),
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn the_engines_of_an_older_install_stay_on() {
+        for (lines, active, enabled) in [
+            ("", Codex, vec![Codex, Opencode]),
+            (
+                "BRIDGE_ENABLED_ENGINES=codex,opencode",
+                Codex,
+                vec![Codex, Opencode],
+            ),
+            (
+                "BRIDGE_ENABLED_ENGINES=opencode,codex\nBRIDGE_ACTIVE_ENGINE=opencode",
+                Opencode,
+                vec![Opencode, Codex],
+            ),
+            (
+                "BRIDGE_ENABLED_ENGINES=cursor,codex",
+                Codex,
+                vec![Cursor, Codex],
+            ),
+            ("BRIDGE_ENABLED_ENGINES=cursor", Cursor, vec![Cursor]),
+            (
+                "BRIDGE_ENABLED_ENGINES=cursor\nBRIDGE_ACTIVE_ENGINE=codex",
+                Cursor,
+                vec![Cursor],
+            ),
+            // A list that names nothing the bridge has is still a limit.
+            ("BRIDGE_ENABLED_ENGINES=pi", Codex, vec![Codex]),
+            ("BRIDGE_ENABLED_ENGINES=", Codex, vec![Codex, Opencode]),
+            // An agent that only the new catalogue knows.
+            ("BRIDGE_ACTIVE_ENGINE=claude", Codex, vec![Codex, Opencode]),
+        ] {
+            let config = read(lines).unwrap();
+            assert_eq!(config.active_engine, active, "{lines}");
+            assert_eq!(config.enabled_engines, enabled, "{lines}");
+        }
+    }
+
+    #[test]
+    fn a_file_of_the_old_setup_script_is_read() {
+        let config = read(
+            "BRIDGE_NETWORK_MODE=tailscale
+             BRIDGE_HOST=100.64.0.7
+             BRIDGE_PORT=8790
+             BRIDGE_PREVIEW_PORT=8791
+             BRIDGE_CONNECT_URL=http://100.64.0.7:8790/
+             BRIDGE_PREVIEW_CONNECT_URL=http://100.64.0.7:8791
+             BRIDGE_AUTH_TOKEN=0f3a
+             BRIDGE_ALLOW_QUERY_TOKEN_AUTH=true
+             BRIDGE_ACTIVE_ENGINE=codex
+             BRIDGE_ENABLED_ENGINES=codex
+             CODEX_CLI_BIN=codex
+             OPENCODE_CLI_BIN=opencode
+             CURSOR_APP_SERVER_BIN=cursor-app-server
+             CURSOR_API_KEY=
+             CURSOR_MODEL=",
+        )
+        .unwrap();
+
+        assert_eq!((config.host.as_str(), config.port), ("100.64.0.7", 8790));
+        assert_eq!(config.preview_port, 8791);
+        assert_eq!(
+            config.connect_url.as_deref(),
+            Some("http://100.64.0.7:8790")
+        );
+        assert_eq!(config.auth_token.as_deref(), Some("0f3a"));
+        assert!(config.auth_enabled && config.allow_query_token_auth);
+        assert!(config.allow_outside_root_cwd && !config.disable_terminal_exec);
+        assert_eq!(config.workdir, env::temp_dir().canonicalize().unwrap());
+    }
+
+    #[test]
+    fn a_line_without_a_value_changes_nothing() {
+        let empty = "BRIDGE_HOST=\nBRIDGE_PORT= \nBRIDGE_CONNECT_URL=\nBRIDGE_SHOW_PAIRING_QR=
+                     BRIDGE_ALLOW_OUTSIDE_ROOT_CWD=\nBRIDGE_TERMINAL_ALLOWED_COMMANDS=";
+        for lines in ["", empty] {
+            let config = read(lines).unwrap();
+            assert_eq!((config.host.as_str(), config.port), ("127.0.0.1", 8787));
+            assert_eq!((config.preview_port, config.connect_url), (8788, None));
+            assert!(config.show_pairing_qr && config.allow_outside_root_cwd);
+            // An empty list does not allow every command.
+            let mut commands: Vec<_> = config.terminal_allowed_commands.into_iter().collect();
+            commands.sort();
+            assert_eq!(commands, ["cat", "git", "ls", "pwd"]);
+        }
+    }
+
+    #[test]
+    fn a_value_that_makes_no_sense_is_as_good_as_none() {
+        let config = read(
+            "BRIDGE_PORT=87870
+             BRIDGE_ALLOW_OUTSIDE_ROOT_CWD=maybe
+             BRIDGE_DISABLE_TERMINAL_EXEC=maybe",
+        )
+        .unwrap();
+        assert_eq!((config.port, config.preview_port), (8787, 8788));
+        assert!(config.allow_outside_root_cwd && !config.disable_terminal_exec);
+    }
+
+    #[test]
+    fn a_bridge_without_a_token_starts_only_when_it_is_told_to() {
+        assert!(refused("BRIDGE_AUTH_TOKEN= ").contains("BRIDGE_AUTH_TOKEN is required"));
+        let config = read("BRIDGE_AUTH_TOKEN=\nBRIDGE_ALLOW_INSECURE_NO_AUTH=TRUE").unwrap();
+        assert!(!config.auth_enabled && config.auth_token.is_none());
+    }
+
+    #[test]
+    fn a_setting_that_cannot_work_stops_the_bridge_with_a_sentence() {
+        let missing = env::temp_dir().join("clawdex-no-such-folder");
+        for (lines, sentence) in [
+            (
+                "BRIDGE_PORT=9000\nBRIDGE_PREVIEW_PORT=9000",
+                "must differ from BRIDGE_PORT",
+            ),
+            (
+                "BRIDGE_CONNECT_URL=100.64.0.7",
+                "BRIDGE_CONNECT_URL must be",
+            ),
+            ("BRIDGE_WORKDIR=project", "must be an absolute path"),
+            (
+                &format!("BRIDGE_WORKDIR={}", missing.display()),
+                "is invalid or inaccessible",
+            ),
+        ] {
+            let error = refused(lines);
+            assert!(error.contains(sentence), "{lines}: {error}");
         }
     }
 }
