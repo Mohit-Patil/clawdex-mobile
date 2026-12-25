@@ -51,6 +51,13 @@ Saved in ${computer.trustFile}. A running bridge uses it at once.
     assert.deepEqual(fs.readdirSync(path.dirname(computer.trustFile)), ["trust.json"]);
   });
 
+  test("records a project for OpenCode", async (t) => {
+    const computer = createComputer(t);
+    const { output } = await computer.clawdex(["trust", "--agent", "opencode", computer.project]);
+    assert.match(output, /^OpenCode may use the settings in the project /);
+    assert.deepEqual(decisions(computer), { opencode: [computer.project] });
+  });
+
   test("the project is what the bridge takes for it", async (t) => {
     const computer = createComputer(t);
     const { project, root } = computer;
@@ -82,11 +89,14 @@ Saved in ${computer.trustFile}. A running bridge uses it at once.
     const at = Date.UTC(2026, 0, 31, 12);
     computer.write(
       computer.trustFile,
-      JSON.stringify({ v: 1, folders: { codex: { "/a b": { at, by: "client" } }, claude: { "/c": { at, by: "cli" } } } }),
+      JSON.stringify({ v: 1, folders: { codex: { "/a b": { at, by: "client" } }, claude: { "/c": { at, by: "cli" } }, opencode: { "/d": { at, by: "sessions" } } } }),
     );
     const { status, output } = await computer.clawdex(["trust", "--list"]);
     assert.equal(status, 0);
-    assert.equal(output, "codex   2026-01-31  in the app     /a b\nclaude  2026-01-31  clawdex trust  /c\n");
+    assert.equal(output, `codex     2026-01-31  in the app     /a b
+claude    2026-01-31  clawdex trust  /c
+opencode  2026-01-31  used before    /d
+`);
   });
 
   test("--list shows what somebody has written by hand as well", async (t) => {
@@ -94,7 +104,7 @@ Saved in ${computer.trustFile}. A running bridge uses it at once.
     computer.write(computer.trustFile, '{"v":1,"folders":{"codex":{"/a":{"at":"today"},"/b":true}}}');
     const { status, output } = await computer.clawdex(["trust", "--list"]);
     assert.equal(status, 0, output);
-    assert.equal(output, `codex   ${" ".repeat(27)}/a\ncodex   ${" ".repeat(27)}/b\n`);
+    assert.equal(output, `codex     ${" ".repeat(27)}/a\ncodex     ${" ".repeat(27)}/b\n`);
   });
 
   test("--remove takes back what was decided, for one agent or for all", async (t) => {
@@ -152,7 +162,7 @@ Saved in ${computer.trustFile}. A running bridge uses it at once.
     fs.mkdirSync(path.join(computer.home, ".clawdex", "bridge-9001"));
     const { status, output } = await computer.clawdex(["trust", "--list"], elsewhere);
     assert.equal(status, 1);
-    assert.match(output, /error: this computer has several bridges \(bridge-9000, bridge-9001\)\. Run this in the folder/);
+    assert.match(output, /error: this computer has several bridges \(bridge-9000, bridge-9001\)\. Run 'clawdex trust' in the folder/);
     assert.equal((await computer.clawdex(["trust", "--list"])).status, 0);
   });
 
@@ -168,12 +178,12 @@ Saved in ${computer.trustFile}. A running bridge uses it at once.
     const computer = createComputer(t);
     for (const [args, message] of [
       [[], "name a folder"],
-      [["--remove"], "name a folder"],
-      [["--list", computer.project], "--list takes no folder"],
+      [["--remove"], "name a folder: clawdex trust --remove <folder>"],
+      [["--list", computer.project], "'clawdex trust --list' takes no folder"],
       [[computer.project, "another"], "unknown argument 'another'"],
       [["--force", computer.project], "unknown argument '--force'"],
-      [[computer.project, "--agent"], "--agent takes codex or claude"],
-      [[computer.project, "--agent", "cursor"], "--agent takes codex or claude"],
+      [[computer.project, "--agent"], "'clawdex trust --agent' takes codex, opencode or claude"],
+      [[computer.project, "--agent", "cursor"], "'clawdex trust --agent' takes codex, opencode or claude"],
       [["no such folder"], "no such folder is not a folder"],
       [[".env.secure"], ".env.secure is not a folder"],
     ]) {

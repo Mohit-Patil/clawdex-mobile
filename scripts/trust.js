@@ -20,11 +20,12 @@ const {
 /** The agents that would run a folder's settings without asking. */
 const AGENTS = new Map([
   ["codex", "Codex"],
+  ["opencode", "OpenCode"],
   ["claude", "Claude"],
 ]);
 
-/** Where a decision was made. */
-const PLACES = { cli: "clawdex trust", client: "in the app" };
+/** Where a decision comes from. `sessions`: the agent already had chats in the project. */
+const PLACES = { cli: "clawdex trust", client: "in the app", sessions: "used before" };
 
 function parseArgs(argv) {
   const options = { action: "add", folder: null, agent: null };
@@ -36,7 +37,7 @@ function parseArgs(argv) {
     } else if (arg === "--agent") {
       options.agent = rest.shift();
       if (!AGENTS.has(options.agent)) {
-        throw new Error("--agent takes codex or claude: other agents have no such check.");
+        throw new Error("'clawdex trust --agent' takes codex, opencode or claude: other agents have no such check.");
       }
     } else if (arg.startsWith("-") || options.folder !== null) {
       throw new Error(`unknown argument '${arg}'. See 'clawdex help'.`);
@@ -45,7 +46,7 @@ function parseArgs(argv) {
     }
   }
   if ((options.action === "list") !== (options.folder === null)) {
-    throw new Error(options.action === "list" ? "--list takes no folder." : "name a folder. See 'clawdex help'.");
+    throw new Error(options.action === "list" ? "'clawdex trust --list' takes no folder." : `name a folder: clawdex trust ${options.action === "remove" ? "--remove " : ""}<folder>.`);
   }
   return options;
 }
@@ -62,7 +63,7 @@ function findStateDir() {
   const names = fs.existsSync(home) ? fs.readdirSync(home).filter((name) => /^bridge-\d+$/.test(name)) : [];
   if (names.length > 1) {
     throw new Error(
-      `this computer has several bridges (${names.join(", ")}). Run this in the folder that holds the ${ENV_FILE} of the right one.`,
+      `this computer has several bridges (${names.join(", ")}). Run 'clawdex trust' in the folder that holds the ${ENV_FILE} of the right one.`,
     );
   }
   return names.length === 1 ? path.join(home, names[0]) : stateDir(env);
@@ -119,7 +120,7 @@ async function main(argv) {
         // The bridge accepts whatever somebody has written here by hand.
         const { at, by } = { ...decision };
         const day = Number.isInteger(at) ? new Date(at).toISOString().slice(0, 10) : "";
-        return [id.padEnd(6), day.padEnd(10), (PLACES[by] || "").padEnd(13), root].join("  ");
+        return [id.padEnd(8), day.padEnd(10), (PLACES[by] || "").padEnd(13), root].join("  ");
       }),
     );
     console.log(decisions.join("\n") || `No folder is trusted (${file}).`);

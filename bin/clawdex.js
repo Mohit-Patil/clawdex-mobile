@@ -30,13 +30,13 @@ Commands:
   agents doctor
       Show the agents and check the bridge. The exit code is 1 when something is wrong.
 
-  trust <folder> [--agent codex|claude]
+  trust <folder> [--agent codex|opencode|claude]
       Let the agent use the settings that this project brings along. Default agent: codex.
 
   trust --list
       Show these decisions.
 
-  trust --remove <folder> [--agent codex|claude]
+  trust --remove <folder> [--agent codex|opencode|claude]
       Take a decision back, for one agent or for all.
 
   upgrade [--version <latest|x.y.z>] [--restart]
