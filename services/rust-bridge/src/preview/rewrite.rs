@@ -18,14 +18,12 @@ pub(crate) fn should_rewrite_preview_html_response(headers: &HeaderMap) -> bool 
         return false;
     }
 
-    match headers
+    let encoding = headers
         .get(CONTENT_ENCODING)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.trim().to_ascii_lowercase())
-    {
-        Some(value) if !value.is_empty() && value != "identity" => false,
-        _ => true,
-    }
+        .unwrap_or_default();
+    encoding.is_empty() || encoding == "identity"
 }
 
 pub(crate) fn rewrite_preview_html_document(
@@ -424,7 +422,7 @@ pub(crate) fn rewrite_preview_request_header(
     target_url: &Url,
 ) -> Option<HeaderValue> {
     if name.eq_ignore_ascii_case(ORIGIN.as_str()) {
-        return HeaderValue::from_str(&target_origin_string(target_url)).ok();
+        return HeaderValue::from_str(&target_url.origin().ascii_serialization()).ok();
     }
 
     if name.eq_ignore_ascii_case(REFERER.as_str()) {
@@ -558,24 +556,5 @@ pub(crate) fn append_vary_header_value(headers: &mut HeaderMap, token: &str) {
     };
     if let Ok(value) = HeaderValue::from_str(&merged) {
         headers.insert(VARY, value);
-    }
-}
-
-pub(crate) fn target_origin_string(target_url: &Url) -> String {
-    let default_port = target_url.port_or_known_default();
-    let explicit_port = target_url.port();
-    if explicit_port.is_some() && explicit_port != default_port {
-        format!(
-            "{}://{}:{}",
-            target_url.scheme(),
-            target_url.host_str().unwrap_or("127.0.0.1"),
-            explicit_port.unwrap_or_default()
-        )
-    } else {
-        format!(
-            "{}://{}",
-            target_url.scheme(),
-            target_url.host_str().unwrap_or("127.0.0.1")
-        )
     }
 }

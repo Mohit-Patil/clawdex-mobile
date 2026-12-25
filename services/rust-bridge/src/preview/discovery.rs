@@ -22,7 +22,7 @@ pub(crate) async fn discover_loopback_listening_ports(excluded_ports: &[u16]) ->
 
     #[cfg(target_os = "windows")]
     {
-        if let Some(output) = read_command_stdout("netstat", &["-ano", "-p", "tcp"]).await {
+        if let Some(output) = read_command_stdout("netstat", &["-ano"]).await {
             collect_ports_from_netstat(&output, &mut ports);
         }
     }
@@ -112,7 +112,9 @@ pub(crate) fn collect_ports_from_netstat(output: &str, ports: &mut HashSet<u16>)
         if columns.len() < 4 {
             continue;
         }
-        if columns[0] != "TCP" || columns[3] != "LISTENING" {
+        // The word for a socket that listens is in the language of the computer. Only such a
+        // socket has nobody on the other side.
+        if columns[0] != "TCP" || !columns[2].ends_with(":0") {
             continue;
         }
         if let Some(port) = parse_listening_socket_port(columns[1]) {
@@ -150,14 +152,20 @@ pub(crate) fn is_loopback_listen_host(host: &str) -> bool {
     )
 }
 
-pub(crate) async fn is_loopback_http_port_reachable(http: &HttpClient, port: u16) -> bool {
-    let request = http
-        .get(format!("http://127.0.0.1:{port}/"))
-        .header("accept", "text/html,application/json,*/*");
-    timeout(BROWSER_PREVIEW_DISCOVERY_HTTP_TIMEOUT, request.send())
-        .await
-        .map(|result| result.is_ok())
-        .unwrap_or(false)
+/// The address at which a web server answers on this port. One that listens on `localhost` often
+/// does so for IPv6 only.
+pub(crate) async fn loopback_http_url(http: &HttpClient, port: u16) -> Option<String> {
+    for host in ["127.0.0.1", "[::1]"] {
+        let url = format!("http://{host}:{port}");
+        let request = http
+            .get(&url)
+            .header("accept", "text/html,application/json,*/*");
+        let answer = timeout(BROWSER_PREVIEW_DISCOVERY_HTTP_TIMEOUT, request.send()).await;
+        if answer.is_ok_and(|answer| answer.is_ok()) {
+            return Some(url);
+        }
+    }
+    None
 }
 
 pub(crate) fn browser_preview_label_for_port(port: u16) -> String {

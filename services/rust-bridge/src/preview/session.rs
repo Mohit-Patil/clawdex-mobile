@@ -66,7 +66,6 @@ pub(crate) struct BrowserPreviewService {
     pub(crate) preview_port: u16,
     pub(crate) preview_base_url: Option<String>,
     pub(crate) available: AtomicBool,
-    pub(crate) next_session_counter: AtomicU64,
     pub(crate) http: HttpClient,
     pub(crate) sessions: RwLock<HashMap<String, BrowserPreviewSessionEntry>>,
 }
@@ -82,7 +81,6 @@ impl BrowserPreviewService {
             preview_port,
             preview_base_url,
             available: AtomicBool::new(false),
-            next_session_counter: AtomicU64::new(1),
             http: HttpClient::builder()
                 .danger_accept_invalid_certs(true)
                 .redirect(reqwest::redirect::Policy::none())
@@ -110,8 +108,8 @@ impl BrowserPreviewService {
 
         let target_url = normalize_browser_preview_target_url(target_url)?;
         let created_at = now_iso();
-        let session_id = self.next_id("preview-session");
-        let bootstrap_token = self.next_id("preview-token");
+        let session_id = format!("pv_{}", random_word()?);
+        let bootstrap_token = random_word()?;
         let entry = BrowserPreviewSessionEntry {
             id: session_id.clone(),
             target_url,
@@ -186,23 +184,20 @@ impl BrowserPreviewService {
         let candidate_ports =
             discover_loopback_listening_ports(&[self.bridge_port, self.preview_port]).await;
         let http = self.http.clone();
-        let mut suggestions = stream::iter(candidate_ports.into_iter())
+        let mut suggestions = stream::iter(candidate_ports)
             .map(|port| {
                 let http = http.clone();
                 async move {
-                    if is_loopback_http_port_reachable(&http, port).await {
-                        Some(BrowserPreviewDiscoverySuggestion {
-                            target_url: format!("http://127.0.0.1:{port}"),
-                            port,
-                            label: browser_preview_label_for_port(port),
-                        })
-                    } else {
-                        None
-                    }
+                    let target_url = loopback_http_url(&http, port).await?;
+                    Some(BrowserPreviewDiscoverySuggestion {
+                        target_url,
+                        port,
+                        label: browser_preview_label_for_port(port),
+                    })
                 }
             })
             .buffer_unordered(24)
-            .filter_map(async move |suggestion| suggestion)
+            .filter_map(std::future::ready)
             .collect::<Vec<_>>()
             .await;
 
@@ -232,16 +227,13 @@ impl BrowserPreviewService {
             last_accessed_at: entry.last_accessed_at.clone(),
         }
     }
+}
 
-    pub(crate) fn next_id(&self, prefix: &str) -> String {
-        let nonce = self.next_session_counter.fetch_add(1, Ordering::Relaxed);
-        let stamp = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        let raw = format!("{prefix}:{stamp:x}:{nonce:x}");
-        general_purpose::URL_SAFE_NO_PAD.encode(raw.as_bytes())
-    }
+/// Whoever knows the id and the token of a session sees what the preview shows.
+fn random_word() -> Result<String, BridgeError> {
+    let bytes = services::random::<32>()
+        .map_err(|error| BridgeError::server(&format!("no random numbers: {error}")))?;
+    Ok(general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
 #[derive(Debug)]
@@ -583,7 +575,7 @@ pub(crate) fn normalize_browser_preview_target_url(raw: &str) -> Result<Url, Bri
             "targetUrl must use http:// or https://",
         ));
     }
-    if parsed.username().trim().len() > 0 || parsed.password().is_some() {
+    if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(BridgeError::invalid_params(
             "targetUrl must not include username or password",
         ));
@@ -609,7 +601,7 @@ pub(crate) fn normalize_browser_preview_target_url(raw: &str) -> Result<Url, Bri
 pub(crate) fn is_loopback_preview_host(host: &str) -> bool {
     matches!(
         host.trim().to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "::1"
+        "localhost" | "127.0.0.1" | "[::1]"
     )
 }
 
