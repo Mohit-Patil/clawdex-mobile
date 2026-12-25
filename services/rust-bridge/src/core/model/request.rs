@@ -154,7 +154,9 @@ pub struct Resolution {
 #[serde(rename_all = "camelCase")]
 pub struct ResolvingClient {
     pub name: String,
-    pub device_id: String,
+    /// The shipped apps have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
 }
 
 /// Params of `request.resolve`: exactly one of `option_id`, `answers` and `action`.

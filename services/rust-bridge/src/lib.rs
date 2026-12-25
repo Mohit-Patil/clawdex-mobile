@@ -61,6 +61,7 @@ mod github_auth;
 mod hub;
 pub mod id;
 mod json_util;
+pub mod legacy;
 mod pairing;
 pub mod paths;
 mod preview;

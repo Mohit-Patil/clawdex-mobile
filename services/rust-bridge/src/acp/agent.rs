@@ -140,7 +140,8 @@ pub trait AgentConn: Send + Sync {
 
     /// For sessions: returns at once. The answer or the timeout arrives as `AgentMsg::CallDone` in
     /// the mailbox of `session`, after every update that the agent wrote before it. Without a
-    /// `limit` it waits for as long as the process lives (`session/prompt`).
+    /// `limit` it waits for as long as the process lives (`session/prompt`). Every call gets exactly
+    /// one `CallDone`, before `Closed` when the process ends.
     fn call_ordered(
         &self,
         session: &str,
@@ -153,6 +154,10 @@ pub trait AgentConn: Send + Sync {
 
     /// From now on `mailbox` gets everything the agent sends for `session` and for its child
     /// sessions, in the order it was written. A full mailbox makes the agent wait.
+    ///
+    /// The first route of a session also gets what came for it before: the agents describe a new
+    /// session right behind the answer that names it, when nobody can have a route yet. When the
+    /// process has already ended, the mailbox gets `Closed` at once.
     fn route(&self, session: &str, mailbox: mpsc::Sender<AgentMsg>);
 
     fn unroute(&self, session: &str);
