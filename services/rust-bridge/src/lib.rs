@@ -59,6 +59,7 @@ mod engine;
 mod error;
 mod github_auth;
 mod hub;
+pub mod id;
 mod json_util;
 mod pairing;
 pub mod paths;
