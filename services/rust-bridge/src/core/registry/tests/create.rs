@@ -375,7 +375,10 @@ async fn a_copy_is_a_session_of_its_own_that_nobody_holds() {
     bridge.listed("codex", &["a"]);
     let mut original = bridge.timeline(&id("a"));
     original.put_item(item("i_1", ItemBody::Assistant, "All tests pass."));
+    // Another program has it open, so the agent refused to open it here.
+    original.session_mut().row.lock = Lock::Elsewhere;
     bridge.registry.index.commit(&mut original);
+    let original = original.session().row.clone();
     let reply = bridge.registry.fork(&id("a"), "c_1");
     fork(&conn, "copy").await;
     let call = conn.expect("session/set_title").await;
@@ -401,6 +404,8 @@ async fn a_copy_is_a_session_of_its_own_that_nobody_holds() {
     assert_eq!((row.seen_at, row.last_turn), (row.created_at, None));
     assert!(!row.unread && row.created_at.is_some());
     // The original was not touched, and a repeat makes no second copy.
+    assert_eq!(original.lock, Lock::Elsewhere);
+    assert_eq!(bridge.registry.row(&id("a")), Some(original));
     let again = bridge.registry.fork(&id("a"), "c_1").await.unwrap();
     assert_eq!(
         again,
