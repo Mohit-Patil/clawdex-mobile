@@ -1,4 +1,7 @@
-use crate::*;
+use crate::{
+    core::{error::CoreError, model::ErrorCode},
+    *,
+};
 
 #[derive(Debug)]
 pub(crate) struct BridgeError {
@@ -41,6 +44,23 @@ impl BridgeError {
     }
 }
 
+/// Shipped apps show the number and the sentence.
+impl From<CoreError> for BridgeError {
+    fn from(error: CoreError) -> Self {
+        let code = match error.code() {
+            ErrorCode::InvalidParams => -32602,
+            ErrorCode::TranscriptionUnavailable => -32002,
+            _ => -32000,
+        };
+        let data = json!({ "code": error.data.code, "retryable": error.data.retryable });
+        Self {
+            code,
+            message: error.message,
+            data: Some(data),
+        }
+    }
+}
+
 pub(crate) async fn send_rpc_error(
     state: &Arc<AppState>,
     client_id: u64,
@@ -62,4 +82,32 @@ pub(crate) async fn send_rpc_error(
     }
 
     state.hub.send_json(client_id, payload).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shipped_app_gets_the_number_that_it_knows() {
+        for (code, number, word, retryable) in [
+            (ErrorCode::InvalidParams, -32602, "invalid_params", false),
+            (
+                ErrorCode::TranscriptionUnavailable,
+                -32002,
+                "transcription_unavailable",
+                false,
+            ),
+            (ErrorCode::PathNotFound, -32000, "path_not_found", false),
+            (ErrorCode::Timeout, -32000, "timeout", true),
+        ] {
+            let error = BridgeError::from(CoreError::new(code, "A sentence."));
+            assert_eq!(
+                (error.code, error.message.as_str()),
+                (number, "A sentence.")
+            );
+            let data = json!({ "code": word, "retryable": retryable });
+            assert_eq!(error.data, Some(data));
+        }
+    }
 }

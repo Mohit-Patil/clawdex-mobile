@@ -33,7 +33,7 @@ The bridge resolves transcription credentials in order:
 | File | What |
 |------|------|
 | `services/rust-bridge/Cargo.toml` | Added `reqwest` (multipart, json, rustls-tls) |
-| `services/rust-bridge/src/main.rs` | `bridge/voice/transcribe` JSON-RPC method, `transcribe_voice()`, `resolve_transcription_auth()`, `resolve_codex_auth_json_path()` |
+| `services/rust-bridge/src/voice.rs` | `transcribe()`: finds the credentials, sends the recording, turns failures into sentences |
 
 ### Mobile
 
@@ -56,9 +56,7 @@ The bridge resolves transcription credentials in order:
 - Format:
   - iOS: MPEG-4 AAC (`audio/mp4`, `.m4a`)
   - Android: MPEG-4 AAC (`audio/mp4`, `.m4a`)
-- Minimum duration:
-  - Mobile guard: 1 second
-  - Bridge raw payload guard: ~0.5 seconds (16KB minimum)
+- Minimum duration: 1 second (mobile guard)
 - Maximum payload size:
   - Mobile guard: 20MB
   - Bridge guard: 100MB by default (override with `BRIDGE_MAX_VOICE_TRANSCRIPTION_BYTES`)
@@ -86,8 +84,8 @@ Voice input is enabled on iOS and Android. The mic button is hidden on web.
 
 - Mic permission denied → error message, stays idle
 - Recording < 1 second → "Recording too short" error, discarded
-- Audio payload < 16KB → bridge rejects with `invalid_params`
 - Audio payload > 20MB → mobile rejects before upload
-- Audio payload > bridge max bytes (default 100MB) → bridge rejects with `invalid_params`
-- No credentials found → bridge returns error code `-32002`
-- Transcription API HTTP error → bridge returns status + body in error data
+- Audio payload > bridge max bytes (default 100MB) → bridge rejects with `too_large`
+- No credentials found, or the API does not accept them → bridge returns error code `-32002`
+- Other transcription API HTTP error → bridge returns the status and the reason that the API gives
+- No answer within 120 seconds → bridge returns `timeout`

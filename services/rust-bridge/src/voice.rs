@@ -1,180 +1,167 @@
-use crate::*;
+//! Dictation. The bridge hands a recording to OpenAI, because the phone has no key of its own
+//! (docs/voice-transcription.md).
+
+use crate::{
+    backend::resolve_bridge_chatgpt_access_token_for_transcription,
+    config::read_non_empty_env,
+    core::{
+        error::{CoreError, Result},
+        model::ErrorCode,
+    },
+    error::BridgeError,
+    json_util::cut_utf8,
+    protocol::{VoiceTranscribeRequest, VoiceTranscribeResponse},
+    services::{
+        blocking, bug,
+        uploads::{decode_base64, safe_name},
+    },
+    state_dir::home_dir,
+};
+use reqwest::{
+    multipart::{Form, Part},
+    Client,
+};
+use serde_json::{json, Value};
+use std::{fs, path::PathBuf, sync::OnceLock, time::Duration};
 
 pub(crate) const DEFAULT_MAX_VOICE_TRANSCRIPTION_BYTES: usize = 100 * 1024 * 1024;
 
+/// The shipped apps wait 180 seconds for an answer.
+const TIME: Duration = Duration::from_secs(120);
+
+/// `bridge/voice/transcribe` of the shipped apps.
 pub(crate) async fn transcribe_voice(
     request: VoiceTranscribeRequest,
-) -> Result<Value, BridgeError> {
-    let max_voice_transcription_bytes = resolve_max_voice_transcription_bytes();
-    let estimated_size = estimate_base64_decoded_size(&request.data_base64)?;
-    if estimated_size > max_voice_transcription_bytes {
-        return Err(BridgeError::invalid_params(&format!(
-            "audio payload exceeds max size of {max_voice_transcription_bytes} bytes",
-        )));
+) -> std::result::Result<Value, BridgeError> {
+    let audio = decode_base64(&request.data_base64)?;
+    let name = request.file_name.as_deref();
+    let mime = request.mime_type.as_deref();
+    let text = transcribe(audio, name, mime, request.prompt.as_deref()).await?;
+    Ok(json!(VoiceTranscribeResponse { text }))
+}
+
+/// What is said in a recording. The service spells names as they are in `prompt`.
+pub(crate) async fn transcribe(
+    audio: Vec<u8>,
+    name: Option<&str>,
+    mime: Option<&str>,
+    prompt: Option<&str>,
+) -> Result<String> {
+    let limit = resolve_max_voice_transcription_bytes();
+    if audio.len() > limit {
+        let message = format!("The recording is larger than {limit} bytes.");
+        let error = CoreError::new(ErrorCode::TooLarge, message);
+        return Err(error.with(|data| data.limit = Some(limit as u64)));
     }
+    let access = blocking(resolve_transcription_auth).await?;
+    ask(access, audio, name, mime, prompt).await
+}
 
-    let audio_bytes = decode_base64_payload(&request.data_base64)?;
+/// Where to send a recording, with which token, and whether that is the public API.
+type Access = (String, String, bool);
 
-    // Minimum ~16KB — roughly 0.5s at 16kHz 16-bit mono.
-    if audio_bytes.len() < 16_000 {
-        return Err(BridgeError::invalid_params(
-            "audio payload too short (minimum ~0.5 seconds required)",
-        ));
-    }
-    if audio_bytes.len() > max_voice_transcription_bytes {
-        return Err(BridgeError::invalid_params(&format!(
-            "audio payload exceeds max size of {max_voice_transcription_bytes} bytes",
-        )));
-    }
-
-    // Resolve auth: env vars first, then ~/.codex/auth.json.
-    let (endpoint, bearer_token, include_model) = resolve_transcription_auth()?;
-    let normalized_mime_type = normalize_transcription_mime_type(request.mime_type.as_deref());
-    let normalized_file_name =
-        normalize_transcription_file_name(request.file_name.as_deref(), &normalized_mime_type);
-
-    let file_part = reqwest::multipart::Part::bytes(audio_bytes)
-        .file_name(normalized_file_name)
-        .mime_str(&normalized_mime_type)
-        .map_err(|e| BridgeError::server(&e.to_string()))?;
-
-    let mut form = reqwest::multipart::Form::new().part("file", file_part);
-
-    if include_model {
+async fn ask(
+    (url, token, is_public_api): Access,
+    audio: Vec<u8>,
+    name: Option<&str>,
+    mime: Option<&str>,
+    prompt: Option<&str>,
+) -> Result<String> {
+    let mime = normalize_transcription_mime_type(mime);
+    let file = Part::bytes(audio).file_name(normalize_transcription_file_name(name, &mime));
+    let file = file.mime_str(&mime).map_err(|error| bug(&error))?;
+    let mut form = Form::new().part("file", file);
+    if is_public_api {
         form = form.text("model", "gpt-4o-transcribe");
     }
-
-    if let Some(prompt) = request.prompt {
-        let trimmed = prompt.trim().to_string();
-        if !trimmed.is_empty() {
-            form = form.text("prompt", trimmed);
-        }
+    if let Some(prompt) = prompt.map(str::trim).filter(|prompt| !prompt.is_empty()) {
+        form = form.text("prompt", prompt.to_string());
     }
 
-    let response = transcription_http_client()
-        .post(&endpoint)
-        .bearer_auth(&bearer_token)
-        .multipart(form)
-        .send()
-        .await
-        .map_err(|e| BridgeError::server(&e.to_string()))?;
-
-    if !response.status().is_success() {
-        let status = response.status().as_u16();
-        let body = response
-            .text()
-            .await
-            .unwrap_or_else(|_| "<unreadable>".to_string());
-        return Err(BridgeError {
-            code: -32000,
-            message: format!("transcription API returned HTTP {status}"),
-            data: Some(json!({ "status": status, "body": body })),
-        });
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    let request = CLIENT.get_or_init(Client::new).post(url);
+    let request = request.bearer_auth(token).multipart(form).timeout(TIME);
+    let answer = request.send().await.map_err(no_answer)?;
+    let status = answer.status();
+    let body = answer.text().await.map_err(no_answer)?;
+    let body: Value = serde_json::from_str(&body).unwrap_or_default();
+    if status.is_success() {
+        let text = body["text"].as_str().map(str::to_string);
+        return text.ok_or_else(|| failed("The transcription service sent no text."));
     }
-
-    let body: Value = response
-        .json()
-        .await
-        .map_err(|e| BridgeError::server(&e.to_string()))?;
-
-    let text = body["text"].as_str().unwrap_or("").to_string();
-
-    Ok(serde_json::to_value(VoiceTranscribeResponse { text })
-        .map_err(|e| BridgeError::server(&e.to_string()))?)
+    if matches!(status.as_u16(), 401 | 403) {
+        let message = "The transcription service does not accept the sign-in of this computer.";
+        return Err(CoreError::new(ErrorCode::TranscriptionUnavailable, message));
+    }
+    let reasons = [&body["error"]["message"], &body["detail"]];
+    let reason = reasons.into_iter().find_map(Value::as_str);
+    let reason = cut_utf8(reason.unwrap_or_default(), 300);
+    let message = format!("The transcription service answered {status}. {reason}");
+    Err(failed(message.trim_end()))
 }
 
-pub(crate) fn transcription_http_client() -> &'static HttpClient {
-    static CLIENT: OnceLock<HttpClient> = OnceLock::new();
-    CLIENT.get_or_init(HttpClient::new)
+fn failed(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorCode::Internal, message)
 }
 
-pub(crate) fn resolve_transcription_auth() -> Result<(String, String, bool), BridgeError> {
-    // Path 1: OPENAI_API_KEY env var → OpenAI direct API.
-    if let Some(api_key) = read_non_empty_env("OPENAI_API_KEY") {
-        return Ok((
-            "https://api.openai.com/v1/audio/transcriptions".to_string(),
-            api_key,
-            true,
-        ));
+fn no_answer(error: reqwest::Error) -> CoreError {
+    if error.is_timeout() {
+        let seconds = TIME.as_secs();
+        let message = format!("The transcription service did not answer within {seconds} seconds.");
+        let error = CoreError::new(ErrorCode::Timeout, message);
+        return error.with(|data| data.timeout_ms = Some(TIME.as_millis() as u64));
     }
+    failed(format!(
+        "The transcription service cannot be reached: {error}."
+    ))
+}
 
-    // Path 2: bridge ChatGPT auth (env, cached legacy mobile login, or persisted bridge cache)
-    // → ChatGPT backend.
-    if let Some(access_token) = resolve_bridge_chatgpt_access_token_for_transcription() {
-        return Ok((
-            "https://chatgpt.com/backend-api/transcribe".to_string(),
-            access_token,
-            false,
-        ));
+pub(crate) fn resolve_transcription_auth() -> Result<Access> {
+    if let Some(key) = read_non_empty_env("OPENAI_API_KEY") {
+        return Ok(public_api(key));
     }
-
-    // Fall back to ~/.codex/auth.json.
-    let auth_path = resolve_codex_auth_json_path();
-    if let Some(path) = auth_path {
-        if let Ok(contents) = std::fs::read_to_string(&path) {
-            if let Ok(auth) = serde_json::from_str::<Value>(&contents) {
-                // Check for OPENAI_API_KEY field.
-                if let Some(key) = auth.get("OPENAI_API_KEY").and_then(|v| v.as_str()) {
-                    let trimmed = key.trim();
-                    if !trimmed.is_empty() {
-                        return Ok((
-                            "https://api.openai.com/v1/audio/transcriptions".to_string(),
-                            trimmed.to_string(),
-                            true,
-                        ));
-                    }
-                }
-
-                // Check for chatgpt auth mode with access_token.
-                let is_chatgpt_mode = auth
-                    .get("auth_mode")
-                    .and_then(|v| v.as_str())
-                    .map(|m| m == "chatgpt")
-                    .unwrap_or(false);
-
-                if is_chatgpt_mode {
-                    if let Some(token) = auth
-                        .get("tokens")
-                        .and_then(|t| t.get("access_token"))
-                        .and_then(|v| v.as_str())
-                    {
-                        let trimmed = token.trim();
-                        if !trimmed.is_empty() {
-                            return Ok((
-                                "https://chatgpt.com/backend-api/transcribe".to_string(),
-                                trimmed.to_string(),
-                                false,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
+    // What the person set for the bridge, or signed in to with a shipped app.
+    if let Some(token) = resolve_bridge_chatgpt_access_token_for_transcription() {
+        return Ok(chatgpt(token));
     }
-
-    Err(BridgeError {
-        code: -32002,
-        message:
-            "no transcription credentials found: set OPENAI_API_KEY or BRIDGE_CHATGPT_ACCESS_TOKEN, or finish Codex-managed ChatGPT login so auth.json exists"
-                .to_string(),
-        data: None,
+    let access = codex_login().and_then(|login| access_of(&login));
+    access.ok_or_else(|| {
+        let message = "Voice transcription is not set up on this computer.";
+        CoreError::new(ErrorCode::TranscriptionUnavailable, message)
     })
 }
 
-pub(crate) fn resolve_codex_auth_json_path() -> Option<PathBuf> {
-    if let Some(codex_home) = read_non_empty_env("CODEX_HOME") {
-        let path = PathBuf::from(codex_home).join("auth.json");
-        if path.is_file() {
-            return Some(path);
-        }
+fn public_api(key: String) -> Access {
+    let url = "https://api.openai.com/v1/audio/transcriptions";
+    (url.to_string(), key, true)
+}
+
+fn chatgpt(token: String) -> Access {
+    let url = "https://chatgpt.com/backend-api/transcribe";
+    (url.to_string(), token, false)
+}
+
+/// What Codex keeps about its sign-in.
+fn codex_login() -> Option<Value> {
+    let set = read_non_empty_env("CODEX_HOME").map(PathBuf::from);
+    let home = home_dir().ok().map(|home| home.join(".codex"));
+    let mut files = set.into_iter().chain(home);
+    let login = files.find_map(|folder| fs::read(folder.join("auth.json")).ok())?;
+    serde_json::from_slice(&login).ok()
+}
+
+fn access_of(login: &Value) -> Option<Access> {
+    let text = |value: &Value| {
+        let text = value.as_str().map(str::trim);
+        text.filter(|text| !text.is_empty()).map(str::to_string)
+    };
+    if let Some(key) = text(&login["OPENAI_API_KEY"]) {
+        return Some(public_api(key));
     }
-    let home = read_non_empty_env("HOME")?;
-    let path = PathBuf::from(home).join(".codex").join("auth.json");
-    if path.is_file() {
-        Some(path)
-    } else {
-        None
-    }
+    let token = text(&login["tokens"]["access_token"]);
+    token
+        .filter(|_| login["auth_mode"] == "chatgpt")
+        .map(chatgpt)
 }
 
 pub(crate) fn resolve_max_voice_transcription_bytes() -> usize {
@@ -212,30 +199,10 @@ pub(crate) fn normalize_transcription_mime_type(raw_mime_type: Option<&str>) -> 
     }
 }
 
+/// The service goes by the end of the name.
 pub(crate) fn normalize_transcription_file_name(raw_name: Option<&str>, mime_type: &str) -> String {
-    let mut file_name = raw_name
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(sanitize_filename)
-        .unwrap_or_else(|| "audio".to_string());
-
-    if !file_name.contains('.') {
-        file_name.push('.');
-        file_name.push_str(infer_transcription_extension_from_mime(mime_type));
-    }
-
-    file_name
+    safe_name(raw_name.unwrap_or("audio"), mime_type)
 }
 
-pub(crate) fn infer_transcription_extension_from_mime(mime_type: &str) -> &'static str {
-    match mime_type {
-        "audio/wav" => "wav",
-        "audio/mp4" | "audio/m4a" => "m4a",
-        "audio/aac" => "aac",
-        "audio/mpeg" => "mp3",
-        "audio/webm" => "webm",
-        "audio/ogg" => "ogg",
-        "audio/flac" => "flac",
-        _ => "wav",
-    }
-}
+#[cfg(test)]
+mod tests;
