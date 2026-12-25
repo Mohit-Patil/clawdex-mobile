@@ -46,7 +46,8 @@ pub trait CoreApi: Send + Sync {
     fn list(&self, query: &ListQuery) -> Result<SessionsPage>;
 
     /// The rows that changed and the sessions that went away after `rev`, a value of the list's
-    /// counter; after 0 it is the whole list. `None` when they are more than `max`.
+    /// counter; after 0 it is the whole list. `None` when they are more than `max`, or when so many
+    /// went away since that the first of them are forgotten.
     fn rows_since(&self, rev: Rev, max: usize) -> Option<SessionsChanged>;
 
     fn row(&self, id: &SessionId) -> Option<SessionRow>;
@@ -80,7 +81,7 @@ pub trait CoreApi: Send + Sync {
     /// The oldest first, sign-ins included.
     fn open_requests(&self, max: usize) -> Vec<Request>;
 
-    /// Also a request that is no longer open, for as long as the bridge runs.
+    /// Also a request that is no longer open, unless very many ended after it.
     fn request(&self, id: &str) -> Option<Request>;
 
     /// The first answer wins. A repeat, or an answer that comes too late, is `applied: false` with

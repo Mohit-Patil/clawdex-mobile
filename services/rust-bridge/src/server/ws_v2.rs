@@ -130,7 +130,7 @@ async fn serve(socket: WebSocket, edge: Arc<Edge>, mut ending: watch::Receiver<b
         for frame in client.take_frames() {
             out.push(frame);
         }
-        if out.bytes > WAITING_BYTES {
+        if out.bytes > WAITING_BYTES || client.is_lost() {
             // It gets the state when it connects again.
             out.waiting.clear();
             break Some(TOO_SLOW);

@@ -305,6 +305,32 @@ async fn an_app_that_reads_too_slowly_has_to_connect_again() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_app_that_missed_what_is_forgotten_has_to_connect_again() {
+    let server = Server::start();
+    let mut app = server.in_front(4_096).await;
+    let hello: HelloResult = result("hello");
+    let change = |rev, removed| {
+        let changed = SessionsChanged {
+            rev,
+            sessions: Vec::new(),
+            removed,
+        };
+        server.core.publish(Change::Rows {
+            changed,
+            first_list: None,
+        });
+    };
+    // More than the hub keeps for a socket, and the first one is known to nobody any more.
+    let first = hello.sessions.rev + 1;
+    change(first, vec![hello.sessions.sessions[0].id.clone()]);
+    for rev in first + 1..first + 5_000 {
+        change(rev, Vec::new());
+    }
+    server.core.forget();
+    assert_eq!(app.end().await, (4008, Vec::new()));
+}
+
+#[tokio::test(start_paused = true)]
 async fn when_the_bridge_ends_every_app_is_told() {
     let server = Server::start();
     let mut app = server.in_front(4_096).await;

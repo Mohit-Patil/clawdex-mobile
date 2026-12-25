@@ -121,6 +121,12 @@ impl FakeCore {
         self.state().add_content(content);
     }
 
+    /// From here on it does not know any more what went away and which requests have ended, as the
+    /// core does not after many more of them.
+    pub fn forget(&self) {
+        self.state().forget();
+    }
+
     /// The changing calls so far.
     pub fn calls(&self) -> Vec<CoreCall> {
         self.state().calls.clone()
@@ -234,6 +240,9 @@ impl CoreApi for FakeCore {
 
     fn rows_since(&self, rev: Rev, max: usize) -> Option<SessionsChanged> {
         let state = self.state();
+        if rev > 0 && rev < state.forgotten {
+            return None;
+        }
         let mut sessions = state.newest_first();
         sessions.retain(|row| row.list_rev > rev);
         let removed = state.removed.iter().filter(|(at, _)| *at > rev);

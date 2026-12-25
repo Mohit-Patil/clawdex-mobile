@@ -60,6 +60,7 @@ pub struct Sync {
     follows: HashMap<SessionId, Follow>,
     answers: FuturesUnordered<BoxFuture<'static, Answer>>,
     seat: Seat,
+    lost: bool,
     /// Keeps the agents running.
     _connected: Guard,
 }
@@ -110,6 +111,7 @@ impl Sync {
             follows: HashMap::new(),
             answers: FuturesUnordered::new(),
             seat: edge.front.enter(client),
+            lost: false,
             _connected: edge.agents.client_connected(),
             edge,
         }
@@ -208,6 +210,12 @@ impl Sync {
         &self.seat
     }
 
+    /// Whether the app missed something that the core has forgotten. Only `hello` gives it a state
+    /// that is right.
+    pub fn is_lost(&self) -> bool {
+        self.lost
+    }
+
     /// Answers that the core owes.
     pub fn waiting(&self) -> usize {
         let questions = self.follows.values().map(|follow| follow.questions.len());
@@ -301,15 +309,17 @@ impl Sync {
     fn catch_up(&mut self, frames: &mut Frames) {
         let edge = self.edge.clone();
         self.changes = self.changes.resubscribe();
-        if let Some(changed) = edge.core.rows_since(self.list.rev(), usize::MAX) {
-            self.list.add(&changed);
+        match edge.core.rows_since(self.list.rev(), usize::MAX) {
+            Some(changed) => self.list.add(&changed),
+            None => self.lost = true,
         }
         self.list.set_agents(edge.agents.views());
         for id in mem::take(&mut self.requests) {
-            // The open ones come below.
-            let ended = edge.core.request(&id);
-            if let Some(request) = ended.filter(|it| it.state != RequestState::Open) {
-                self.request(request, frames);
+            match edge.core.request(&id) {
+                // It comes below.
+                Some(request) if request.state == RequestState::Open => {}
+                Some(request) => self.request(request, frames),
+                None => self.lost = true,
             }
         }
         for request in edge.core.open_requests(usize::MAX) {

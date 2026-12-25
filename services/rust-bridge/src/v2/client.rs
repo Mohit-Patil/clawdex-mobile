@@ -137,6 +137,12 @@ impl Client {
         })
     }
 
+    /// Whether the app has to connect again, because it missed something that is forgotten.
+    pub fn is_lost(&self) -> bool {
+        let sync = self.greeted.as_ref().map(|greeted| &greeted.sync);
+        sync.is_some_and(Sync::is_lost)
+    }
+
     /// The app did not answer a ping in time.
     pub fn silent(&self) {
         if let Some(greeted) = &self.greeted {

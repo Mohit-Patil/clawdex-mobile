@@ -65,6 +65,8 @@ pub struct State {
     pub list_rev: Rev,
     pub rows: Vec<SessionRow>,
     pub removed: Vec<(Rev, SessionId)>,
+    /// What went away up to this value of `list_rev` is not in `removed` any more.
+    pub forgotten: Rev,
     pub requests: Vec<Request>,
     sessions: HashMap<SessionId, Whole>,
     /// By item id.
@@ -82,6 +84,7 @@ impl State {
             list_rev: 0,
             rows: Vec::new(),
             removed: Vec::new(),
+            forgotten: 0,
             requests: Vec::new(),
             sessions: HashMap::new(),
             content: HashMap::new(),
@@ -249,6 +252,13 @@ impl State {
             Change::Agents(_) | Change::Bridge(_) | Change::Git { .. } | Change::GitStatus(_) => {}
         }
         change
+    }
+
+    pub fn forget(&mut self) {
+        self.removed.clear();
+        self.forgotten = self.list_rev;
+        self.requests
+            .retain(|request| request.state == RequestState::Open);
     }
 
     /// The oldest first.

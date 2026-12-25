@@ -239,7 +239,7 @@ impl World {
 
 #[tokio::test(start_paused = true)]
 async fn two_apps_that_come_and_go_and_fall_behind_end_up_right() {
-    let (mut breaks, mut floods) = (0, 0);
+    let (mut breaks, mut floods, mut lost) = (0, 0, 0);
     for seed in 0..60 {
         let mut dice = Dice(seed);
         let mut world = World::new();
@@ -250,6 +250,9 @@ async fn two_apps_that_come_and_go_and_fall_behind_end_up_right() {
             if dice.roll(60) == 0 {
                 flood(&world.core);
                 floods += 1;
+                if dice.roll(2) == 0 {
+                    world.core.forget();
+                }
             }
             for line in &mut lines {
                 let session = &world.sessions[dice.roll(3)].id;
@@ -271,10 +274,15 @@ async fn two_apps_that_come_and_go_and_fall_behind_end_up_right() {
         }
         world.hold = None;
         for line in &mut lines {
-            line.come_back();
-            line.run(PAUSE).await;
+            // The first one can end at once.
+            for _ in 0..2 {
+                line.come_back();
+                line.run(PAUSE).await;
+            }
             line.phone.check(&world.core);
+            lost += line.lost;
         }
     }
-    assert!(breaks > 100 && floods > 50, "{breaks} {floods}");
+    let enough = breaks > 100 && floods > 50 && lost > 10;
+    assert!(enough, "{breaks} {floods} {lost}");
 }

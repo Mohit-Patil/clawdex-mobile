@@ -30,6 +30,8 @@ struct Line {
     /// The frame behind which the connection breaks. What was written after it is lost.
     cut: usize,
     breaks: usize,
+    /// How often it had to connect again because it had missed something for good.
+    lost: usize,
 }
 
 impl Line {
@@ -41,6 +43,7 @@ impl Line {
             got: 0,
             cut: usize::MAX,
             breaks: 0,
+            lost: 0,
         }
     }
 
@@ -56,7 +59,7 @@ impl Line {
         }
     }
 
-    /// Carries frames until nothing happens for this long.
+    /// Carries frames until nothing happens for this long, or the connection ends.
     async fn run(&mut self, quiet: Duration) {
         loop {
             self.carry();
@@ -65,6 +68,10 @@ impl Line {
             };
             if timeout(quiet, client.work()).await.is_err() {
                 return;
+            }
+            if client.is_lost() {
+                self.client = None;
+                self.lost += 1;
             }
         }
     }
