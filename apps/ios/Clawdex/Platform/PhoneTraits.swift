@@ -14,12 +14,26 @@ enum PhoneTraits {
     }
 
     /// Text fields keep quotes and dashes as they are typed: commands and code break with typographic ones.
-    static func keepTypedPunctuation() {
+    /// Each field is told when typing begins. `appearance()` does not take these settings: the app would end.
+    @MainActor static func keepTypedPunctuation() {
         #if canImport(UIKit)
-        UITextView.appearance().smartQuotesType = .no
-        UITextView.appearance().smartDashesType = .no
-        UITextField.appearance().smartQuotesType = .no
-        UITextField.appearance().smartDashesType = .no
+        let center = NotificationCenter.default
+        center.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                guard let view = note.object as? UITextView, view.smartQuotesType != .no else { return }
+                view.smartQuotesType = .no
+                view.smartDashesType = .no
+                view.reloadInputViews()
+            }
+        }
+        center.addObserver(forName: UITextField.textDidBeginEditingNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                guard let field = note.object as? UITextField, field.smartQuotesType != .no else { return }
+                field.smartQuotesType = .no
+                field.smartDashesType = .no
+                field.reloadInputViews()
+            }
+        }
         #endif
     }
 }
