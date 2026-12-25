@@ -11,6 +11,7 @@ final class ScrollProbeTests: XCTestCase {
         var up = 0.0
         /// How much of the thread is below the view.
         var below = 0.0
+        var kept = ""
     }
     private static let file = NSTemporaryDirectory() + "scroll-probe.txt"
 
@@ -27,9 +28,9 @@ final class ScrollProbeTests: XCTestCase {
 
     private func place() throws -> Place {
         let parts = try XCTUnwrap(try? String(contentsOfFile: Self.file, encoding: .utf8), "the list wrote nothing").split(separator: " ")
-        XCTAssertEqual(parts.count, 6)
+        XCTAssertEqual(parts.count, 7)
         return try Place(row: String(parts[1]), y: XCTUnwrap(Double(parts[2])), height: XCTUnwrap(Double(parts[3])), up: XCTUnwrap(Double(parts[4])),
-                         below: XCTUnwrap(Double(parts[5])))
+                         below: XCTUnwrap(Double(parts[5])), kept: String(parts[6]))
     }
 
     /// Taps the button in its middle. When that does nothing, says what was tapped and whether a tap on its upper edge works: then
@@ -134,12 +135,12 @@ final class ScrollProbeTests: XCTestCase {
             // A row is lower on a wide screen: the same share of it is above the top. Only at its very end the list cannot go so far.
             let wanted = before.y / before.height * turned.height
             let isAtEnd = turned.below < 1 && turned.y > wanted
-            XCTAssertTrue(abs(turned.y - wanted) <= 1 || isAtEnd, "round \(round), turned: \(turned), wanted \(wanted)")
+            XCTAssertTrue(abs(turned.y - wanted) <= 1 || isAtEnd, "round \(round), turned: \(turned), wanted \(wanted), before: \(before)")
             if round == 1 { keepPicture("probe-turned") }
             XCUIDevice.shared.orientation = .portrait
             sleep(3)
             let after = try place()
-            XCTAssertEqual(after.row, before.row, "round \(round): another row is at the top after turning back")
+            XCTAssertEqual(after.row, before.row, "round \(round): another row is at the top after turning back: \(after), turned: \(turned), before: \(before)")
             XCTAssertEqual(after.y, before.y, accuracy: 1, "round \(round), turned back")
         }
     }
