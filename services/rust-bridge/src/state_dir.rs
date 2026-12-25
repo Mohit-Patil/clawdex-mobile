@@ -169,11 +169,10 @@ impl StateDir {
     }
 }
 
+/// The end of a line that is left at the start cannot be read, so it does no harm.
 fn drop_older_half(path: &Path) -> io::Result<()> {
     let bytes = fs::read(path)?;
-    let newer = &bytes[bytes.len() / 2..];
-    let line = newer.iter().position(|byte| *byte == b'\n');
-    replace_file(path, line.map_or(&[], |end| &newer[end + 1..]))
+    replace_file(path, &bytes[bytes.len() / 2..])
 }
 
 /// `None` when there is no file, or none that can be read.

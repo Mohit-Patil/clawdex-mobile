@@ -140,6 +140,22 @@ fn a_line_is_written_as_the_design_shows_it() {
 }
 
 #[test]
+fn the_first_item_of_a_turn_stays_its_anchor() {
+    let folder = tempfile::tempdir().unwrap();
+    let ledger = open(&folder, NOW);
+    ledger.start(&session(1), &turn("t_1", "m_1"), None);
+    for id in ["first", "second"] {
+        ledger.anchor(&session(1), "t_1", id);
+        ledger.agent_turn(&session(1), "t_1", id);
+    }
+    for ledger in [ledger, open(&folder, NOW)] {
+        let turn = ledger.turns(&session(1)).remove(0);
+        let first = Some("first".to_string());
+        assert_eq!((turn.anchor, turn.agent_turn), (first.clone(), first));
+    }
+}
+
+#[test]
 fn a_crash_at_any_byte_costs_the_last_line_only() {
     let folder = tempfile::tempdir().unwrap();
     let session = session(1);
@@ -164,6 +180,16 @@ fn a_crash_at_any_byte_costs_the_last_line_only() {
         let expected = ledger.turns(&session);
         assert_eq!(open(&folder, NOW).turns(&session), expected, "{length}");
     }
+}
+
+#[test]
+fn a_line_of_another_version_is_not_read() {
+    let folder = tempfile::tempdir().unwrap();
+    open(&folder, NOW).start(&session(1), &turn("t_1", "m_1"), None);
+    let mut lines = fs::read_to_string(file(&folder)).unwrap();
+    lines += "{\"v\":2,\"turnId\":\"t_1\",\"k\":\"answer\",\"requestId\":\"r_1\",\"at\":1}\n";
+    fs::write(file(&folder), lines).unwrap();
+    assert!(!open(&folder, NOW).turns(&session(1))[0].answered);
 }
 
 #[test]
