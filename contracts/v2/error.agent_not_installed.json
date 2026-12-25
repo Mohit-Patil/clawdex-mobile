@@ -15,7 +15,7 @@
         "action": {
           "kind": "command",
           "label": "Install OpenCode",
-          "command": "npm i -g opencode-ai"
+          "command": "curl -fsSL https://opencode.ai/install | bash"
         }
       }
     }

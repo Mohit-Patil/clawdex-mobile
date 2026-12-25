@@ -125,9 +125,12 @@ pub struct ErrorData {
     pub cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// The folder that paths must stay in.
+    /// The folder that paths must stay in, or the project that an untrusted folder belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// The settings that were found in an untrusted folder, relative to `root`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     /// The commands the operator allows.
@@ -180,6 +183,7 @@ impl ErrorData {
             cwd: None,
             path: None,
             root: None,
+            files: None,
             command: None,
             allowed: None,
             limit: None,
@@ -192,7 +196,8 @@ words! { "snake_case";
     /// The words of `error.data.code`, `Turn.error.code` and `Agent.problem.code`. The last five
     /// appear only in turns.
     ErrorCode {
-        MethodNotFound, InvalidParams, HelloRequired, ProtocolUnsupported, NotFound, SessionGone,
+        MethodNotFound, InvalidParams, HelloRequired, ProtocolUnsupported, NotFound,
+        FolderUntrusted, SessionGone,
         AgentNotInstalled, AgentUnsupportedVersion, AgentAdapterMissing, AgentDisabled,
         AgentSignedOut, AgentCrashed, AgentUnresponsive, AgentError, QuotaExceeded,
         SessionOpenElsewhere, SessionActiveElsewhere, OptionRejected, OptionUnknown, InvalidAnswer,
