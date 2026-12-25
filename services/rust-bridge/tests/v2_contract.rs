@@ -43,7 +43,9 @@ impl Line {
         let folder = tempfile::tempdir().unwrap();
         let home = folder.path().join("work");
         fs::create_dir_all(home.join("app/packages/api")).unwrap();
-        let home = home.canonicalize().unwrap();
+        let home = PathBuf::from(as_in_the_examples(
+            home.canonicalize().unwrap().to_str().unwrap(),
+        ));
         let core = FakeCore::new(examples);
         let edge = edge_in(&core, hello, folder.path());
         // The recording and the picture of the examples.
@@ -136,10 +138,24 @@ impl Line {
     }
 }
 
+/// `C:/work` for what Windows calls `\\?\C:\work`. An app may write it so, and the paths of the
+/// examples can be put behind it.
+fn as_in_the_examples(path: &str) -> String {
+    match cfg!(windows) {
+        true => path.trim_start_matches(r"\\?\").replace('\\', "/"),
+        false => path.to_string(),
+    }
+}
+
 /// In every text of a frame.
 fn replace(json: &mut Value, old: &str, new: &str) {
     match json {
-        Value::String(text) => *text = text.replace(old, new),
+        Value::String(text) => {
+            // The bridge writes a path as its system does.
+            let same = as_in_the_examples(text);
+            let has_path = same.contains(old);
+            *text = if has_path { &same } else { &*text }.replace(old, new);
+        }
         Value::Array(values) => values.iter_mut().for_each(|value| replace(value, old, new)),
         Value::Object(fields) => {
             let values = fields.values_mut();

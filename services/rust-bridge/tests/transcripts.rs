@@ -259,7 +259,11 @@ fn check(name: &str) {
     for (at, played) in golden.sessions.iter().enumerate() {
         let session = play(&golden.agent, played, &lines);
         let shown = shown["sessions"][at].as_object_mut().unwrap();
-        shown.extend(session.shown());
+        // The folder of the uploads has a name of Unix, and the bridge puts names behind it as its
+        // system does.
+        let texts = json!(session.shown()).to_string();
+        let texts = texts.replace(r"/uploads\\", "/uploads/");
+        shown.extend(serde_json::from_str::<Map<String, Value>>(&texts).unwrap());
         session.app.check(&session.timeline);
     }
     if shown == expected {

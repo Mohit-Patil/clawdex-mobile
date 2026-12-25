@@ -1,6 +1,8 @@
 //! What the agent writes and thinks, and what a person writes in another client (section 7.2).
 
-use super::{facts::PROVIDER_ERROR, message_item, string, NoTurn, Step, StoreBlob};
+use super::{
+    edits::with_slashes, facts::PROVIDER_ERROR, message_item, string, NoTurn, Step, StoreBlob,
+};
 use crate::core::model::{
     Item, ItemBody, ItemStatus, NoticeLevel, ShownBlock, UserBody, UserIntent, UserOrigin,
 };
@@ -225,13 +227,8 @@ impl Step<'_> {
 
 /// A path as the target of a Markdown link.
 fn link_target(path: &Path) -> String {
-    let path = path.display().to_string();
-    // A backslash would be read as an escape. Windows takes both.
-    let path = if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path
-    };
+    // A backslash would be read as an escape.
+    let path = with_slashes(path);
     match path.contains([' ', '(', ')']) {
         true => format!("<{path}>"),
         false => path,

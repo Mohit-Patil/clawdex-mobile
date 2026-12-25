@@ -230,12 +230,22 @@ fn count(patch: &str) -> (u64, u64) {
     })
 }
 
-/// A path as the person knows it: from the session's folder on when it lies in it.
+/// A path as the person knows it: from the session's folder on when it lies in it, and then with `/`
+/// on every system.
 pub(super) fn relative(cwd: &Path, path: &str) -> String {
     let inside = Path::new(path).strip_prefix(cwd);
     match inside {
-        Ok(inside) => inside.display().to_string(),
+        Ok(inside) => with_slashes(inside),
         Err(_) => path.to_string(),
+    }
+}
+
+/// Windows takes both `\` and `/`.
+pub(super) fn with_slashes(path: &Path) -> String {
+    let path = path.display().to_string();
+    match cfg!(windows) {
+        true => path.replace('\\', "/"),
+        false => path,
     }
 }
 
