@@ -244,6 +244,14 @@ fn a_client_that_was_away_gets_what_changed_or_the_whole_list() {
     assert_eq!((whole.sessions.len(), whole.removed.len()), (9, 0));
     assert_eq!(index.rows_since(0, 8), None);
 
+    // One is back.
+    index.listed(
+        &agent(),
+        (0..10).map(|number| listed(number, NOW)).collect(),
+    );
+    let changed = index.rows_since(10, 2).unwrap();
+    assert_eq!((numbers(&changed), changed.removed), (vec![11, 13], vec![]));
+
     // More went away than the bridge remembers.
     let many = (10..KEEP_REMOVED + 11).map(|number| listed(number, NOW));
     index.listed(&agent(), many.collect());

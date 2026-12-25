@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    core::model::{DeltaField, SessionEvent, SessionEvents},
+    core::model::{DeltaField, QueueItem, SessionEvent, SessionEvents},
     testing::frames,
 };
 use std::path::Path;
@@ -242,6 +242,83 @@ fn a_step_tells_the_row_then_the_session_then_the_requests() {
 }
 
 #[test]
+fn a_row_counts_what_is_open_and_what_waits_in_its_own_session() {
+    let bridge = Computer::new().start();
+    let index = &bridge.index;
+    index.listed(&agent(), vec![listed(1, NOW), listed(2, NOW)]);
+    let example = request("", NOW, RequestState::Open);
+    for number in [1, 2] {
+        let mut loaded = timeline(index, &id(number));
+        loaded.put_item(request_item(&Request {
+            id: format!("r_{number}"),
+            session_id: Some(id(number)),
+            ..example.clone()
+        }));
+        let waits = |number| QueueItem {
+            id: format!("q_{number}"),
+            turn_id: format!("t_{number}"),
+            message_id: None,
+            content: Vec::new(),
+            created_at: NOW,
+        };
+        loaded.session_mut().queue.items = (0..number).map(waits).collect();
+        index.commit(&mut loaded);
+        let row = index.row(&id(number)).unwrap();
+        assert_eq!((row.open.approvals, row.queued), (1, number as u64));
+        assert!(row.unread, "it deserves attention");
+    }
+}
+
+#[test]
+fn a_row_says_since_when_its_session_works_or_has_failed() {
+    let bridge = Computer::new().start();
+    let index = &bridge.index;
+    index.listed(&agent(), vec![listed(1, NOW)]);
+    let mut loaded = timeline(index, &id(1));
+    let mut step = |turns: Vec<Turn>| {
+        turns.into_iter().for_each(|turn| loaded.put_turn(turn));
+        index.commit(&mut loaded);
+        let row = index.row(&id(1)).unwrap();
+        (row.phase, row.phase_at, row.active_turn_started_at)
+    };
+    let end = |turn: Turn, state, ended_at| Turn {
+        state,
+        ended_at: Some(ended_at),
+        ..turn
+    };
+    let (first, second) = (turn("t_1", NOW + 1), turn("t_2", NOW + 3));
+    let working = |since| (Phase::Working, since, Some(since));
+    assert_eq!(step(vec![first.clone()]), working(NOW + 1));
+    // A message waited, so the next turn starts in the same step.
+    let done = end(first, TurnState::Completed, NOW + 2);
+    assert_eq!(step(vec![done, second.clone()]), working(NOW + 3));
+    let failed = end(second, TurnState::Failed, NOW + 4);
+    assert_eq!(step(vec![failed]), (Phase::Failed, NOW + 4, None));
+}
+
+#[test]
+fn of_too_many_requests_the_oldest_that_ended_is_forgotten() {
+    let bridge = Computer::new().start();
+    let index = &bridge.index;
+    index.listed(&agent(), vec![listed(1, NOW)]);
+    let mut loaded = timeline(index, &id(1));
+    let open = request("a", NOW, RequestState::Open);
+    let ended = request("", NOW, RequestState::Answered);
+    loaded.put_item(request_item(&open));
+    for number in 1..=KEEP_REQUESTS {
+        loaded.put_item(request_item(&Request {
+            id: format!("r_{number:04}"),
+            ..ended.clone()
+        }));
+    }
+    index.commit(&mut loaded);
+    assert_eq!(index.open_requests(), [open]);
+    let is_known = |id| index.request(id).is_some();
+    let known = ["r_0001", "r_0002", "r_2000"].map(is_known);
+    assert_eq!(known, [false, true, true]);
+}
+
+#[test]
 fn a_step_that_changes_nothing_in_the_row_tells_the_list_nothing() {
     let mut bridge = Computer::new().start();
     bridge.index.listed(&agent(), vec![listed(1, NOW)]);
@@ -288,4 +365,31 @@ fn a_session_that_is_loaded_again_counts_on() {
     index.remove(&id(1));
     index.listed(&agent(), vec![listed(1, NOW), listed(2, NOW)]);
     assert!(timeline(index, &id(1)).rev() > held);
+}
+
+#[test]
+fn a_session_that_is_loaded_and_not_read_yet_keeps_what_the_list_said() {
+    let bridge = Computer::new().start();
+    let index = &bridge.index;
+    index.listed(&agent(), vec![listed(1, NOW)]);
+    let mut loaded = timeline(index, &id(1));
+    loaded.put_turn(Turn {
+        state: TurnState::Failed,
+        ended_at: Some(NOW + 9),
+        ..turn("t_1", NOW)
+    });
+    loaded.put_item(item("a", "t_1", ItemBody::Assistant, "I tried."));
+    index.commit(&mut loaded);
+    let before = index.row(&id(1)).unwrap();
+    assert_eq!(before.preview, "I tried.");
+
+    let mut loaded = timeline(index, &id(1));
+    loaded.session_mut().row.lock = Lock::Here;
+    index.commit(&mut loaded);
+    let row = index.row(&id(1)).unwrap();
+    assert_eq!((row.lock, row.phase), (Lock::Here, Phase::Failed));
+    assert_eq!(
+        (row.preview, row.last_turn),
+        (before.preview, before.last_turn)
+    );
 }

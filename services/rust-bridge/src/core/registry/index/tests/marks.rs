@@ -72,6 +72,13 @@ fn a_state_folder_that_is_broken_or_gone_still_gives_a_list() {
     files.extend(turns.map(|file| file.unwrap().path()));
     assert!(files.len() > 1);
 
+    // Without the marks nobody knows what the person has seen, so nothing is news.
+    fs::write(&files[0], "").unwrap();
+    let bridge = computer.start();
+    bridge.index.listed(&agent(), vec![listed(1, NOW)]);
+    let row = bridge.index.row(&id(1)).unwrap();
+    assert_eq!((row.last_turn.is_some(), row.unread), (true, false));
+
     for damage in [
         "",
         "{\"version\":1,\"sessions\":",
