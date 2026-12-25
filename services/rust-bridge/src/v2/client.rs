@@ -15,7 +15,7 @@ use crate::{
             ProtocolRange, SessionParams,
         },
     },
-    json_util::cut_utf8,
+    cut,
     services::{bug, http::invalid},
 };
 use futures_util::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
@@ -167,7 +167,7 @@ impl Client {
             let message = format!("client.deviceId has at most {NAME_BYTES} bytes.");
             return Err(invalid("client.deviceId", message));
         }
-        let name = cut_utf8(&hello.client.name, NAME_BYTES);
+        let name = cut::raw_start(&hello.client.name, NAME_BYTES);
         hello.client.name = name.to_string();
         let greeted = self.greeted.get_or_insert_with(|| Greeted {
             sync: Sync::new(self.edge.clone(), &hello.client),

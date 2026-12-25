@@ -30,6 +30,8 @@ use tokio_tungstenite::{
 mod budgets;
 #[path = "edges/dev_bridge.rs"]
 mod dev_bridge;
+#[path = "edges/drills.rs"]
+mod drills;
 #[path = "edges/new_apps.rs"]
 mod new_apps;
 #[path = "edges/script.rs"]
@@ -109,7 +111,8 @@ impl Computer {
         self.program(program, &start);
     }
 
-    async fn start(&mut self) {
+    /// The bridge, as `start` starts it.
+    fn command(&self) -> Command {
         let path = env::var("PATH").unwrap_or_default();
         let path = format!("{}:{path}", self.folder.path().display());
         let mut command = Command::new(env!("CARGO_BIN_EXE_codex-rust-bridge"));
@@ -118,7 +121,6 @@ impl Computer {
             .env_clear()
             .env("PATH", path)
             .env("HOME", self.folder.path())
-            .env("CLAWDEX_NEW_CORE", "1")
             .env("CLAWDEX_NODE_BIN", self.path("node"))
             .env("CODEX_CLI_BIN", self.path("codex"))
             .env("OPENCODE_CLI_BIN", self.path("opencode"))
@@ -131,6 +133,14 @@ impl Computer {
             .stdout(Stdio::piped())
             .stderr(fs::File::create(self.path("errors")).unwrap())
             .kill_on_drop(true);
+        command
+    }
+
+    async fn start(&mut self) {
+        self.start_as(self.command()).await;
+    }
+
+    async fn start_as(&mut self, mut command: Command) {
         let mut bridge = command.spawn().unwrap();
         let mut lines = BufReader::new(bridge.stdout.take().unwrap()).lines();
         self.address = loop {

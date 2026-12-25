@@ -4,13 +4,21 @@ use crate::{
         hub::Change,
         model::{HelloParams, HelloResult, SessionsChanged},
     },
+    server::ws_legacy::{BridgeDeviceConnection, ClientConnectionMetadata},
     services::testing::{example, Folder, Server},
     state_dir::StateDir,
-    testing::{edge, frames, result, FakeCore},
-    tests::build_test_state,
+    testing::{edge, frames, old_edge, result, FakeCore},
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use futures_util::{SinkExt, StreamExt};
 use reqwest::{RequestBuilder, Response as Answer};
-use tokio_tungstenite::tungstenite::{Error, Message as Frame};
+use serde_json::{json, Value};
+use std::{fs, path::PathBuf, time::Duration};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{client::IntoClientRequest, Error, Message as Frame},
+};
 
 /// A bridge as its new apps see it. It may only use its folder.
 struct Bridge {
@@ -34,7 +42,7 @@ impl Bridge {
             token: token.map(str::to_string),
             paths: folder.rules(false),
             uploads: Uploads::new(&folder.at(""), state),
-            sockets: Some(Sockets::new(edge(&core, "hello"))),
+            sockets: Sockets::new(edge(&core, "hello")),
         };
         let ending = Arc::new(AtomicBool::new(false));
         let router = apps
@@ -91,6 +99,17 @@ async fn status_and_body(request: RequestBuilder) -> (u16, Value) {
 /// Null when the body is not JSON.
 async fn body(answer: Answer) -> Value {
     answer.json().await.unwrap_or_default()
+}
+
+/// What the shipped apps reach of a bridge that works in `folder`.
+async fn old_apps(core: &FakeCore, folder: &Folder) -> (Server, Arc<legacy::Edge>) {
+    let edge = old_edge(core, &folder.at("")).await;
+    let apps = OldApps {
+        config: Arc::new(BridgeConfig::for_tests()),
+        paths: folder.rules(false),
+        edge: edge.clone(),
+    };
+    (Server::start(apps.router()).await, edge)
 }
 
 /// Every path of the new apps, two that do not exist, and the ways to ask for them.
@@ -258,13 +277,7 @@ async fn the_folder_of_a_session_is_open_to_its_apps() {
     let bridge = Bridge::start().await;
     let elsewhere = Folder::new();
     let path = elsewhere.write("src/a.png", b"\x89PNG\r\n\x1a\n");
-    let state = AppState {
-        paths: bridge.folder.rules(false),
-        sockets: Some(Sockets::new(edge(&bridge.core, "hello"))),
-        ..(*build_test_state().await).clone()
-    };
-    let shipped = Router::new().route("/local-image", get(local_image_handler));
-    let shipped = Server::start(shipped.with_state(Arc::new(state))).await;
+    let (shipped, _) = old_apps(&bridge.core, &bridge.folder).await;
     let image = || {
         let request = shipped.request("GET", "/local-image");
         let path = [("path", path.to_str().unwrap())];
@@ -325,7 +338,7 @@ async fn everybody_may_ask_whether_a_bridge_is_here() {
     let uptime = body["uptimeSec"].as_u64().unwrap();
     assert!((90..120).contains(&uptime), "{uptime}");
     let at = body["at"].as_str().unwrap();
-    assert!(at.parse::<chrono::DateTime<Utc>>().is_ok(), "{at}");
+    assert!(at.parse::<chrono::DateTime<chrono::Utc>>().is_ok(), "{at}");
     for field in ["uptimeSec", "at"] {
         body[field] = shown[field].clone();
     }
@@ -336,18 +349,13 @@ async fn everybody_may_ask_whether_a_bridge_is_here() {
 #[tokio::test]
 async fn the_status_names_the_connected_apps_and_the_agents() {
     let core = FakeCore::new(&[]);
-    let edge = edge(&core, "hello");
-    let state = AppState {
-        sockets: Some(Sockets::new(edge.clone())),
-        ..(*build_test_state().await).clone()
-    };
-    let (frames_out, _app) = mpsc::channel(1);
-    state.hub.add_client(frames_out).await;
+    let folder = Folder::new();
+    let (server, edge) = old_apps(&core, &folder).await;
+    let device = BridgeDeviceConnection::new(ClientConnectionMetadata::default());
+    let _shipped = legacy::App::new(edge.clone(), device);
     let hello = frames("hello.request")[0]["params"].clone();
     let app = serde_json::from_value::<HelloParams>(hello).unwrap().client;
-    let _seat = edge.front.enter(&app);
-    let router = Router::new().route("/status", get(status_handler));
-    let server = Server::start(router.with_state(Arc::new(state))).await;
+    let _seat = edge.services.front.enter(&app);
 
     let request = server.request("GET", "/status");
     let refused = example("http.unauthorized")["response"]["body"].take();
@@ -377,4 +385,33 @@ async fn the_status_names_the_connected_apps_and_the_agents() {
     });
     assert_eq!(body["agents"], agents.collect::<Value>());
     assert!(known.agents.iter().any(|agent| agent.problem.is_some()));
+}
+
+#[tokio::test]
+async fn a_shipped_app_can_attach_20_mib() {
+    let folder = Folder::new();
+    let (server, _) = old_apps(&FakeCore::new(&[]), &folder).await;
+    let url = server.url("/rpc").replace("http", "ws");
+    let mut request = url.into_client_request().unwrap();
+    let token = "Bearer secret-token".parse().unwrap();
+    request.headers_mut().insert("Authorization", token);
+    let (mut app, _) = connect_async(request).await.unwrap();
+
+    let file = vec![7; 20 * 1024 * 1024];
+    let call = json!({
+        "id": 1,
+        "method": "bridge/attachments/upload",
+        "params": { "dataBase64": STANDARD.encode(&file) },
+    });
+    app.send(Frame::text(call.to_string())).await.unwrap();
+    let answer = loop {
+        let message = app.next().await.unwrap().unwrap().into_text().unwrap();
+        let message: Value = serde_json::from_str(&message).unwrap();
+        // The bridge also tells the app about itself.
+        if message["id"] == 1 {
+            break message;
+        }
+    };
+    let path = answer["result"]["path"].as_str().unwrap();
+    assert!(fs::read(path).unwrap() == file);
 }

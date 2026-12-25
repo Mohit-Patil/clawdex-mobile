@@ -1,7 +1,6 @@
 //! What a timeline holds of an item, and what the item shows of it.
 
 use super::{
-    cut,
     limits::{self, LIST_BYTES},
     tool, INLINE_TEXT_BYTES, INPUT_BYTES, KEEP_BYTES, OUTPUT_TAIL_BYTES,
 };
@@ -9,6 +8,7 @@ use crate::core::{
     hub::{OUTPUT_HEAD_BYTES, PATCH_BYTES},
     model::{FileChange, Item, ItemBody, ToolKind, ToolOutput},
 };
+use crate::cut;
 use std::mem;
 
 /// The patch of one file of an edit.

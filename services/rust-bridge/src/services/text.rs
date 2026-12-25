@@ -1,5 +1,6 @@
 //! Cuts text and lists so that an answer fits one frame. A cut never splits a character.
 
+use crate::cut::{self, encoded_len};
 use serde::Serialize;
 
 /// What an answer may take of a frame of 262,144 bytes. The rest is for its other fields.
@@ -7,33 +8,20 @@ pub(super) const ROOM: usize = 240 * 1024;
 
 /// The start of `text`: at most `bytes`, and at most `room` when it is written as JSON.
 pub(super) fn first_part(text: &str, bytes: usize, room: usize) -> &str {
-    &text[..fitting(text.chars(), bytes, room)]
+    cut::start(cut::raw_start(text, bytes), room)
 }
 
 /// The end of `text`, with the same bounds.
 pub(super) fn last_part(text: &str, bytes: usize, room: usize) -> &str {
-    &text[text.len() - fitting(text.chars().rev(), bytes, room)..]
-}
-
-/// How many bytes of `chars` are within both bounds.
-fn fitting(chars: impl Iterator<Item = char>, bytes: usize, room: usize) -> usize {
-    let (mut taken, mut size) = (0, 0);
-    for char in chars {
-        size += json_size(char);
-        if taken + char.len_utf8() > bytes || size > room {
-            break;
-        }
-        taken += char.len_utf8();
-    }
-    taken
+    cut::end(cut::raw_end(text, bytes), room)
 }
 
 /// The ends of the two outputs of a program, at most `bytes` of each. Both together fit `room`;
 /// what one of them does not need is left to the other.
 pub(super) fn last_parts(stdout: &str, stderr: &str, bytes: usize, room: usize) -> [String; 2] {
     let stdout = last_part(stdout, bytes, room);
-    let stderr = last_part(stderr, bytes, (room / 2).max(room - written(stdout)));
-    let stdout = last_part(stdout, bytes, room - written(stderr));
+    let stderr = last_part(stderr, bytes, (room / 2).max(room - encoded_len(stdout)));
+    let stdout = last_part(stdout, bytes, room - encoded_len(stderr));
     [stdout.to_string(), stderr.to_string()]
 }
 
@@ -47,30 +35,9 @@ pub(super) fn first_items<T: Serialize>(items: impl IntoIterator<Item = T>) -> V
     items.into_iter().take_while(fits).collect()
 }
 
-/// The size of `text` in JSON.
-pub(super) fn written(text: &str) -> usize {
-    text.chars().map(json_size).sum()
-}
-
-fn json_size(char: char) -> usize {
-    match char {
-        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
-        '\0'..='\u{1f}' => 6,
-        _ => char.len_utf8(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_size_of_a_character_is_what_serde_writes() {
-        for char in ('\0'..='\u{ff}').chain(['\u{2028}', '\u{fffd}', '\u{1f600}']) {
-            let written = serde_json::to_string(&char.to_string()).unwrap();
-            assert_eq!(json_size(char), written.len() - 2, "{char:?}");
-        }
-    }
 
     #[test]
     fn a_cut_never_splits_a_character() {

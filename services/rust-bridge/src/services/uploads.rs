@@ -11,7 +11,7 @@ use crate::{
         error::{CoreError, Result},
         model::{ErrorCode, Ms, Upload, UploadKind},
     },
-    json_util::cut_utf8,
+    cut,
     state_dir::{StateDir, StateFile},
 };
 use axum::{
@@ -392,7 +392,7 @@ pub(crate) fn safe_name(name: &str, mime: &str) -> String {
         Some(dot) if name.len() - dot <= 16 => name.split_at(dot),
         _ => (name, extension(mime)),
     };
-    format!("{}{end}", cut_utf8(stem, NAME_BYTES - end.len()))
+    format!("{}{end}", cut::raw_start(stem, NAME_BYTES - end.len()))
 }
 
 fn extension(mime: &str) -> &'static str {

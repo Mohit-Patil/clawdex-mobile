@@ -14,13 +14,15 @@ use crate::{
             GitRestored, GitStaged, GitStagedAll, GitUnstaged, GitUnstagedAll, Ms,
         },
     },
+    legacy::protocol::{
+        GitCloneResponse, GitDiffResponse, GitHistoryCommit, GitHistoryResponse, GitStatusResponse,
+        GitSwitchResponse,
+    },
     paths::PathRules,
     services::{
         legacy::{self, folder},
         program::Keep,
     },
-    GitCloneResponse, GitDiffResponse, GitHistoryCommit, GitHistoryResponse, GitStatusResponse,
-    GitSwitchResponse,
 };
 use chrono::{DateTime, SecondsFormat};
 use std::path::Path;
@@ -261,7 +263,7 @@ fn iso(time: Ms) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::BridgeError;
+    use crate::error::BridgeError;
     use serde::Serialize;
     use serde_json::{json, Value};
     use std::{fs, path::PathBuf, process::Command, time::SystemTime};

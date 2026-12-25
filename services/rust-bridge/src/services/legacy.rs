@@ -4,7 +4,7 @@
 use super::program::Output;
 use crate::{
     core::{error::CoreError, model::ErrorCode},
-    BridgeError,
+    error::BridgeError,
 };
 
 pub(super) type Result<T> = std::result::Result<T, BridgeError>;

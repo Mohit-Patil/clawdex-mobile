@@ -1,7 +1,10 @@
 //! The settings of the bridge: environment variables, which the start script takes from
 //! `.env.secure`.
 
-use crate::*;
+use crate::paths::normalize_path;
+use axum::http::HeaderMap;
+use reqwest::Url;
+use std::{collections::HashSet, env, path::PathBuf};
 
 #[derive(Clone)]
 pub(crate) struct BridgeConfig {
@@ -11,15 +14,6 @@ pub(crate) struct BridgeConfig {
     pub(crate) connect_url: Option<String>,
     pub(crate) preview_connect_url: Option<String>,
     pub(crate) workdir: PathBuf,
-    pub(crate) cli_bin: String,
-    pub(crate) opencode_cli_bin: String,
-    pub(crate) cursor_app_server_bin: String,
-    pub(crate) active_engine: BridgeRuntimeEngine,
-    pub(crate) enabled_engines: Vec<BridgeRuntimeEngine>,
-    pub(crate) opencode_host: String,
-    pub(crate) opencode_port: u16,
-    pub(crate) opencode_server_username: String,
-    pub(crate) opencode_server_password: Option<String>,
     pub(crate) auth_token: Option<String>,
     pub(crate) auth_enabled: bool,
     pub(crate) allow_insecure_no_auth: bool,
@@ -41,15 +35,6 @@ impl BridgeConfig {
             connect_url: None,
             preview_connect_url: None,
             workdir: PathBuf::from("/tmp/workdir"),
-            cli_bin: "codex".to_string(),
-            opencode_cli_bin: "opencode".to_string(),
-            cursor_app_server_bin: "cursor-app-server".to_string(),
-            active_engine: BridgeRuntimeEngine::Codex,
-            enabled_engines: vec![BridgeRuntimeEngine::Codex],
-            opencode_host: "127.0.0.1".to_string(),
-            opencode_port: 4090,
-            opencode_server_username: "opencode".to_string(),
-            opencode_server_password: Some("secret-token".to_string()),
             auth_token: Some("secret-token".to_string()),
             auth_enabled: true,
             allow_insecure_no_auth: false,
@@ -126,8 +111,6 @@ impl BridgeConfig {
         }
 
         let or = |name: &str, default: &str| set(name).unwrap_or_else(|| default.to_string());
-        let (active_engine, enabled_engines) =
-            engines(set("BRIDGE_ACTIVE_ENGINE"), set("BRIDGE_ENABLED_ENGINES"));
         Ok(Self {
             host: or("BRIDGE_HOST", "127.0.0.1"),
             port,
@@ -135,18 +118,6 @@ impl BridgeConfig {
             connect_url: url("BRIDGE_CONNECT_URL")?,
             preview_connect_url: url("BRIDGE_PREVIEW_CONNECT_URL")?,
             workdir: resolve_bridge_workdir(workdir)?,
-            cli_bin: or("CODEX_CLI_BIN", "codex"),
-            opencode_cli_bin: or("OPENCODE_CLI_BIN", "opencode"),
-            cursor_app_server_bin: or("CURSOR_APP_SERVER_BIN", "cursor-app-server"),
-            active_engine,
-            enabled_engines,
-            opencode_host: or("BRIDGE_OPENCODE_HOST", "127.0.0.1"),
-            opencode_port: port_of("BRIDGE_OPENCODE_PORT", 4090),
-            opencode_server_username: set("BRIDGE_OPENCODE_SERVER_USERNAME")
-                .unwrap_or_else(|| or("OPENCODE_SERVER_USERNAME", "opencode")),
-            opencode_server_password: set("BRIDGE_OPENCODE_SERVER_PASSWORD")
-                .or_else(|| set("OPENCODE_SERVER_PASSWORD"))
-                .or_else(|| auth_token.clone()),
             auth_enabled: auth_token.is_some(),
             auth_token,
             allow_insecure_no_auth,
@@ -273,83 +244,10 @@ pub(crate) fn constant_time_eq(left: &str, right: &str) -> bool {
     diff == 0
 }
 
-/// The engine that is meant when nobody names one, and the ones that are on. `agents::catalog` reads
-/// the same settings, with the same rules, for the agents that take their place.
-fn engines(
-    active: Option<String>,
-    enabled: Option<String>,
-) -> (BridgeRuntimeEngine, Vec<BridgeRuntimeEngine>) {
-    use BridgeRuntimeEngine::{Codex, Cursor, Opencode};
-    let wanted = active.and_then(|name| {
-        let engine = parse_bridge_runtime_engine(&name);
-        if engine.is_none() {
-            eprintln!("BRIDGE_ACTIVE_ENGINE={name} is no engine of this bridge");
-        }
-        engine
-    });
-    let on = match enabled {
-        None => legacy_default_enabled_engines(wanted.unwrap_or(Codex)),
-        Some(list) => parse_enabled_bridge_engines_csv(&list).unwrap_or_else(|error| {
-            // The list was meant as a limit, so it does not turn on every engine.
-            eprintln!("{error}. Only codex is on");
-            vec![Codex]
-        }),
-    };
-    let first = [Codex, Opencode, Cursor]
-        .into_iter()
-        .find(|it| on.contains(it));
-    let active = wanted.filter(|it| on.contains(it)).or(first);
-    (active.unwrap_or(Codex), on)
-}
-
-pub(crate) fn parse_enabled_bridge_engines_csv(
-    raw: &str,
-) -> Result<Vec<BridgeRuntimeEngine>, String> {
-    let mut parsed = Vec::new();
-    let mut seen = HashSet::new();
-    for entry in raw.split(',') {
-        let normalized = entry.trim().to_ascii_lowercase();
-        if normalized.is_empty() {
-            continue;
-        }
-        let Some(engine) = parse_bridge_runtime_engine(&normalized) else {
-            continue;
-        };
-        if seen.insert(engine) {
-            parsed.push(engine);
-        }
-    }
-
-    if parsed.is_empty() {
-        return Err(
-            "BRIDGE_ENABLED_ENGINES must include one or more of: codex, opencode, cursor"
-                .to_string(),
-        );
-    }
-
-    Ok(parsed)
-}
-
-pub(crate) fn legacy_default_enabled_engines(
-    requested_active_engine: BridgeRuntimeEngine,
-) -> Vec<BridgeRuntimeEngine> {
-    match requested_active_engine {
-        BridgeRuntimeEngine::Codex => {
-            vec![BridgeRuntimeEngine::Codex, BridgeRuntimeEngine::Opencode]
-        }
-        BridgeRuntimeEngine::Opencode => {
-            vec![BridgeRuntimeEngine::Opencode, BridgeRuntimeEngine::Codex]
-        }
-        BridgeRuntimeEngine::Cursor => {
-            vec![BridgeRuntimeEngine::Cursor, BridgeRuntimeEngine::Codex]
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use BridgeRuntimeEngine::{Codex, Cursor, Opencode};
+    use std::collections::HashMap;
 
     /// Reads a file of settings that has a token and a folder, unless `lines` say otherwise.
     fn read(lines: &str) -> Result<BridgeConfig, String> {
@@ -366,43 +264,6 @@ mod tests {
         match read(lines) {
             Ok(_) => panic!("{lines} is accepted"),
             Err(error) => error,
-        }
-    }
-
-    #[test]
-    fn the_engines_of_an_older_install_stay_on() {
-        for (lines, active, enabled) in [
-            ("", Codex, vec![Codex, Opencode]),
-            (
-                "BRIDGE_ENABLED_ENGINES=codex,opencode",
-                Codex,
-                vec![Codex, Opencode],
-            ),
-            (
-                "BRIDGE_ENABLED_ENGINES=opencode,codex\nBRIDGE_ACTIVE_ENGINE=opencode",
-                Opencode,
-                vec![Opencode, Codex],
-            ),
-            (
-                "BRIDGE_ENABLED_ENGINES=cursor,codex",
-                Codex,
-                vec![Cursor, Codex],
-            ),
-            ("BRIDGE_ENABLED_ENGINES=cursor", Cursor, vec![Cursor]),
-            (
-                "BRIDGE_ENABLED_ENGINES=cursor\nBRIDGE_ACTIVE_ENGINE=codex",
-                Cursor,
-                vec![Cursor],
-            ),
-            // A list that names nothing the bridge has is still a limit.
-            ("BRIDGE_ENABLED_ENGINES=pi", Codex, vec![Codex]),
-            ("BRIDGE_ENABLED_ENGINES=", Codex, vec![Codex, Opencode]),
-            // An agent that only the new catalogue knows.
-            ("BRIDGE_ACTIVE_ENGINE=claude", Codex, vec![Codex, Opencode]),
-        ] {
-            let config = read(lines).unwrap();
-            assert_eq!(config.active_engine, active, "{lines}");
-            assert_eq!(config.enabled_engines, enabled, "{lines}");
         }
     }
 
@@ -495,5 +356,39 @@ mod tests {
             let error = refused(lines);
             assert!(error.contains(sentence), "{lines}: {error}");
         }
+    }
+
+    #[test]
+    fn bridge_config_authorization_validates_header_and_query_token_paths() {
+        let base = BridgeConfig::for_tests();
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            "bearer secret-token".parse().expect("header value"),
+        );
+        assert!(base.is_authorized_with_bridge_token(&headers, None));
+        assert!(!base.is_authorized_with_bridge_token(&HeaderMap::new(), Some("secret-token")));
+        assert!(!base.is_authorized_with_bridge_token(&HeaderMap::new(), Some("secret-tok3n")));
+
+        let mut query_allowed = base.clone();
+        query_allowed.allow_query_token_auth = true;
+        assert!(
+            query_allowed.is_authorized_with_bridge_token(&HeaderMap::new(), Some("secret-token"))
+        );
+        assert!(query_allowed
+            .is_authorized_with_bridge_token(&HeaderMap::new(), Some("  secret-token  ")));
+
+        let mut auth_disabled = base;
+        auth_disabled.auth_enabled = false;
+        auth_disabled.auth_token = None;
+        assert!(!auth_disabled.is_authorized_with_bridge_token(&HeaderMap::new(), None));
+    }
+
+    #[test]
+    fn constant_time_eq_handles_equal_and_different_strings() {
+        assert!(constant_time_eq("secret-token", "secret-token"));
+        assert!(!constant_time_eq("secret-token", "secret-tok3n"));
+        assert!(!constant_time_eq("secret-token", "secret-token-extra"));
     }
 }

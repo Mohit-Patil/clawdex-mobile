@@ -348,7 +348,7 @@ async fn a_search_does_not_run_the_program_that_a_repository_names() {
     use std::os::unix::fs::PermissionsExt;
     let folder = Folder::with(&["app/a.txt"]);
     let ran = folder.at("ran");
-    let hook = folder.write("hook", &format!("#!/bin/sh\n: > '{}'\n", ran.display()));
+    let hook = folder.write("hook", format!("#!/bin/sh\n: > '{}'\n", ran.display()));
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     folder.git("app", &["init", "-q"]);
     folder.git("app", &["add", "."]);

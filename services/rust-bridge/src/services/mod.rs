@@ -12,16 +12,21 @@ pub mod files;
 pub mod front;
 pub mod fs;
 pub mod git;
+pub(crate) mod github_auth;
 pub(crate) mod http;
 mod legacy;
+pub(crate) mod pairing;
+pub(crate) mod preview;
 mod program;
 pub mod push;
 pub mod terminal;
 #[cfg(test)]
 pub(crate) mod testing;
 mod text;
+pub(crate) mod ui_surface;
 pub mod update;
 pub mod uploads;
+pub(crate) mod voice;
 
 pub(crate) use git::GitService;
 pub(crate) use terminal::TerminalService;

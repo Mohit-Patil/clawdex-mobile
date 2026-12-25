@@ -1,6 +1,6 @@
 //! The folder picker and the search for `@` mentions (docs/bridge-protocol.md, section 8.7).
 
-use super::{blocking, quiet_program};
+use super::{blocking, quiet_program, text::first_items};
 use crate::{
     core::{
         error::{CoreError, Result},
@@ -14,7 +14,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    fs, io, iter,
+    fs, io, iter, mem,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -26,9 +26,6 @@ use tokio::{
 };
 
 const LIST_ENTRIES: usize = 1_000;
-
-/// The entries of an answer, as JSON. A frame holds 256 KiB, and the rest of it needs room too.
-const ENTRIES_BYTES: usize = 240 * 1024;
 
 const MATCHES: u64 = 50;
 const MATCHES_MAX: u64 = 200;
@@ -128,12 +125,7 @@ fn entries_of(folder: &Path, params: &FsListParams) -> io::Result<Vec<FsEntry>> 
 /// Drops the last entries of an answer that would not fit one frame. Says whether it did.
 fn cut_to_frame<T: Serialize>(entries: &mut Vec<T>) -> bool {
     let all = entries.len();
-    let mut bytes = 0;
-    let fitting = entries.iter().take_while(|entry| {
-        bytes += serde_json::to_vec(entry).map_or(0, |json| json.len() + 1);
-        bytes <= ENTRIES_BYTES
-    });
-    entries.truncate(fitting.count());
+    *entries = first_items(mem::take(entries));
     entries.len() < all
 }
 

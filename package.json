@@ -1,7 +1,7 @@
 {
   "name": "clawdex-mobile",
   "version": "5.2.3",
-  "description": "Private-network mobile bridge and CLI for Codex, OpenCode, and Cursor",
+  "description": "Private-network mobile bridge and CLI for Codex, OpenCode, Claude Code, and Cursor",
   "keywords": [
     "codex",
     "opencode",
@@ -19,14 +19,15 @@
   "publishConfig": {
     "access": "public"
   },
+  "engines": {
+    "node": ">=18.17.0"
+  },
   "dependencies": {
-    "@cursor/sdk": "1.0.11",
     "qrcode-terminal": "^0.12.0",
     "zod": "^3.25.0"
   },
   "bin": {
-    "clawdex": "bin/clawdex.js",
-    "cursor-app-server": "services/cursor-app-server/dist/stdio.js"
+    "clawdex": "bin/clawdex.js"
   },
   "files": [
     "CHANGELOG.md",
@@ -48,9 +49,6 @@
     "scripts/start-bridge-secure.js",
     "scripts/stop-services.sh",
     "scripts/trust.js",
-    "services/cursor-app-server/dist",
-    "services/cursor-app-server/README.md",
-    "services/cursor-app-server/package.json",
     "services/rust-bridge/Cargo.lock",
     "services/rust-bridge/Cargo.toml",
     "services/rust-bridge/src",
@@ -82,11 +80,10 @@
     "secure:bridge:dev": "node ./scripts/start-bridge-secure.js --dev",
     "bridge:ts": "BRIDGE_WORKDIR=$(pwd) npm run -w @codex/mac-bridge dev",
     "version:sync": "node scripts/sync-versions.js",
-    "prepack": "npm run build -w @clawdex/cursor-app-server",
     "build": "npm run --workspaces build",
     "typecheck": "npm run --workspaces typecheck",
     "lint": "npm run --workspaces lint",
-    "test": "node --test scripts/tests/*.test.js && npm run test -w @codex/mac-bridge && npm run test -w apps/mobile && npm run test -w @codex/rust-bridge && npm run test -w @clawdex/cursor-app-server",
+    "test": "node --test scripts/tests/*.test.js && npm run test -w @codex/mac-bridge && npm run test -w apps/mobile && npm run test -w @codex/rust-bridge",
     "teardown": "./scripts/teardown.sh"
   }
 }

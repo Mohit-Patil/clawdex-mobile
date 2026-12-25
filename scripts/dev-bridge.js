@@ -119,7 +119,6 @@ async function startBridge(program, { folder, home, work }, port, variables) {
       BRIDGE_WORKDIR: work,
       BRIDGE_STATE_DIR: path.join(folder, "state"),
       BRIDGE_SHOW_PAIRING_QR: "false",
-      CLAWDEX_NEW_CORE: "1",
       ...variables,
     },
   });

@@ -1,5 +1,5 @@
 use crate::core::{error::CoreError, model::ErrorCode};
-use crate::*;
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) fn path_to_string(path: &Path) -> String {
     path.to_string_lossy().to_string()
@@ -204,6 +204,25 @@ fn usual_form(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disallowed_control_character_detection_flags_shell_metacharacters() {
+        assert!(!contains_disallowed_control_chars("git status"));
+        assert!(contains_disallowed_control_chars("echo hi; ls"));
+        assert!(contains_disallowed_control_chars("echo `whoami`"));
+    }
+
+    #[test]
+    fn normalize_path_collapses_current_and_parent_components() {
+        assert_eq!(
+            normalize_path(Path::new("/tmp/./bridge/../repo/./main.rs")),
+            PathBuf::from("/tmp/repo/main.rs")
+        );
+        assert_eq!(
+            normalize_path(Path::new("a/b/../c/./d")),
+            PathBuf::from("a/c/d")
+        );
+    }
 
     struct Computer {
         folder: tempfile::TempDir,

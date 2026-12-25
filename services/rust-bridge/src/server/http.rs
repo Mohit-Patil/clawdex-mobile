@@ -1,20 +1,39 @@
 //! The bridge over HTTP: the pages, and who may read them.
 
-use super::ws_v2::Sockets;
+use super::{ws_legacy, ws_v2::Sockets};
 use crate::{
+    config::{constant_time_eq, extract_bearer_token, BridgeConfig},
     core::{
         error::CoreError,
         model::{ErrorCode, Health, Protocols, Unauthorized},
     },
+    json_util::now_iso,
+    legacy,
+    paths::PathRules,
     services::{
         files::{self, local_image},
         http::shutting_down,
         uploads::{self, Uploads},
     },
     v2::PROTOCOLS,
-    *,
 };
-use axum::{middleware::Next, routing::post};
+use axum::{
+    extract::{Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{from_fn_with_state, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
 
 /// What the new apps reach under `/v2` (docs/bridge-protocol.md, sections 2 and 12).
 pub struct NewApps {
@@ -22,7 +41,7 @@ pub struct NewApps {
     pub token: Option<String>,
     pub paths: PathRules,
     pub uploads: Uploads,
-    pub sockets: Option<Sockets>,
+    pub sockets: Sockets,
 }
 
 impl NewApps {
@@ -34,27 +53,60 @@ impl NewApps {
             sockets,
         } = self;
         let upload = |request: Request| async move { uploads::post(&uploads, request).await };
-        let in_session = in_session_folder(sockets.clone());
+        let known = sockets.clone();
+        let in_session = move |path: &Path| known.edge().in_session_folder(path);
         let file =
             |request: Request| async move { files::serve(&paths, in_session, request).await };
-        let mut routes = Router::new()
+        let routes = Router::new()
             .route("/uploads", post(upload))
-            .route("/files", get(file));
-        if let Some(sockets) = sockets {
-            routes = routes.route("/rpc", get(Sockets::open).with_state(sockets));
-        }
+            .route("/files", get(file))
+            .route("/rpc", get(Sockets::open).with_state(sockets));
         // Around all of `/v2`, so that a stranger does not even learn which paths there are.
         let door = from_fn_with_state(token.map(Arc::from), enter);
         Router::new().nest_service("/v2", routes.layer(door))
     }
 }
 
-/// Whether a path lies in the folder of a session that the bridge knows.
-fn in_session_folder(sockets: Option<Sockets>) -> impl Fn(&Path) -> bool + Clone + Send {
-    move |path| match &sockets {
-        Some(sockets) => sockets.edge().in_session_folder(path),
-        None => false,
+/// What the shipped apps reach, and the menu of the Mac app (docs/legacy-contract.md, section 2).
+pub(crate) struct OldApps {
+    pub(crate) config: Arc<BridgeConfig>,
+    pub(crate) paths: PathRules,
+    pub(crate) edge: Arc<legacy::Edge>,
+}
+
+impl OldApps {
+    pub(crate) fn router(self) -> Router {
+        let Self {
+            config,
+            paths,
+            edge,
+        } = self;
+        let status = |State(edge): State<Arc<legacy::Edge>>| async move { Json(edge.status()) };
+        let in_session = edge.in_session();
+        let image = |Query(query): Query<LocalImageQuery>| async move {
+            local_image(&paths, in_session, &query.path).await
+        };
+        Router::new()
+            .route("/status", get(status).with_state(edge.clone()))
+            .route("/local-image", get(image))
+            .route("/rpc", ws_legacy::route(edge))
+            .layer(from_fn_with_state(config, enter_old))
     }
+}
+
+/// These apps may give the token in the address, when the operator allows it.
+async fn enter_old(
+    State(config): State<Arc<BridgeConfig>>,
+    Query(query): Query<RpcQuery>,
+    headers: HeaderMap,
+    request: Request,
+    next: Next,
+) -> Response {
+    let token = query.token.as_deref();
+    if config.auth_enabled && !config.is_authorized_with_bridge_token(&headers, token) {
+        return unauthorized();
+    }
+    next.run(request).await
 }
 
 async fn enter(State(token): State<Option<Arc<str>>>, request: Request, next: Next) -> Response {
@@ -104,7 +156,6 @@ pub(crate) struct RpcQuery {
 #[derive(Debug, Deserialize)]
 pub(crate) struct LocalImageQuery {
     pub(crate) path: String,
-    pub(crate) token: Option<String>,
 }
 
 /// `GET /health`, for everybody who looks for a bridge at this address.
@@ -119,31 +170,6 @@ pub(crate) async fn health_handler(State(started_at): State<Instant>) -> Json<He
             v2: PROTOCOLS,
         },
     })
-}
-
-pub(crate) async fn status_handler(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(query): Query<RpcQuery>,
-) -> Response {
-    if !state.is_authorized(&headers, query.token.as_deref()).await {
-        return unauthorized();
-    }
-
-    Json(state.bridge_status().await).into_response()
-}
-
-pub(crate) async fn local_image_handler(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(query): Query<LocalImageQuery>,
-) -> Response {
-    if !state.is_authorized(&headers, query.token.as_deref()).await {
-        return unauthorized();
-    }
-
-    let in_session = in_session_folder(state.sockets.clone());
-    local_image(&state.paths, in_session, &query.path).await
 }
 
 #[cfg(test)]

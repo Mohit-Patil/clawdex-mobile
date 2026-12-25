@@ -6,7 +6,6 @@
 
 mod answers;
 mod content;
-mod cut;
 mod facts;
 mod limits;
 #[cfg(test)]
@@ -24,6 +23,7 @@ use super::{
         Turn, TurnState,
     },
 };
+use crate::cut;
 use content::{show_start, Output, Rest};
 use serde::Serialize;
 use std::{

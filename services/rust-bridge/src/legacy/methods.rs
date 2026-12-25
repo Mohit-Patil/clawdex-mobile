@@ -3,12 +3,13 @@
 
 use super::{
     app::{Answer, Failure, Later},
+    files::{list_filesystem_entries, save_uploaded_attachment},
     project::{account, capabilities, current_settings, model_list, rate_limits, thread},
+    protocol::*,
     threads::{invalid, session_id},
     Edge,
 };
 use crate::{
-    attachments::save_uploaded_attachment,
     core::{
         api::ListQuery,
         error::CoreError,
@@ -16,13 +17,13 @@ use crate::{
         model::{AgentId, AgentState, AgentView, AuthState, ErrorCode, HistoryState, OptionDesc},
     },
     error::BridgeError,
-    github_auth::install_github_git_auth,
     json_util::now_iso,
-    preview::{BrowserPreviewCloseRequest, BrowserPreviewCreateRequest},
-    protocol::*,
-    ui_surface::*,
-    voice::transcribe_voice,
-    workspace::list_filesystem_entries,
+    services::{
+        github_auth::install_github_git_auth,
+        preview::{BrowserPreviewCloseRequest, BrowserPreviewCreateRequest},
+        ui_surface::*,
+        voice::transcribe_voice,
+    },
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -491,12 +492,7 @@ pub(super) fn start_list(edge: &Arc<Edge>, app: u64, params: &Value) -> Result<L
 
 async fn git_call(edge: &Edge, method: &str, name: &str, params: Value) -> Result<Answer> {
     let git = &edge.services.git;
-    let path = params["path"].as_str().unwrap_or_default().to_string();
-    if matches!(name, "stage" | "unstage") {
-        named(&path, "path")?;
-    }
     let query = |params| read::<GitQueryRequest>(params).map(|request| request.cwd);
-    let file = |params| read::<GitFileRequest>(params).map(|request| request.cwd);
     // The field that says whether something was changed.
     let (answer, changed) = match name {
         "status" => return Answer::of(git.get_status(query(params)?.as_deref()).await?),
@@ -516,23 +512,25 @@ async fn git_call(edge: &Edge, method: &str, name: &str, params: Value) -> Resul
             return Answer::of(cloned.await?);
         }
         "stage" => {
-            let cwd = file(params)?;
+            let file: GitFileRequest = read(params)?;
+            named(&file.path, "path")?;
             (
-                json!(git.stage_file(&path, cwd.as_deref()).await?),
+                json!(git.stage_file(&file.path, file.cwd.as_deref()).await?),
                 "staged",
             )
         }
         "unstage" => {
-            let cwd = file(params)?;
+            let file: GitFileRequest = read(params)?;
+            named(&file.path, "path")?;
             (
-                json!(git.unstage_file(&path, cwd.as_deref()).await?),
+                json!(git.unstage_file(&file.path, file.cwd.as_deref()).await?),
                 "unstaged",
             )
         }
         "restore" => {
-            let cwd = file(params)?;
+            let file: GitFileRequest = read(params)?;
             (
-                json!(git.restore_file(&path, cwd.as_deref()).await?),
+                json!(git.restore_file(&file.path, file.cwd.as_deref()).await?),
                 "restored",
             )
         }

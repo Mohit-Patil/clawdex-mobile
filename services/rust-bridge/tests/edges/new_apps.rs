@@ -161,7 +161,7 @@ pub fn has_event(frame: &Value, is_it: impl Fn(&Value) -> bool) -> bool {
     events.is_some_and(|events| events.iter().any(is_it))
 }
 
-fn has_tool(frame: &Value) -> bool {
+pub fn has_tool(frame: &Value) -> bool {
     has_event(frame, |event| event["item"]["kind"] == "tool")
 }
 

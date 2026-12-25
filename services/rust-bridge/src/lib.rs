@@ -1,116 +1,45 @@
-use axum::{
-    body::{to_bytes, Body},
-    extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
-        FromRequestParts, Query, Request, State,
-    },
-    handler::Handler,
-    http::{
-        header::{
-            CACHE_CONTROL, CONNECTION, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, HOST, LOCATION,
-            ORIGIN, REFERER, SET_COOKIE, UPGRADE, VARY,
-        },
-        HeaderMap, HeaderValue, Method, StatusCode, Uri,
-    },
-    middleware::from_fn_with_state,
-    response::{IntoResponse, Response},
-    routing::get,
-    serve::ListenerExt,
-    Json, Router,
-};
-use base64::{engine::general_purpose, Engine as _};
-use chrono::Utc;
-use futures_util::{future::BoxFuture, stream, SinkExt, StreamExt};
-use reqwest::{Client as HttpClient, Method as HttpMethod, Url};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use services::{uploads::Uploads, GitService, TerminalService, UpdateService};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    env,
-    hash::Hash,
-    io::Write,
-    path::{Component, Path, PathBuf},
-    process::{ExitCode, Stdio},
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, OnceLock, RwLock as StdRwLock,
-    },
-    time::{Duration, Instant, SystemTime},
-};
-use tokio::{
-    fs,
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::TcpListener,
-    process::{Child, ChildStdin, ChildStdout, Command},
-    runtime::Runtime,
-    sync::{broadcast, mpsc, oneshot, watch, Mutex, RwLock},
-    time::{sleep, timeout},
-};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message as UpstreamWsMessage},
-};
+//! The bridge: it runs the coding agents of this computer and lets apps on a phone use them.
 
 pub mod acp;
 pub mod agents;
-mod approvals;
-mod attachments;
-mod backend;
 mod bridge;
 pub mod clock;
 mod config;
 pub mod core;
-mod engine;
+mod cut;
 mod error;
-mod github_auth;
-mod hub;
 pub mod id;
 mod json_util;
 pub mod legacy;
-mod pairing;
 pub mod paths;
-mod preview;
-mod process_ctl;
 mod process_group;
-mod protocol;
-mod push;
-mod queue;
 pub mod server;
 pub mod services;
-mod state;
+mod signals;
 pub mod state_dir;
 pub mod testing;
-mod thread_list_stream;
-mod ui_surface;
 pub mod v2;
-mod voice;
-mod workspace;
 
-pub(crate) use approvals::*;
-pub(crate) use attachments::*;
-pub(crate) use backend::*;
-pub(crate) use config::*;
-pub(crate) use engine::*;
-pub(crate) use error::*;
-pub(crate) use github_auth::*;
-pub(crate) use hub::*;
-pub(crate) use json_util::*;
-pub(crate) use pairing::*;
-pub(crate) use paths::*;
-pub(crate) use preview::*;
-pub(crate) use process_ctl::*;
-pub(crate) use protocol::*;
-pub(crate) use push::*;
-pub(crate) use queue::*;
-pub(crate) use server::*;
-pub(crate) use state::*;
-pub(crate) use thread_list_stream::*;
-pub(crate) use ui_surface::*;
-pub(crate) use voice::*;
-pub(crate) use workspace::*;
+use axum::{middleware::from_fn_with_state, routing::get, serve::ListenerExt, Router};
+use bridge::Bridge;
+use config::BridgeConfig;
+use server::http::{health_handler, unless_ending, NewApps, OldApps};
+use services::{
+    pairing::{bridge_access_url, format_host_for_url, maybe_print_pairing_qr},
+    preview::{preview_entry_handler, BrowserPreviewService},
+    uploads::Uploads,
+};
+use signals::Signals;
+use std::{
+    env,
+    process::ExitCode,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+use tokio::{net::TcpListener, runtime::Runtime};
 
 /// Runs the bridge until a signal ends it. The binary calls this and nothing else.
 pub fn run() -> ExitCode {
@@ -167,7 +96,7 @@ async fn serve() -> Result<(), String> {
     let state_dir = state_dir::StateDir::for_port(config.port)
         .map_err(|error| format!("the bridge has no folder for its own files: {error}"))?;
     let workspace = std::env::var_os("CLAWDEX_WORKSPACE_ROOT").map(Into::into);
-    let paths = PathRules::new(
+    let paths = paths::PathRules::new(
         &config.workdir,
         config.allow_outside_root_cwd,
         &services::uploads::folder(&config.workdir),
@@ -189,30 +118,21 @@ async fn serve() -> Result<(), String> {
     ));
     preview.set_available(has_preview);
 
-    // Until the old engines are deleted, the core that replaces them runs only on demand.
-    let bridge = match env::var_os("CLAWDEX_NEW_CORE") {
-        None => None,
-        Some(_) => {
-            let own = (state_dir.clone(), paths.clone(), uploads.clone());
-            let bridge = bridge::Bridge::start(&config, own, preview.clone(), ending.clone());
-            Some(bridge.await?)
-        }
-    };
-    let (engines, ready) = watch::channel(None);
-    let pages = match &bridge {
-        Some(bridge) => bridge.pages(&config, &paths),
-        None => Router::new()
-            .route("/status", get(late(status_handler, &ready)))
-            .route("/local-image", get(late(local_image_handler, &ready)))
-            .route("/rpc", get(late(ws_handler, &ready))),
-    };
+    let own = (state_dir, paths.clone(), uploads.clone());
+    let bridge = Bridge::start(&config, own, preview.clone(), ending.clone()).await?;
     let new_apps = NewApps {
         token: config.auth_token.clone(),
         paths: paths.clone(),
-        uploads: uploads.clone(),
-        sockets: bridge.as_ref().map(|bridge| bridge.sockets.clone()),
+        uploads,
+        sockets: bridge.sockets.clone(),
     };
-    let app = pages
+    let old_apps = OldApps {
+        config: config.clone(),
+        paths,
+        edge: bridge.old_apps.clone(),
+    };
+    let app = old_apps
+        .router()
         .route("/health", get(health_handler).with_state(started_at))
         .merge(new_apps.router())
         .layer(from_fn_with_state(ending.clone(), unless_ending));
@@ -248,28 +168,10 @@ async fn serve() -> Result<(), String> {
     }
     maybe_print_pairing_qr(&config);
 
-    if let Some(bridge) = bridge {
-        end(signals.next().await);
-        // The port stays taken until the end, so that the next bridge does not meet this one.
-        tokio::select! {
-            () = bridge.shutdown() => {}
-            signal = signals.next() => eprintln!("shutdown signal received again ({signal})"),
-        }
-        return Ok(());
-    }
-    let state = tokio::select! {
-        state = start_engines(config, started_at, paths, uploads, preview) => state?,
-        signal = signals.next() => {
-            end(signal);
-            return Ok(());
-        }
-    };
-    engines.send_replace(Some(state.clone()));
-
     end(signals.next().await);
     // The port stays taken until the end, so that the next bridge does not meet this one.
     tokio::select! {
-        () = state.backend.shutdown() => {}
+        () = bridge.shutdown() => {}
         signal = signals.next() => eprintln!("shutdown signal received again ({signal})"),
     }
     Ok(())
@@ -285,75 +187,3 @@ async fn bind(host: &str, port: &mut u16) -> Result<TcpListener, String> {
     }
     Ok(listener)
 }
-
-/// A handler that needs the engines. They can take seconds to start: a request waits for them, the
-/// bridge does not.
-fn late<T, H: Handler<T, Arc<AppState>>>(
-    handler: H,
-    engines: &watch::Receiver<Option<Arc<AppState>>>,
-) -> impl Fn(Request) -> BoxFuture<'static, Response> + Clone {
-    let engines = engines.clone();
-    move |request| {
-        let (handler, mut engines) = (handler.clone(), engines.clone());
-        Box::pin(async move {
-            let state = engines.wait_for(Option::is_some).await;
-            match state.map(|state| state.clone()) {
-                Ok(Some(state)) => handler.call(request, state).await,
-                // They did not start, and the bridge ends.
-                _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            }
-        })
-    }
-}
-
-async fn start_engines(
-    config: Arc<BridgeConfig>,
-    started_at: Instant,
-    paths: PathRules,
-    uploads: Uploads,
-    preview: Arc<BrowserPreviewService>,
-) -> Result<Arc<AppState>, String> {
-    let hub = Arc::new(ClientHub::new());
-    let backend = RuntimeBackend::start(&config, hub.clone()).await?;
-    let terminal = Arc::new(TerminalService::new(
-        config.workdir.clone(),
-        config.terminal_allowed_commands.clone(),
-        config.disable_terminal_exec,
-        config.allow_outside_root_cwd,
-    ));
-    let git = Arc::new(GitService::new(
-        &config.workdir,
-        config.allow_outside_root_cwd,
-    ));
-    let updater = Arc::new(UpdateService::discover());
-    let queue = BridgeQueueService::new(backend.clone(), hub.clone());
-
-    let project_label = config
-        .workdir
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "Clawdex".to_string());
-    let push = PushService::load(&config.workdir, project_label).await;
-    push.spawn_event_loop(&hub);
-
-    Ok(Arc::new(AppState {
-        config,
-        started_at,
-        hub,
-        backend,
-        queue,
-        thread_list_streams: Arc::new(Mutex::new(HashMap::new())),
-        terminal,
-        git,
-        updater,
-        preview,
-        push,
-        paths,
-        uploads,
-        sockets: None,
-    }))
-}
-
-#[cfg(test)]
-mod tests;

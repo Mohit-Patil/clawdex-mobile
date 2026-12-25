@@ -1,7 +1,7 @@
 //! The changes of the core as notifications (section 7).
 
 use super::{
-    cut, end_word, has_ended, is_active, iso, queue_state,
+    end_word, has_ended, is_active, iso, queue_state,
     settings::{auth_mode, capabilities, rate_limits},
     shown_item, thread, turn_error, Shown, View,
 };
@@ -15,6 +15,7 @@ use crate::{
             SessionsChanged, ToolKind, TurnOrigin, Usage, UserIntent,
         },
     },
+    cut,
     legacy::approvals::{decision_word, pending_approval, pending_user_input},
 };
 use serde_json::{json, Value};
@@ -502,7 +503,7 @@ impl Thread {
             "threadId": self.row.id,
             "turnId": known.turn_id,
             "itemId": item_id,
-            "delta": cut(text, limit),
+            "delta": cut::raw_start(text, limit),
         });
         out.push((method, params));
     }

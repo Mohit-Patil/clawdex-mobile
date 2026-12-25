@@ -5,34 +5,23 @@ use crate::{
     acp::process::reap_orphans,
     agents::{catalog::Catalog, supervisor::Supervisor, Env},
     clock,
+    config::BridgeConfig,
     core::{hub::Hub, model::BridgeInfo, registry::Registry, session::loader},
     id::new_id,
     legacy,
-    preview::BrowserPreviewService,
-    server::{
-        http::{unauthorized, LocalImageQuery},
-        ws_legacy,
-        ws_v2::Sockets,
-    },
+    paths::PathRules,
+    server::ws_v2::Sockets,
     services::{
-        files::local_image,
         front::Front,
         git::tell_changed,
+        preview::BrowserPreviewService,
         push::Push,
         terminal::Terminal,
         uploads::{folder, Uploads},
         GitService, TerminalService, UpdateService,
     },
     state_dir::StateDir,
-    v2, BridgeConfig, PathRules, RpcQuery,
-};
-use axum::{
-    extract::{Query, Request, State},
-    http::HeaderMap,
-    middleware::{from_fn_with_state, Next},
-    response::{IntoResponse, Response},
-    routing::get,
-    Json, Router,
+    v2,
 };
 use std::{
     sync::{atomic::AtomicBool, Arc},
@@ -43,7 +32,7 @@ use tokio::{join, task::spawn_blocking};
 pub(crate) struct Bridge {
     supervisor: Arc<Supervisor>,
     registry: Arc<Registry>,
-    old_apps: Arc<legacy::Edge>,
+    pub(crate) old_apps: Arc<legacy::Edge>,
     /// Those of the new apps.
     pub(crate) sockets: Sockets,
 }
@@ -158,22 +147,6 @@ impl Bridge {
         })
     }
 
-    /// What the shipped apps and the menu of the Mac app reach.
-    pub(crate) fn pages(&self, config: &BridgeConfig, paths: &PathRules) -> Router {
-        let status = |State(edge): State<Arc<legacy::Edge>>| async move { Json(edge.status()) };
-        let (sockets, paths) = (self.sockets.clone(), paths.clone());
-        let image = |Query(query): Query<LocalImageQuery>| async move {
-            let in_session = move |path: &_| sockets.edge().in_session_folder(path);
-            local_image(&paths, in_session, &query.path).await
-        };
-        let door = from_fn_with_state(Arc::new(config.clone()), enter);
-        Router::new()
-            .route("/status", get(status).with_state(self.old_apps.clone()))
-            .route("/local-image", get(image))
-            .route("/rpc", ws_legacy::route(self.old_apps.clone()))
-            .layer(door)
-    }
-
     /// Ends the turns, the agents and the sockets. Takes eight seconds at the most.
     pub(crate) async fn shutdown(self) {
         join!(self.supervisor.shutdown(), self.sockets.close());
@@ -182,21 +155,6 @@ impl Bridge {
             eprintln!("writing the marks of the sessions failed");
         }
     }
-}
-
-/// These apps may give the token in the address, when the operator allows it.
-async fn enter(
-    State(config): State<Arc<BridgeConfig>>,
-    Query(query): Query<RpcQuery>,
-    headers: HeaderMap,
-    request: Request,
-    next: Next,
-) -> Response {
-    let token = query.token.as_deref();
-    if config.auth_enabled && !config.is_authorized_with_bridge_token(&headers, token) {
-        return unauthorized().into_response();
-    }
-    next.run(request).await
 }
 
 /// The build target, as the packages of the bridge name it.

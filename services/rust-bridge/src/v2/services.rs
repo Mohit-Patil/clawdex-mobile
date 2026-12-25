@@ -7,12 +7,10 @@ use crate::{
         model::{BridgeView, Feature, JobState, Ms},
     },
     paths::PathRules,
-    preview::BrowserPreviewService,
     services::{
-        blocking, fs::FileSearch, push::Push, quiet_program, terminal::Terminal, update::Updater,
-        uploads::Uploads,
+        blocking, fs::FileSearch, preview::BrowserPreviewService, push::Push, quiet_program,
+        terminal::Terminal, update::Updater, uploads::Uploads, voice::resolve_transcription_auth,
     },
-    voice::resolve_transcription_auth,
 };
 use std::{
     collections::HashMap,

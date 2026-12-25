@@ -4,10 +4,13 @@
 
 mod app;
 pub mod approvals;
+mod files;
 mod methods;
 pub mod project;
+pub(crate) mod protocol;
 pub mod replay;
 mod requests;
+mod status;
 mod threads;
 mod told;
 
@@ -21,15 +24,15 @@ use crate::{
         hub::{Change, Hub},
         model::{AgentId, Feature, RequestState, SessionId},
     },
-    preview::BrowserPreviewService,
+    paths::PathRules,
     services::{
-        front::Front, push::Push, uploads::Uploads, GitService, TerminalService, UpdateService,
+        front::Front, preview::BrowserPreviewService, push::Push, uploads::Uploads, GitService,
+        TerminalService, UpdateService,
     },
-    state::BridgeStatus,
-    PathRules,
 };
 use futures_util::future::join;
 use project::Shown;
+use status::BridgeStatus;
 use std::{
     path::Path,
     sync::{atomic::AtomicU64, Arc, Mutex, MutexGuard, PoisonError},
@@ -42,7 +45,7 @@ pub struct Edge {
     core: Arc<dyn CoreApi>,
     agents: Arc<dyn AgentsApi>,
     hub: Hub,
-    services: Services,
+    pub(crate) services: Services,
     shown: Shown,
     started_at: Instant,
     told: Mutex<told::Told>,
@@ -194,7 +197,7 @@ impl Edge {
     }
 
     /// What `PathRules::check` asks for.
-    fn in_session(&self) -> impl Fn(&Path) -> bool + Clone + Send + 'static {
+    pub(crate) fn in_session(&self) -> impl Fn(&Path) -> bool + Clone + Send + 'static {
         let core = self.core.clone();
         move |path| core.in_session_folder(path)
     }

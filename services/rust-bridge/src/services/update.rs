@@ -382,10 +382,6 @@ impl UpdateService {
         Self(Updater::discover())
     }
 
-    pub(crate) fn is_self_update_supported(&self) -> bool {
-        self.0.can_update()
-    }
-
     pub(crate) async fn runtime_info(&self) -> BridgeRuntimeInfo {
         self.0.look_for_update().await;
         BridgeRuntimeInfo {

@@ -28,6 +28,7 @@ use crate::{
             SessionDetail, SessionRow, ShownBlock, ToolBody, ToolKind, Turn, TurnState,
         },
     },
+    cut,
 };
 use chrono::{DateTime, SecondsFormat};
 use serde_json::{json, Map, Value};
@@ -253,7 +254,7 @@ fn tool_item(
             shown["command"] = tool.command.as_ref().unwrap_or(&item.title).as_str().into();
             shown["cwd"] = tool.cwd.as_deref().unwrap_or(cwd).into();
             if let Some(text) = output_text {
-                let start = cut(text, OUTPUT_HEAD_BYTES);
+                let start = cut::raw_start(text, OUTPUT_HEAD_BYTES);
                 let is_all = output.is_none_or(|output| output.bytes == start.len() as u64);
                 let more = if is_all { "" } else { "\n[output truncated]" };
                 shown["aggregatedOutput"] = format!("{start}{more}").into();
@@ -283,7 +284,9 @@ fn tool_item(
             shown["type"] = "mcpToolCall".into();
             shown["server"] = mcp.server.as_str().into();
             shown["tool"] = mcp.tool.as_str().into();
-            let text = output_text.map(|text| cut(text, RESULT_BYTES)).or(refusal);
+            let text = output_text
+                .map(|text| cut::raw_start(text, RESULT_BYTES))
+                .or(refusal);
             match text {
                 Some(text) if status == "failed" => shown["error"] = json!({ "message": text }),
                 Some(text) => {
@@ -303,7 +306,10 @@ fn tool_item(
                 let input: Map<String, Value> = input;
                 shown["args"] = input.into();
             }
-            if let Some(text) = output_text.map(|text| cut(text, RESULT_BYTES)).or(refusal) {
+            if let Some(text) = output_text
+                .map(|text| cut::raw_start(text, RESULT_BYTES))
+                .or(refusal)
+            {
                 shown["result"] = text.into();
             }
         }
@@ -334,15 +340,6 @@ fn status_word(item: &Item, tool: Option<&ToolBody>, view: View) -> &'static str
         }
         ItemStatus::Done | ItemStatus::Unlisted => "completed",
     }
-}
-
-/// The start of a text, at most this many bytes.
-fn cut(text: &str, limit: usize) -> &str {
-    let mut end = limit.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 /// The result of `turn/start`.

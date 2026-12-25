@@ -13,9 +13,9 @@ use crate::{
         timeline::{FRAME_BYTES, OUTPUT_TAIL_BYTES},
     },
     paths::PathRules,
-    preview::BrowserPreviewService,
     services::{
         front::Front,
+        preview::BrowserPreviewService,
         push::Push,
         terminal::Terminal,
         uploads::{self, Uploads},

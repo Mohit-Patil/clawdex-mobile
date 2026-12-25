@@ -1,7 +1,7 @@
 //! The socket of the shipped apps, `GET /rpc` (docs/legacy-contract.md, section 2): it carries the
 //! frames of `legacy::App`.
 
-use super::RpcQuery;
+use super::http::RpcQuery;
 use crate::{
     json_util::now_iso,
     legacy::{App, Edge},

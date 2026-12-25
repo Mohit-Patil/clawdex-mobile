@@ -343,7 +343,6 @@ async fn released_apps_get_the_fields_that_they_know() {
     } = Install::new();
     updater.registry = registry("99.0.0");
     let service = UpdateService(updater);
-    assert!(service.is_self_update_supported());
     let runtime = serde_json::to_value(service.runtime_info().await).unwrap();
     let expected = json!({
         "version": VERSION,

@@ -1,7 +1,5 @@
-use crate::{
-    core::{error::CoreError, model::ErrorCode},
-    *,
-};
+use crate::core::{error::CoreError, model::ErrorCode};
+use serde_json::{json, Value};
 
 #[derive(Debug)]
 pub(crate) struct BridgeError {
@@ -59,29 +57,6 @@ impl From<CoreError> for BridgeError {
             data: Some(data),
         }
     }
-}
-
-pub(crate) async fn send_rpc_error(
-    state: &Arc<AppState>,
-    client_id: u64,
-    id: Value,
-    code: i64,
-    message: &str,
-    data: Option<Value>,
-) {
-    let mut payload = json!({
-        "id": id,
-        "error": {
-            "code": code,
-            "message": message,
-        }
-    });
-
-    if let Some(data) = data {
-        payload["error"]["data"] = data;
-    }
-
-    state.hub.send_json(client_id, payload).await;
 }
 
 #[cfg(test)]

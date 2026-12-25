@@ -1,13 +1,14 @@
 //! What the list of sessions says about a session because of its content (design, section 7.14).
 
 use super::{
-    cut, has_ended,
+    has_ended,
     limits::{one_line, title},
     Place, Timeline,
 };
 use crate::core::model::{
     EndReason, Item, ItemBody, ItemStatus, LastTurn, Ms, Request, Turn, TurnOrigin,
 };
+use crate::cut;
 
 const PREVIEW_CHARS: usize = 200;
 /// Of a message that stands in for a title.

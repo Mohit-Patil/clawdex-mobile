@@ -2,11 +2,12 @@
 //! like. The limits add up to less than a frame: those of an item with its turn, and those of a
 //! session with its open requests. That is what the answers of a timeline need.
 
-use super::{cut, json_len, INLINE_TEXT_BYTES, INPUT_BYTES};
+use super::{json_len, INLINE_TEXT_BYTES, INPUT_BYTES};
 use crate::core::model::{
     AnswerValue, Choice, Item, ItemBody, OptionDesc, OptionValue, Request, SessionDetail,
     ShownBlock, Turn,
 };
+use crate::cut;
 use serde::Serialize;
 
 /// A title: more than any screen has room for.

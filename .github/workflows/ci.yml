@@ -26,7 +26,6 @@ jobs:
       matrix:
         workspace:
           - "@codex/mac-bridge"
-          - "@clawdex/cursor-app-server"
           - "clawdex-mobile"
     steps:
       - name: Checkout
@@ -70,7 +69,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -83,6 +82,10 @@ jobs:
 
       - name: Rust fmt
         run: cargo fmt --check
+
+      - name: Rust clippy
+        if: runner.os == 'Linux'
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Rust test
         run: cargo test --locked --no-fail-fast

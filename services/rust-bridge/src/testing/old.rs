@@ -3,10 +3,10 @@ use crate::{
     core::model::HelloResult,
     legacy::{Edge, Services},
     paths::PathRules,
-    preview::BrowserPreviewService,
     services::{
         front::Front,
         git::tell_changed,
+        preview::BrowserPreviewService,
         push::Push,
         uploads::{folder, Uploads},
         GitService, TerminalService, UpdateService,

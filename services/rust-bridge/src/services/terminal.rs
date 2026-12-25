@@ -3,15 +3,16 @@
 use super::{
     legacy,
     program::{self, Ended, Keep},
-    text::{last_parts, written, ROOM},
+    text::{last_parts, ROOM},
 };
 use crate::{
     core::{
         error::{CoreError, Result},
         model::{ErrorCode, ExecParams, ExecResult},
     },
+    cut,
+    legacy::protocol::{TerminalExecRequest, TerminalExecResponse},
     paths::{contains_disallowed_control_chars, PathRules, Purpose},
-    TerminalExecRequest, TerminalExecResponse,
 };
 use std::{
     collections::HashSet,
@@ -67,7 +68,7 @@ impl Terminal {
     pub async fn exec(&self, rules: &PathRules, params: &ExecParams) -> Result<ExecResult> {
         let run = self.run(rules, params, Keep::Last(OUTPUT)).await?;
         let (out, err) = (run.ended.stdout.text(), run.ended.stderr.text());
-        let room = ROOM.saturating_sub(written(&run.command));
+        let room = ROOM.saturating_sub(cut::encoded_len(&run.command));
         let [stdout, stderr] = last_parts(&out, &err, OUTPUT, room);
         Ok(ExecResult {
             command: run.command,
