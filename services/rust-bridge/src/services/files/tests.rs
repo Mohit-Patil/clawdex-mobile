@@ -323,6 +323,32 @@ fn the_files_with_tokens_are_private() {
     assert!(readable(root.write(".env", "x")));
 }
 
+/// These systems open a file by more names than the one that it has.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn a_private_file_cannot_be_read_by_another_name() {
+    let root = Folder::new();
+    let private = root.write(".env.secure", "x");
+    let rules = PathRules::new(&root.at(""), true, &root.at("uploads"), [private]);
+    let names: &[_] = if cfg!(windows) {
+        &[
+            ".ENV.SECURE",
+            ".env.secure.",
+            ".env.secure ",
+            ".env.secure::$DATA",
+        ]
+    } else {
+        &[".ENV.SECURE"]
+    };
+    for name in names {
+        let path = root.at(name);
+        assert_eq!(fs::read(&path).unwrap(), b"x", "{name}");
+        let error = rules.check(&path, Purpose::ReadFile, &|_| true);
+        let error = error.expect_err(name);
+        assert_eq!(error.code(), ErrorCode::PathOutsideRoot, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_file_that_changes_while_it_is_sent_is_never_silently_short() {
     let root = Folder::new();
