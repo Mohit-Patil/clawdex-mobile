@@ -165,11 +165,12 @@ async fn serve() -> Result<(), String> {
 
     let state_dir = state_dir::StateDir::for_port(config.port)
         .map_err(|error| format!("the bridge has no folder for its own files: {error}"))?;
+    let workspace = std::env::var_os("CLAWDEX_WORKSPACE_ROOT").map(Into::into);
     let paths = PathRules::new(
         &config.workdir,
         config.allow_outside_root_cwd,
         &services::uploads::folder(&config.workdir),
-        services::files::private_paths(&config.workdir, &state_dir),
+        services::files::private_paths(&config.workdir, &state_dir, workspace),
     );
     let uploads = Uploads::new(paths.root(), state_dir);
     tokio::spawn(uploads.clone().sweep_daily());

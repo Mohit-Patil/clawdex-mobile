@@ -25,7 +25,7 @@ use chrono::DateTime;
 use futures_util::stream;
 use serde_json::json;
 use std::{
-    env, fs,
+    fs,
     io::{self, Seek, SeekFrom},
     ops::Range,
     path::{Path, PathBuf},
@@ -43,11 +43,10 @@ const WIDTH: HeaderName = HeaderName::from_static("x-image-width");
 const HEIGHT: HeaderName = HeaderName::from_static("x-image-height");
 
 /// What `PathRules` keep from every app: the tokens and the files of the bridge that works in the
-/// folder `root` and has its own files in `state`.
-pub fn private_paths(root: &Path, state: &StateDir) -> Vec<PathBuf> {
+/// folder `root` and has its own files in `state`. The launcher reads its settings, the token among
+/// them, in the folder `workspace`.
+pub fn private_paths(root: &Path, state: &StateDir, workspace: Option<PathBuf>) -> Vec<PathBuf> {
     let home = home_dir().map(|home| home.join(".clawdex"));
-    // The launcher reads its settings, the token among them, in the folder that it names here.
-    let workspace = env::var_os("CLAWDEX_WORKSPACE_ROOT").map(PathBuf::from);
     let settings = workspace.into_iter().chain([root.to_path_buf()]);
     let settings = settings.map(|folder| folder.join(".env.secure"));
     let own = home.into_iter().chain([state.path("")]);

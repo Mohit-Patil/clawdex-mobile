@@ -404,9 +404,13 @@ async fn uploads_do_not_get_into_the_repository_they_lie_in() {
         String::from_utf8(output.stdout).unwrap()
     };
     git(&["init", "-q"]);
-    let upload = bridge.store("u_1", "private.txt", "text/plain", b"x");
-    upload.await.unwrap();
-    assert_eq!(git(&["status", "--porcelain", "-uall"]), "");
+    for id in ["u_1", "u_2"] {
+        let upload = bridge.store(id, "private.txt", "text/plain", b"x");
+        upload.await.unwrap();
+        assert_eq!(git(&["status", "--porcelain", "-uall"]), "", "{id}");
+        // As after a full disk. The next upload repairs it.
+        fs::write(bridge.uploads.folder.join(".gitignore"), "").unwrap();
+    }
 }
 
 #[tokio::test]
@@ -524,9 +528,15 @@ async fn a_client_that_is_still_sending_gets_an_early_answer() {
     let bridge = Bridge::new();
     let server = server(&bridge).await;
     let limit = UPLOAD_BYTES as usize;
-    for (bytes, status) in [(limit, 201), (limit, 200), (limit + 1, 413)] {
+    for (bytes, status) in [
+        (limit, 201),
+        (limit, 200),
+        (limit + 1, 413),
+        (70 * 1024 * 1024, 413),
+    ] {
         let answer = send_all(&server, bytes).await;
-        assert_eq!(answer.unwrap(), format!("HTTP/1.1 {status}"));
+        let shown = format!("HTTP/1.1 {status}");
+        assert_eq!(answer.unwrap(), shown, "{bytes} bytes");
     }
 }
 

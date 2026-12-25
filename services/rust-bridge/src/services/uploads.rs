@@ -49,6 +49,9 @@ const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// A client that sends nothing for so long is gone.
 const SILENCE: Duration = Duration::from_secs(30);
 
+/// For so long the rest of a body is read that got its answer before the end.
+const READ_ON: Duration = Duration::from_secs(120);
+
 const NAME_BYTES: usize = 96;
 
 /// The uploads of one bridge.
@@ -170,7 +173,8 @@ impl Uploads {
         fs::create_dir_all(&month)?;
         // The folder often lies in a repository, where "add all" would publish what is in it.
         let ignored = self.folder.join(".gitignore");
-        if !ignored.exists() {
+        // It is empty when the disk was full or the computer stopped while it was written.
+        if fs::metadata(&ignored).map_or(true, |file| file.len() == 0) {
             fs::write(&ignored, "*\n")?;
         }
         let part = Part(month.join(format!("{}.part", random_name()?)));
@@ -445,13 +449,8 @@ pub async fn post(uploads: &Uploads, request: Request) -> Response {
     // An answer before the end of the body would be lost if the connection closed while the
     // client is still sending.
     tokio::spawn(async move {
-        let mut rest = UPLOAD_BYTES;
-        while let Ok(Some(Ok(chunk))) = timeout(SILENCE, body.next()).await {
-            match rest.checked_sub(chunk.len() as u64) {
-                Some(less) => rest = less,
-                None => break,
-            }
-        }
+        let rest = async { while let Some(Ok(_)) = body.next().await {} };
+        let _ = timeout(READ_ON, rest).await;
     });
     answer
 }

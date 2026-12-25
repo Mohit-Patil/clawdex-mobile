@@ -312,13 +312,15 @@ async fn a_request_without_a_path_is_refused() {
 
 #[test]
 fn the_files_with_tokens_are_private() {
-    let (root, state) = (Folder::new(), Folder::new());
-    let private = private_paths(&root.at(""), &StateDir::at(state.at("")).unwrap());
+    let (root, state, launcher) = (Folder::new(), Folder::new(), Folder::new());
+    let state_dir = StateDir::at(state.at("")).unwrap();
+    let private = private_paths(&root.at(""), &state_dir, Some(launcher.at("")));
     assert!(private.contains(&home_dir().unwrap().join(".clawdex")));
 
     let rules = PathRules::new(&root.at(""), true, &root.at("uploads"), private);
     let readable = |path: PathBuf| rules.check(&path, Purpose::ReadFile, &|_| true).is_ok();
     assert!(!readable(root.write(".env.secure", "x")));
+    assert!(!readable(launcher.write(".env.secure", "x")));
     assert!(!readable(state.write("push.json", "x")));
     assert!(readable(root.write(".env", "x")));
 }
