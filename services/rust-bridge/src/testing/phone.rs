@@ -39,6 +39,11 @@ pub struct Phone {
     instance: Option<String>,
     list_rev: Rev,
     pub rows: BTreeMap<SessionId, SessionRow>,
+    /// Rows of agents whose sessions the bridge has not read since it was started. It shows them
+    /// until then.
+    pub unconfirmed: BTreeMap<SessionId, SessionRow>,
+    /// The ones that turned out to be gone.
+    pub dropped: Vec<SessionId>,
     pub requests: BTreeMap<String, Request>,
     pub agents: Vec<AgentView>,
     /// The sessions on its screen.
@@ -60,6 +65,8 @@ pub struct Chat {
     pub items: Vec<Item>,
     /// `session.open` was answered on this connection.
     follows: bool,
+    /// The bridge did not find the session, and has not read the sessions of its agent.
+    missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -135,10 +142,7 @@ impl Phone {
         match (sent, result) {
             (Sent::Hello, Some(result)) => self.greeted(read(result)),
             (Sent::Open(id), Some(result)) => self.opened(&id, read(result)),
-            // The session does not exist.
-            (Sent::Open(id), None) => {
-                self.chats.remove(&id);
-            }
+            (Sent::Open(id), None) => self.not_found(&id),
             (Sent::Leave(_), Some(_)) | (Sent::OldOpen, _) => {}
             (sent, _) => panic!("{sent:?} got {frame}"),
         }
@@ -170,16 +174,16 @@ impl Phone {
             }
         }
         if hello.sessions.mode == SyncMode::Snapshot {
-            self.rows.clear();
+            self.unconfirmed.append(&mut self.rows);
         }
         self.list(SessionsChanged {
             rev: hello.sessions.rev,
             sessions: hello.sessions.sessions,
             removed: hello.sessions.removed,
         });
+        self.agents(hello.agents);
         let requests = hello.requests.into_iter();
         self.requests = requests.map(|it| (it.id.clone(), it)).collect();
-        self.agents = hello.agents;
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             self.open_again(&id);
         }
@@ -187,7 +191,9 @@ impl Phone {
 
     /// Step 7.
     fn open_again(&mut self, id: &SessionId) {
-        let have = self.chats[id].rev.map(|rev| json!({ "rev": rev }));
+        let chat = self.chats.get_mut(id).expect("a session on the screen");
+        chat.missing = false;
+        let have = chat.rev.map(|rev| json!({ "rev": rev }));
         let mut params = json!({ "sessionId": id });
         if let Some(have) = have {
             params["have"] = have;
@@ -196,6 +202,18 @@ impl Phone {
             params["limit"] = limit.into();
         }
         self.call("session.open", params, Sent::Open(id.clone()));
+    }
+
+    /// Step 7. The session is gone only if the bridge has read the list of its agent.
+    fn not_found(&mut self, id: &SessionId) {
+        let chat = self.chats.get_mut(id).expect("a session on the screen");
+        let agent = chat.session.as_ref().map(|session| &session.row.agent_id);
+        let agent = self.agents.iter().find(|it| Some(&it.id) == agent);
+        if agent.is_some_and(|agent| agent.listed_at.is_none()) {
+            chat.missing = true;
+        } else {
+            self.chats.remove(id);
+        }
     }
 
     /// Step 8.
@@ -234,15 +252,34 @@ impl Phone {
                     self.requests.insert(request.id.clone(), request);
                 }
             }
-            "agents.changed" => self.agents = read::<AgentList>(params).agents,
+            "agents.changed" => {
+                self.agents(read::<AgentList>(params).agents);
+                let chats = self.chats.iter();
+                let missing = chats.filter(|(_, chat)| chat.missing);
+                let missing: Vec<_> = missing.map(|(id, _)| id.clone()).collect();
+                missing.iter().for_each(|id| self.open_again(id));
+            }
             "bridge.changed" | "git.changed" => {}
             _ => panic!("the protocol has no notification {method}"),
         }
     }
 
+    /// Step 6, and the end of step 4: an agent whose list was read has no more rows than it told.
+    fn agents(&mut self, agents: Vec<AgentView>) {
+        self.agents = agents;
+        let read = self.agents.iter().filter(|agent| agent.listed_at.is_some());
+        let read: Vec<_> = read.map(|agent| &agent.id).collect();
+        self.unconfirmed.retain(|id, row| {
+            let gone = read.contains(&&row.agent_id);
+            self.dropped.extend(gone.then(|| id.clone()));
+            !gone
+        });
+    }
+
     /// Steps 4 and 10.
     fn list(&mut self, changed: SessionsChanged) {
         for row in changed.sessions {
+            self.unconfirmed.remove(&row.id);
             let held = self.rows.get(&row.id);
             if held.is_none_or(|held| held.list_rev <= row.list_rev) {
                 self.rows.insert(row.id.clone(), row);

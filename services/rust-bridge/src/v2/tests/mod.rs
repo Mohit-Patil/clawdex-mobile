@@ -3,12 +3,13 @@
 
 use super::*;
 use crate::{
-    core::{hub::Change, model::*},
-    testing::{edge, frames, FakeCore, Phone},
+    core::{api::CoreApi, hub::Change, model::*},
+    testing::{edge, frames, result, FakeCore, Phone},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
+    ops::Range,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -230,6 +231,78 @@ async fn an_app_that_falls_behind_at_any_step_catches_up() {
             }
         }
     }
+}
+
+/// The sessions of the examples and more of them, as an agent tells them.
+fn long_list(more: Range<usize>, rev: Rev) -> Change {
+    let mut sessions = result::<HelloResult>("hello").sessions.sessions;
+    for number in more {
+        let id = SessionId(format!("codex:{number}"));
+        let row = sessions[0].clone();
+        sessions.push(SessionRow { id, ..row });
+    }
+    for row in &mut sessions {
+        row.list_rev = rev;
+    }
+    Change::Rows {
+        changed: SessionsChanged {
+            rev,
+            sessions,
+            removed: Vec::new(),
+        },
+        first_list: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_shows_what_it_had_until_a_new_start_of_the_bridge_has_read_the_lists() {
+    let core = FakeCore::new(&[]);
+    let mut line = Line::new(&core);
+    let chat = result::<Opened>("session.open").session.row.id;
+    line.phone.open(&chat);
+    line.connect();
+    line.run(PAUSE).await;
+    core.publish(long_list(0..3_000, 9_000));
+    line.run(PAUSE).await;
+    line.phone.check(&core);
+    let known = line.phone.clone();
+    let whole = core.session(&chat).whole(None).await.unwrap().unwrap();
+
+    // The next start. It knows no session before the agents have told theirs.
+    let core = FakeCore::new(&[]);
+    let rows = core.rows_since(0, usize::MAX).unwrap().sessions;
+    core.publish(Change::Rows {
+        changed: SessionsChanged {
+            rev: 1,
+            sessions: Vec::new(),
+            removed: rows.into_iter().map(|row| row.id).collect(),
+        },
+        first_list: None,
+    });
+    let ready = core.agents().views();
+    let mut starting = ready.clone();
+    for agent in &mut starting {
+        agent.listed_at = None;
+    }
+    core.agents().set_views(starting);
+    line.edge = edge(&core, "hello");
+    let bridge = &mut Arc::get_mut(&mut line.edge).unwrap().bridge;
+    bridge.instance_id = "in_next".to_string();
+    line.client = None;
+    line.come_back();
+    line.run(PAUSE).await;
+    assert_eq!(line.phone.rows, BTreeMap::new());
+    assert_eq!(line.phone.unconfirmed, known.rows);
+    assert_eq!(line.phone.chats[&chat].items, known.chats[&chat].items);
+
+    // One was deleted in the meantime.
+    core.put_session(whole);
+    core.publish(long_list(1..3_000, 2));
+    core.agents().set_views(ready);
+    line.run(PAUSE).await;
+    line.phone.check(&core);
+    assert_eq!(line.phone.dropped, [SessionId("codex:0".to_string())]);
+    assert_eq!(line.phone.chats[&chat].items, known.chats[&chat].items);
 }
 
 #[tokio::test(start_paused = true)]

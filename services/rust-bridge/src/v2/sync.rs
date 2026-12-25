@@ -136,6 +136,8 @@ impl Sync {
             limits: limits(),
             features: edge.features.clone(),
             default_agent_id: edge.agents.default_agent(),
+            // Before the rows: the app takes it that they hold all sessions of an agent that has
+            // `listedAt`.
             agents: edge.agents.views(),
             sessions: nothing,
             requests: Vec::new(),
@@ -309,11 +311,12 @@ impl Sync {
     fn catch_up(&mut self, frames: &mut Frames) {
         let edge = self.edge.clone();
         self.changes = self.changes.resubscribe();
+        // Before the rows, as in `hello`.
+        self.list.set_agents(edge.agents.views());
         match edge.core.rows_since(self.list.rev(), usize::MAX) {
             Some(changed) => self.list.add(&changed),
             None => self.lost = true,
         }
-        self.list.set_agents(edge.agents.views());
         for id in mem::take(&mut self.requests) {
             match edge.core.request(&id) {
                 // It comes below.
