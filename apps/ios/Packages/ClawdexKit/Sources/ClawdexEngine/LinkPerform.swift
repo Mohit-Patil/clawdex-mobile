@@ -259,7 +259,7 @@ extension ComputerStore {
     }
 
     /// Stores a request. Returns false when nothing changed.
-    private func take(_ request: Request) -> Bool {
+    func take(_ request: Request) -> Bool {
         let held = openRequests.firstIndex { $0.id == request.id }
         let wasClosed = held.map { openRequests[$0].state != .open } ?? false
         if let held {
@@ -306,7 +306,7 @@ extension ComputerStore {
         }
     }
 
-    private func afterFiling(_ work: @escaping @Sendable (any FileStore) async -> Void) {
+    func afterFiling(_ work: @escaping @Sendable (any FileStore) async -> Void) {
         guard let files = env?.files else { return }
         let last = linkWork.filing
         linkWork.filing = Task {
