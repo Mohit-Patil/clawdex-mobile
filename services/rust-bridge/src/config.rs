@@ -27,6 +27,38 @@ pub(crate) struct BridgeConfig {
     pub(crate) show_pairing_qr: bool,
 }
 
+#[cfg(test)]
+impl BridgeConfig {
+    /// A loopback bridge with a token and closed gates. Tests change only the fields they are about.
+    pub(crate) fn for_tests() -> Self {
+        Self {
+            host: "127.0.0.1".to_string(),
+            port: 8787,
+            preview_port: 8788,
+            connect_url: None,
+            preview_connect_url: None,
+            workdir: PathBuf::from("/tmp/workdir"),
+            cli_bin: "codex".to_string(),
+            opencode_cli_bin: "opencode".to_string(),
+            cursor_app_server_bin: "cursor-app-server".to_string(),
+            active_engine: BridgeRuntimeEngine::Codex,
+            enabled_engines: vec![BridgeRuntimeEngine::Codex],
+            opencode_host: "127.0.0.1".to_string(),
+            opencode_port: 4090,
+            opencode_server_username: "opencode".to_string(),
+            opencode_server_password: Some("secret-token".to_string()),
+            auth_token: Some("secret-token".to_string()),
+            auth_enabled: true,
+            allow_insecure_no_auth: false,
+            allow_query_token_auth: false,
+            allow_outside_root_cwd: false,
+            disable_terminal_exec: false,
+            terminal_allowed_commands: HashSet::new(),
+            show_pairing_qr: false,
+        }
+    }
+}
+
 impl BridgeConfig {
     pub(crate) fn from_env() -> Result<Self, String> {
         let host = env::var("BRIDGE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());

@@ -294,29 +294,11 @@ async fn build_test_runtime_backend(
 async fn build_test_state() -> Arc<AppState> {
     let workdir = normalize_path(&env::temp_dir());
     let config = Arc::new(BridgeConfig {
-        host: "127.0.0.1".to_string(),
-        port: 8787,
-        preview_port: 8788,
-        connect_url: None,
-        preview_connect_url: None,
         workdir: workdir.clone(),
         cli_bin: "cat".to_string(),
-        opencode_cli_bin: "opencode".to_string(),
-        cursor_app_server_bin: "cursor-app-server".to_string(),
-        active_engine: BridgeRuntimeEngine::Codex,
         enabled_engines: vec![BridgeRuntimeEngine::Codex, BridgeRuntimeEngine::Opencode],
-        opencode_host: "127.0.0.1".to_string(),
-        opencode_port: 4090,
-        opencode_server_username: "opencode".to_string(),
-        opencode_server_password: Some("secret-token".to_string()),
-        auth_token: Some("secret-token".to_string()),
-        auth_enabled: true,
-        allow_insecure_no_auth: false,
-        allow_query_token_auth: false,
-        allow_outside_root_cwd: false,
         disable_terminal_exec: true,
-        terminal_allowed_commands: HashSet::new(),
-        show_pairing_qr: false,
+        ..BridgeConfig::for_tests()
     });
 
     let hub = Arc::new(ClientHub::new());
@@ -1948,29 +1930,8 @@ fn constant_time_eq_handles_equal_and_different_strings() {
 #[test]
 fn build_pairing_payload_includes_url_and_token_for_connectable_host() {
     let config = BridgeConfig {
-        host: "127.0.0.1".to_string(),
-        port: 8787,
-        preview_port: 8788,
-        connect_url: None,
-        preview_connect_url: None,
-        workdir: PathBuf::from("/tmp/workdir"),
-        cli_bin: "codex".to_string(),
-        opencode_cli_bin: "opencode".to_string(),
-        cursor_app_server_bin: "cursor-app-server".to_string(),
-        active_engine: BridgeRuntimeEngine::Codex,
-        enabled_engines: vec![BridgeRuntimeEngine::Codex],
-        opencode_host: "127.0.0.1".to_string(),
-        opencode_port: 4090,
-        opencode_server_username: "opencode".to_string(),
-        opencode_server_password: Some("secret-token".to_string()),
-        auth_token: Some("secret-token".to_string()),
-        auth_enabled: true,
-        allow_insecure_no_auth: false,
-        allow_query_token_auth: false,
-        allow_outside_root_cwd: false,
-        disable_terminal_exec: false,
-        terminal_allowed_commands: HashSet::new(),
         show_pairing_qr: true,
+        ..BridgeConfig::for_tests()
     };
 
     let payload = build_pairing_payload(&config).expect("pairing payload");
@@ -1985,28 +1946,8 @@ fn build_pairing_payload_includes_url_and_token_for_connectable_host() {
 fn build_pairing_payload_uses_token_only_fallback_for_unspecified_bind_host() {
     let config = BridgeConfig {
         host: "0.0.0.0".to_string(),
-        port: 8787,
-        preview_port: 8788,
-        connect_url: None,
-        preview_connect_url: None,
-        workdir: PathBuf::from("/tmp/workdir"),
-        cli_bin: "codex".to_string(),
-        opencode_cli_bin: "opencode".to_string(),
-        cursor_app_server_bin: "cursor-app-server".to_string(),
-        active_engine: BridgeRuntimeEngine::Codex,
-        enabled_engines: vec![BridgeRuntimeEngine::Codex],
-        opencode_host: "127.0.0.1".to_string(),
-        opencode_port: 4090,
-        opencode_server_username: "opencode".to_string(),
-        opencode_server_password: Some("secret-token".to_string()),
-        auth_token: Some("secret-token".to_string()),
-        auth_enabled: true,
-        allow_insecure_no_auth: false,
-        allow_query_token_auth: false,
-        allow_outside_root_cwd: false,
-        disable_terminal_exec: false,
-        terminal_allowed_commands: HashSet::new(),
         show_pairing_qr: true,
+        ..BridgeConfig::for_tests()
     };
 
     assert!(build_pairing_payload(&config).is_none());
@@ -2021,29 +1962,10 @@ fn build_pairing_payload_uses_token_only_fallback_for_unspecified_bind_host() {
 #[test]
 fn build_pairing_payload_prefers_connect_url_when_configured() {
     let config = BridgeConfig {
-        host: "127.0.0.1".to_string(),
-        port: 8787,
-        preview_port: 8788,
         connect_url: Some("https://octocat-8787.app.github.dev".to_string()),
         preview_connect_url: Some("https://octocat-8788.app.github.dev".to_string()),
-        workdir: PathBuf::from("/tmp/workdir"),
-        cli_bin: "codex".to_string(),
-        opencode_cli_bin: "opencode".to_string(),
-        cursor_app_server_bin: "cursor-app-server".to_string(),
-        active_engine: BridgeRuntimeEngine::Codex,
-        enabled_engines: vec![BridgeRuntimeEngine::Codex],
-        opencode_host: "127.0.0.1".to_string(),
-        opencode_port: 4090,
-        opencode_server_username: "opencode".to_string(),
-        opencode_server_password: Some("secret-token".to_string()),
-        auth_token: Some("secret-token".to_string()),
-        auth_enabled: true,
-        allow_insecure_no_auth: false,
-        allow_query_token_auth: false,
-        allow_outside_root_cwd: false,
-        disable_terminal_exec: false,
-        terminal_allowed_commands: HashSet::new(),
         show_pairing_qr: true,
+        ..BridgeConfig::for_tests()
     };
 
     let payload = build_pairing_payload(&config).expect("pairing payload");
@@ -2057,29 +1979,8 @@ fn build_pairing_payload_prefers_connect_url_when_configured() {
 #[test]
 fn bridge_config_authorization_validates_header_and_query_token_paths() {
     let base = BridgeConfig {
-        host: "127.0.0.1".to_string(),
-        port: 8787,
-        preview_port: 8788,
-        connect_url: None,
-        preview_connect_url: None,
-        workdir: PathBuf::from("/tmp/workdir"),
-        cli_bin: "codex".to_string(),
-        opencode_cli_bin: "opencode".to_string(),
-        cursor_app_server_bin: "cursor-app-server".to_string(),
-        active_engine: BridgeRuntimeEngine::Codex,
         enabled_engines: vec![BridgeRuntimeEngine::Codex, BridgeRuntimeEngine::Opencode],
-        opencode_host: "127.0.0.1".to_string(),
-        opencode_port: 4090,
-        opencode_server_username: "opencode".to_string(),
-        opencode_server_password: Some("secret-token".to_string()),
-        auth_token: Some("secret-token".to_string()),
-        auth_enabled: true,
-        allow_insecure_no_auth: false,
-        allow_query_token_auth: false,
-        allow_outside_root_cwd: false,
-        disable_terminal_exec: false,
-        terminal_allowed_commands: HashSet::new(),
-        show_pairing_qr: false,
+        ..BridgeConfig::for_tests()
     };
 
     let mut headers = HeaderMap::new();
