@@ -36,15 +36,28 @@ pub enum Purpose {
     Git,
     Terminal,
     List,
+    /// The names of all files below a folder.
+    Search,
     ReadFile,
     Image,
+    /// A message mentions it. The agent gets the path, so it may be a folder too.
     Attach,
 }
 
 impl Purpose {
-    /// The other purposes need a folder.
-    fn is_file(self) -> bool {
+    /// The other purposes want a folder.
+    fn wants_file(self) -> bool {
         matches!(self, Self::ReadFile | Self::Image | Self::Attach)
+    }
+
+    /// It only looks at something. A session allows that for its own folder.
+    fn only_looks(self) -> bool {
+        self.wants_file() || self == Self::Search
+    }
+
+    fn fits(self, path: &Path) -> bool {
+        let folder_fits = !self.wants_file() || self == Self::Attach;
+        (self.wants_file() && path.is_file()) || (folder_fits && path.is_dir())
     }
 }
 
@@ -89,7 +102,7 @@ impl PathRules {
 
     /// The real path, with links followed, when `path` exists and may be used for `purpose`. A
     /// relative path starts at the root. `in_session` says whether a path lies in the folder of a
-    /// session that the bridge knows; such files may be read.
+    /// session that the bridge knows; what lies there may be looked at.
     pub fn check(
         &self,
         path: &Path,
@@ -97,66 +110,87 @@ impl PathRules {
         in_session: &dyn Fn(&Path) -> bool,
     ) -> Result<PathBuf, CoreError> {
         let real = real_path(&self.root.join(path)).map_err(|_| missing(path, purpose))?;
-        let fits = if purpose.is_file() {
-            real.is_file()
-        } else {
-            real.is_dir()
-        };
-        if !fits {
-            return Err(missing(path, purpose));
-        }
         let hidden = matches!(purpose, Purpose::ReadFile | Purpose::Image)
             && self.private.iter().any(|private| real.starts_with(private));
         let inside = self.outside_allowed
             || real.starts_with(&self.root)
-            || (purpose.is_file() && (real.starts_with(&self.uploads) || in_session(&real)));
-        if inside && !hidden {
-            return Ok(real);
+            || (purpose.only_looks() && (real.starts_with(&self.uploads) || in_session(&real)));
+        if hidden || !inside {
+            let shown = path.display();
+            return Err(CoreError::new(
+                ErrorCode::PathOutsideRoot,
+                format!("The bridge does not give access to {shown}."),
+            )
+            .with(|data| {
+                data.path = Some(shown.to_string());
+                data.root = Some(path_to_string(&self.root));
+            }));
         }
-        let shown = path.display();
-        Err(CoreError::new(
-            ErrorCode::PathOutsideRoot,
-            format!("The bridge does not give access to {shown}."),
-        )
-        .with(|data| {
-            data.path = Some(shown.to_string());
-            data.root = Some(path_to_string(&self.root));
-        }))
+        if purpose.fits(&real) {
+            Ok(real)
+        } else {
+            Err(unfit(path, purpose, real.is_dir()))
+        }
     }
 }
 
 fn missing(path: &Path, purpose: Purpose) -> CoreError {
-    let shown = path_to_string(path);
-    match purpose {
-        Purpose::SessionCwd | Purpose::Git | Purpose::Terminal => CoreError::new(
-            ErrorCode::CwdInvalid,
-            format!("The folder {shown} does not exist."),
-        )
-        .with(|data| data.cwd = Some(shown)),
-        Purpose::List => CoreError::new(
-            ErrorCode::PathNotFound,
-            format!("The folder {shown} does not exist."),
-        )
-        .with(|data| data.path = Some(shown)),
-        Purpose::ReadFile | Purpose::Image | Purpose::Attach => CoreError::new(
-            ErrorCode::PathNotFound,
-            format!("The file {shown} does not exist."),
-        )
-        .with(|data| data.path = Some(shown)),
+    let shown = path.display();
+    let wanted = if purpose.wants_file() {
+        "file"
+    } else {
+        "folder"
+    };
+    unusable(
+        path,
+        purpose,
+        format!("The {wanted} {shown} does not exist."),
+    )
+}
+
+/// It is there and allowed, but a file where a folder is wanted, or the other way round.
+fn unfit(path: &Path, purpose: Purpose, is_folder: bool) -> CoreError {
+    let shown = path.display();
+    if is_folder {
+        return CoreError::new(ErrorCode::InvalidParams, format!("{shown} is a folder."))
+            .with(|data| data.field = Some("path".to_string()));
+    }
+    let wanted = if purpose.wants_file() {
+        "file"
+    } else {
+        "folder"
+    };
+    unusable(path, purpose, format!("{shown} is not a {wanted}."))
+}
+
+fn unusable(path: &Path, purpose: Purpose, message: String) -> CoreError {
+    let shown = Some(path_to_string(path));
+    if purpose.wants_file() || purpose == Purpose::List {
+        CoreError::new(ErrorCode::PathNotFound, message).with(|data| data.path = shown)
+    } else {
+        CoreError::new(ErrorCode::CwdInvalid, message).with(|data| data.cwd = shown)
     }
 }
 
 /// The path with all links followed. It exists.
 pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
     let real = std::fs::canonicalize(path)?;
-    // Windows answers `\\?\C:\work`, which Git and Node do not accept.
     #[cfg(windows)]
-    if let Some(drive) = real.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        if !drive.starts_with("UNC") {
-            return Ok(PathBuf::from(drive));
-        }
+    if let Some(usual) = real.to_str().and_then(usual_form) {
+        return Ok(PathBuf::from(usual));
     }
     Ok(real)
+}
+
+/// Windows answers `\\?\C:\work`, or `\\?\UNC\server\share` for a folder on the network. Git and Node
+/// want `C:\work` and `\\server\share`.
+#[cfg(any(windows, test))]
+fn usual_form(path: &str) -> Option<String> {
+    let path = path.strip_prefix(r"\\?\")?;
+    Some(match path.strip_prefix(r"UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -250,6 +284,8 @@ mod tests {
         let in_session = |path: &Path| path.starts_with(&other);
         let file = other.join("b.txt");
         assert!(rules.check(&file, Purpose::Attach, &in_session).is_ok());
+        assert!(rules.check(&other, Purpose::Search, &in_session).is_ok());
+        assert!(rules.check(&other, Purpose::List, &in_session).is_err());
         assert!(rules.check(&other, Purpose::Git, &in_session).is_err());
         let uploaded = computer.at("uploads/c.png");
         assert!(rules.check(&uploaded, Purpose::Image, &|_| false).is_ok());
@@ -267,28 +303,42 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_path_is_named() {
+    fn a_path_that_does_not_fit_is_named() {
         let computer = Computer::new();
-        assert_eq!(
-            computer.code(false, "gone", Purpose::SessionCwd),
-            Some(ErrorCode::CwdInvalid)
-        );
-        assert_eq!(
-            computer.code(false, "app/a.txt", Purpose::Git),
-            Some(ErrorCode::CwdInvalid)
-        );
-        assert_eq!(
-            computer.code(false, "app", Purpose::ReadFile),
-            Some(ErrorCode::PathNotFound)
-        );
+        for (path, purpose, code) in [
+            ("gone", Purpose::SessionCwd, ErrorCode::CwdInvalid),
+            ("gone", Purpose::List, ErrorCode::PathNotFound),
+            ("gone", Purpose::Attach, ErrorCode::PathNotFound),
+            ("app/a.txt", Purpose::Git, ErrorCode::CwdInvalid),
+            ("app", Purpose::ReadFile, ErrorCode::InvalidParams),
+            // Whether it fits is only said about a path that is allowed.
+            ("../other", Purpose::ReadFile, ErrorCode::PathOutsideRoot),
+            ("../other/b.txt", Purpose::Git, ErrorCode::PathOutsideRoot),
+        ] {
+            assert_eq!(computer.code(false, path, purpose), Some(code), "{path}");
+        }
         #[cfg(unix)]
-        assert_eq!(
-            computer.code(true, "/dev/null", Purpose::Git),
-            Some(ErrorCode::CwdInvalid)
-        );
-        assert_eq!(
-            computer.code(false, "gone", Purpose::List),
-            Some(ErrorCode::PathNotFound)
-        );
+        for (purpose, code) in [
+            (Purpose::Git, ErrorCode::CwdInvalid),
+            (Purpose::ReadFile, ErrorCode::PathNotFound),
+        ] {
+            assert_eq!(computer.code(true, "/dev/null", purpose), Some(code));
+        }
+    }
+
+    #[test]
+    fn a_message_may_mention_a_folder() {
+        assert_eq!(Computer::new().code(false, "app", Purpose::Attach), None);
+    }
+
+    #[test]
+    fn other_programs_get_the_usual_form_of_a_windows_path() {
+        for (path, usual) in [
+            (r"\\?\C:\work\app", Some(r"C:\work\app")),
+            (r"\\?\UNC\server\share\app", Some(r"\\server\share\app")),
+            (r"C:\work", None),
+        ] {
+            assert_eq!(usual_form(path).as_deref(), usual);
+        }
     }
 }

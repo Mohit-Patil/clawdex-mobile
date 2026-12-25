@@ -66,7 +66,7 @@ pub async fn serve(
     let query = request.uri.query().unwrap_or_default().to_string();
     let found = blocking(move || {
         let path = path_param(&query)?;
-        Found::open(&check_file(&rules, &path, Purpose::ReadFile, &in_session)?)
+        Found::open(&rules.check(&path, Purpose::ReadFile, &in_session)?)
     });
     match found.await {
         Ok(found) => found.answer(&request.method, &request.headers),
@@ -82,24 +82,6 @@ fn path_param(query: &str) -> Result<PathBuf> {
     let path = String::from_utf8(path).ok().map(PathBuf::from);
     path.filter(|path| path.is_absolute())
         .ok_or_else(|| invalid("path", "path must be an absolute path."))
-}
-
-/// As `PathRules::check`, but a folder where a file is wanted is named as such.
-fn check_file(
-    rules: &PathRules,
-    path: &Path,
-    purpose: Purpose,
-    in_session: &dyn Fn(&Path) -> bool,
-) -> Result<PathBuf> {
-    rules.check(path, purpose, in_session).map_err(|error| {
-        let is_folder = error.code() == ErrorCode::PathNotFound
-            && rules.check(path, Purpose::List, in_session).is_ok();
-        if is_folder {
-            invalid("path", format!("{} is a folder.", path.display()))
-        } else {
-            error
-        }
-    })
 }
 
 /// An open file. Everything in the answer is about these bytes, whatever its path leads to later.
@@ -275,7 +257,7 @@ pub(crate) async fn local_image(
     }
     let rules = rules.clone();
     let answer = blocking(move || {
-        let path = check_file(&rules, &path, Purpose::Image, &in_session)?;
+        let path = rules.check(&path, Purpose::Image, &in_session)?;
         let Some(mime) = image_type(&path) else {
             return Ok(refused(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,

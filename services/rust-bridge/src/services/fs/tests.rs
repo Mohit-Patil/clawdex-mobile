@@ -56,7 +56,10 @@ impl Folder {
             query: query.to_string(),
             limit: None,
         };
-        let found = search.search(&self.rules(false), params).await.unwrap();
+        let found = search
+            .search(&self.rules(false), |_| false, params)
+            .await
+            .unwrap();
         assert_eq!(found.cwd, path_to_string(&self.at(cwd)));
         found.entries.into_iter().map(|entry| entry.path).collect()
     }
@@ -201,7 +204,7 @@ async fn a_search_finds_what_the_protocol_shows() {
     call["cwd"] = json!("app");
     let call = serde_json::from_value(call).unwrap();
     let found = FileSearch::default()
-        .search(&computer.rules(false), call)
+        .search(&computer.rules(false), |_| false, call)
         .await;
     let found = json!(found.unwrap());
     let shown = example("fs.search.response")["result"].clone();
@@ -292,7 +295,10 @@ async fn a_search_returns_no_more_than_it_was_asked_for() {
             query: "txt".to_string(),
             limit,
         };
-        let found = search.search(&folder.rules(false), params).await.unwrap();
+        let found = search
+            .search(&folder.rules(false), |_| false, params)
+            .await
+            .unwrap();
         assert_eq!(found.entries.len(), expected);
         assert_eq!(found.entries[2].path, "002.txt");
         assert!(!found.truncated);
@@ -352,7 +358,11 @@ async fn a_slow_git_costs_only_the_new_files() {
         limit: None,
     };
     let (search, rules) = (FileSearch::default(), folder.rules(false));
-    let found = timeout(Duration::from_secs(10), search.search(&rules, params)).await;
+    let found = timeout(
+        Duration::from_secs(10),
+        search.search(&rules, |_| false, params),
+    )
+    .await;
     let found = found.expect("an answer in time").unwrap();
     let paths = found.entries.iter().map(|entry| entry.path.as_str());
     assert!(paths.eq(["tracked.txt"]) && found.truncated, "{found:?}");
@@ -451,7 +461,10 @@ async fn a_folder_with_very_many_files_is_searched_in_part_and_fast() {
             limit: None,
         };
         let started = Instant::now();
-        let found = search.search(&folder.rules(false), params).await.unwrap();
+        let found = search
+            .search(&folder.rules(false), |_| false, params)
+            .await
+            .unwrap();
         times.push(started.elapsed());
         assert!(found.truncated);
         assert!(query != "top" || found.entries[0].path == "top.txt");
@@ -476,7 +489,7 @@ async fn a_search_needs_a_folder_that_is_allowed() {
         };
         let search = FileSearch::default();
         let error = search
-            .search(&folder.rules(false), params)
+            .search(&folder.rules(false), |_| false, params)
             .await
             .unwrap_err();
         assert_eq!(error.code(), code, "{cwd}: {}", error.message);

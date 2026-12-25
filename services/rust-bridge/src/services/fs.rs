@@ -159,13 +159,18 @@ pub struct FileSearch {
 type SharedList = Arc<OnceCell<Arc<FileList>>>;
 
 impl FileSearch {
-    /// The files and folders below `cwd` whose names fit, the best first.
-    pub async fn search(&self, rules: &PathRules, params: FsSearchParams) -> Result<FsMatches> {
+    /// The files and folders below `cwd` whose names fit, the best first. `in_session` says whether
+    /// a path lies in the folder of a session that the bridge knows.
+    pub async fn search(
+        &self,
+        rules: &PathRules,
+        in_session: impl Fn(&Path) -> bool + Send + 'static,
+        params: FsSearchParams,
+    ) -> Result<FsMatches> {
         let rules = rules.clone();
         let wanted = params.cwd;
         let cwd =
-            blocking(move || rules.check(Path::new(&wanted), Purpose::SessionCwd, &|_| false))
-                .await?;
+            blocking(move || rules.check(Path::new(&wanted), Purpose::Search, &in_session)).await?;
         let files = self.files(&cwd).await?;
         let limit = params.limit.unwrap_or(MATCHES).min(MATCHES_MAX) as usize;
         blocking(move || {
