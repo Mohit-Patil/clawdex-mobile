@@ -21,7 +21,8 @@ struct RootShell: View {
     @State private var window: CGSize?
 
     var body: some View {
-        Group {
+        // A ZStack, not a Group: a Group without content is no view at all, so its background would never measure anything.
+        ZStack {
             if let window {
                 let layout = ShellLayout.resolve(width: window.width, height: window.height)
                 Group {
