@@ -143,8 +143,8 @@ fn lies_on_its_side(exif: &[u8]) -> Option<bool> {
     };
     let notes = tiff.get(number(tiff, 4, 4) as usize..)?;
     let count = number(notes, 0, 2) as usize;
-    let mut notes = notes.get(2..)?.chunks_exact(12).take(count);
-    let orientation = notes.find(|note| number(note, 0, 2) == 0x0112)?;
+    let mut notes = notes.get(2..)?.as_chunks::<12>().0.iter().take(count);
+    let orientation = notes.find(|note| number(*note, 0, 2) == 0x0112)?;
     Some((5..=8).contains(&number(orientation, 8, 2)))
 }
 

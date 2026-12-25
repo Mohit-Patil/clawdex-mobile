@@ -380,6 +380,7 @@ pub(crate) struct ResolvedPreviewRequest {
     pub(crate) sanitized_path_and_query: String,
 }
 
+#[allow(clippy::result_large_err)] // the error is the finished answer, made once
 pub(crate) async fn resolve_preview_session_from_request(
     preview: &BrowserPreviewService,
     headers: &HeaderMap,

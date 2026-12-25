@@ -31,18 +31,23 @@ pub async fn history(rules: &PathRules, cwd: &str, limit: Option<u64>) -> Result
     let log = git.read(&args).await?;
     let log = String::from_utf8_lossy(&log);
     let fields: Vec<&str> = log.split('\0').collect();
-    let commits = fields.chunks_exact(6).enumerate().map(|(index, commit)| {
-        let refs = commit[5].split(", ").filter(|name| !name.is_empty());
-        GitCommitInfo {
-            hash: commit[0].to_string(),
-            short_hash: commit[1].to_string(),
-            subject: commit[2].to_string(),
-            author_name: commit[3].to_string(),
-            authored_at: commit[4].parse::<Ms>().unwrap_or(0).saturating_mul(1000),
-            ref_names: refs.map(str::to_string).collect(),
-            is_head: index == 0,
-        }
-    });
+    let commits = fields
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(index, commit)| {
+            let refs = commit[5].split(", ").filter(|name| !name.is_empty());
+            GitCommitInfo {
+                hash: commit[0].to_string(),
+                short_hash: commit[1].to_string(),
+                subject: commit[2].to_string(),
+                author_name: commit[3].to_string(),
+                authored_at: commit[4].parse::<Ms>().unwrap_or(0).saturating_mul(1000),
+                ref_names: refs.map(str::to_string).collect(),
+                is_head: index == 0,
+            }
+        });
     Ok(GitHistory {
         commits: first_items(commits),
         cwd: git.cwd,

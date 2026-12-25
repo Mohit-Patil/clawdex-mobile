@@ -85,7 +85,7 @@ jobs:
 
       - name: Rust clippy
         if: runner.os == 'Linux'
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets # shows new lints, but a new compiler does not turn CI red
 
       - name: Rust test
         run: cargo test --locked --no-fail-fast

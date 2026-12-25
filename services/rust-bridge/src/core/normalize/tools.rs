@@ -1,5 +1,6 @@
 //! Tool calls: what they are, where they stand and what they print (sections 7.3 and 7.4).
 
+use super::edits::with_slashes;
 use super::{ended, ends::open_request, first_line, list, string, NoTurn, Step};
 use crate::{
     acp::profile::{AgentProfile, ReviewShape},
@@ -232,7 +233,7 @@ pub(super) fn describe(tool: &mut ToolBody, update: &Value, profile: &AgentProfi
     if update.get("locations").is_some_and(Value::is_array) {
         let locations = list(update, "locations").iter().filter_map(|location| {
             Some(Location {
-                path: cwd.join(string(location, "path")?).display().to_string(),
+                path: with_slashes(&cwd.join(string(location, "path")?)),
                 line: location.get("line").and_then(Value::as_u64),
             })
         });
