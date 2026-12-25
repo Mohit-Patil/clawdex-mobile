@@ -220,7 +220,7 @@ private struct AgentChip: View {
                 AgentMark(badge: AgentBadge(iconKey: agent?.iconKey ?? "generic", name: name), side: 16).foregroundStyle(cx.textPrimary).accessibilityIgnoresInvertColors()
                 if chip.isFullAccess { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(cx.attention) }
                 if let mode = chip.mode, !largeText, !chip.isFullAccess || width >= 340 {
-                    CappedWidth(limit: 96) { Text(mode).font(CxFont.caption).fontWeight(.medium).foregroundStyle(cx.textSecondary).lineLimit(1) }
+                    CappedWidth(limit: isWide ? 96 : 72) { Text(mode).font(CxFont.caption).fontWeight(.medium).foregroundStyle(cx.textSecondary).lineLimit(1) }
                 }
                 // By the text and not by the field's height: the name takes width from the field, which would then wrap and hide the name again.
                 if isWide, !model.isEmpty, feed.composer.text.count < 40, !feed.composer.text.contains("\n") {
@@ -239,6 +239,8 @@ private struct AgentChip: View {
             .frame(height: 32)
             .background(cx.bgRaised.opacity(0.6), in: .capsule)
             .frame(minWidth: 44)
+            // A frame with only a least width also takes that width when there is little room, and its content lies over the microphone.
+            .fixedSize(horizontal: true, vertical: false)
             .frame(height: 48)
             .contentShape(.rect)
         }
