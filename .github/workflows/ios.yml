@@ -18,12 +18,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Proves the hosted runners can compile, launch and screenshot a SwiftUI app
-  # before the real project lands. Replaced by the app build in apps/ios.
-  toolchain:
-    name: Toolchain probe (${{ matrix.runner }})
+  # Measures which App Transport Security settings let native code reach a
+  # bridge on a LAN or Tailscale address over plain http/ws, and how large a
+  # WebSocket message the system APIs accept. Replaced by the app build.
+  network-policy:
+    name: Network policy probe (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -37,105 +38,225 @@ jobs:
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
     steps:
-      - name: Inventory
+      - name: Boot simulator in the background
         run: |
-          sw_vers
-          sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string
-          df -h / | tail -1
-          ls -d /Applications/Xcode*.app
-          xcodebuild -version
-          swift --version
-          xcrun simctl list runtimes available
-          xcrun simctl list devices available
-          which xcodegen xcbeautify swiftlint swiftformat || true
-
-      - name: Boot simulator
-        run: |
-          start=$(date +%s)
           udid=$(xcrun simctl list devices available -j | python3 -c "
-          import json,sys
-          name='${{ matrix.device }}'
-          found=[]
+          import json, re, sys
+          name = '${{ matrix.device }}'
+          found = []
           for runtime, devices in json.load(sys.stdin)['devices'].items():
-              if 'iOS' not in runtime: continue
-              version=[int(p) for p in runtime.split('iOS-')[1].split('-')]
-              found += [(version, d['udid']) for d in devices if d['name']==name]
+              match = re.search(r'iOS-(\d+)-(\d+)', runtime)
+              if match:
+                  found += [((int(match[1]), int(match[2])), d['udid']) for d in devices if d['name'] == name]
           print(sorted(found)[-1][1])")
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          echo "boot seconds: $(( $(date +%s) - start ))"
+          nohup xcrun simctl bootstatus "$udid" -b > bootstatus.log 2>&1 &
 
-      - name: Compile, install, launch, screenshot
+      - name: Start the test server on LAN and Tailscale style addresses
         run: |
-          mkdir -p probe/Probe.app shots
-          cat > probe/Probe.swift <<'SWIFT'
+          for ip in 192.168.77.77 10.77.77.77 172.20.77.77 100.100.100.100 203.0.113.7; do
+            sudo ifconfig lo0 alias "$ip" 255.255.255.255
+          done
+          echo "100.100.100.100 box.tail1234.ts.net devbox devbox.local box.example.com" | sudo tee -a /etc/hosts
+          cat > server.py <<'PY'
+          import base64, hashlib, http.server, struct, time
+
+          class Handler(http.server.BaseHTTPRequestHandler):
+              protocol_version = "HTTP/1.1"
+
+              def do_GET(self):
+                  if self.headers.get("Upgrade", "").lower() == "websocket":
+                      key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                      accept = base64.b64encode(hashlib.sha1(key.encode()).digest()).decode()
+                      self.send_response(101)
+                      self.send_header("Upgrade", "websocket")
+                      self.send_header("Connection", "Upgrade")
+                      self.send_header("Sec-WebSocket-Accept", accept)
+                      self.end_headers()
+                      if self.path == "/big":
+                          payload = b"x" * (3 << 20)
+                      else:
+                          payload = ("auth=" + str(self.headers.get("Authorization"))).encode()
+                      n = len(payload)
+                      head = b"\x81" + (bytes([n]) if n < 126 else b"\x7f" + struct.pack(">Q", n))
+                      try:
+                          self.wfile.write(head + payload)
+                          self.wfile.flush()
+                          time.sleep(4)
+                      except OSError:
+                          pass
+                      self.close_connection = True
+                  else:
+                      body = b'{"status":"ok"}'
+                      self.send_response(200)
+                      self.send_header("Content-Type", "application/json")
+                      self.send_header("Content-Length", str(len(body)))
+                      self.end_headers()
+                      self.wfile.write(body)
+
+              def log_message(self, *args):
+                  pass
+
+          http.server.ThreadingHTTPServer(("0.0.0.0", 8787), Handler).serve_forever()
+          PY
+          nohup python3 server.py > server.log 2>&1 &
+          sleep 2
+          for host in 100.100.100.100 box.tail1234.ts.net 203.0.113.7; do curl -s "http://$host:8787/health"; echo " $host"; done
+
+      - name: Build the probe with four policies
+        run: |
+          cat > Probe.swift <<'SWIFT'
+          import Foundation
+          import Network
           import SwiftUI
 
           @main
           struct ProbeApp: App {
-              var body: some Scene { WindowGroup { ProbeView() } }
+              var body: some Scene { WindowGroup { Text("probe").task { await Probe.run() } } }
           }
 
-          struct ProbeView: View {
-              @State private var draft = ""
-              var body: some View {
-                  NavigationStack {
-                      List(0..<30, id: \.self) { Text("Session \($0)") }
-                          .navigationTitle("Clawdex")
-                          .toolbar { Button("New", systemImage: "square.and.pencil") {} }
-                          .safeAreaInset(edge: .bottom) {
-                              TextField("Message", text: $draft)
-                                  .padding()
-                                  .modifier(Surface())
-                                  .padding()
-                          }
+          enum Probe {
+              static let hosts = [
+                  "127.0.0.1", "localhost", "192.168.77.77", "10.77.77.77", "172.20.77.77", "100.100.100.100",
+                  "box.tail1234.ts.net", "devbox", "devbox.local", "203.0.113.7", "box.example.com",
+              ]
+
+              static func run() async {
+                  var lines: [String] = []
+                  for host in hosts {
+                      async let http = http(host)
+                      async let ws = ws("ws://\(host):8787/rpc")
+                      async let nw = nw("ws://\(host):8787/rpc")
+                      lines.append("\(host)\thttp=\(await http)\tws=\(await ws)\tnw=\(await nw)")
                   }
+                  let session = URLSession(configuration: .ephemeral)
+                  let task = session.webSocketTask(with: URL(string: "ws://127.0.0.1:8787/big")!)
+                  lines.append("default maximumMessageSize=\(task.maximumMessageSize)")
+                  lines.append("big default=\(await ws("ws://127.0.0.1:8787/big"))")
+                  lines.append("big raised=\(await ws("ws://127.0.0.1:8787/big", max: 64 << 20))")
+                  lines.append("big nw=\(await nw("ws://127.0.0.1:8787/big"))")
+                  let text = lines.joined(separator: "\n") + "\n"
+                  let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("results.txt")
+                  try? text.write(to: url, atomically: true, encoding: .utf8)
               }
-          }
 
-          struct Surface: ViewModifier {
-              func body(content: Content) -> some View {
-                  if #available(iOS 26.0, *) {
-                      content.glassEffect(.regular, in: .capsule)
-                  } else {
-                      content.background(.ultraThinMaterial, in: .capsule)
+              static func describe(_ error: Error) -> String {
+                  let e = error as NSError
+                  return "FAIL(\(e.domain) \(e.code))"
+              }
+
+              static func config() -> URLSessionConfiguration {
+                  let c = URLSessionConfiguration.ephemeral
+                  c.timeoutIntervalForRequest = 6
+                  c.timeoutIntervalForResource = 8
+                  return c
+              }
+
+              static func http(_ host: String) async -> String {
+                  do {
+                      let (data, _) = try await URLSession(configuration: config()).data(from: URL(string: "http://\(host):8787/health")!)
+                      return "ok(\(data.count))"
+                  } catch { return describe(error) }
+              }
+
+              static func ws(_ url: String, max: Int? = nil) async -> String {
+                  var request = URLRequest(url: URL(string: url)!)
+                  request.setValue("Bearer t", forHTTPHeaderField: "Authorization")
+                  let task = URLSession(configuration: config()).webSocketTask(with: request)
+                  if let max { task.maximumMessageSize = max }
+                  task.resume()
+                  do {
+                      let message = try await task.receive()
+                      task.cancel(with: .normalClosure, reason: nil)
+                      switch message {
+                      case .string(let s): return s.count > 100 ? "ok(\(s.count) chars)" : "ok(\(s))"
+                      case .data(let d): return "ok(data \(d.count))"
+                      @unknown default: return "ok(?)"
+                      }
+                  } catch { return describe(error) }
+              }
+
+              static func nw(_ url: String) async -> String {
+                  let options = NWProtocolWebSocket.Options()
+                  options.autoReplyPing = true
+                  options.maximumMessageSize = 64 << 20
+                  options.setAdditionalHeaders([("Authorization", "Bearer t")])
+                  let parameters = NWParameters.tcp
+                  parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
+                  let connection = NWConnection(to: .url(URL(string: url)!), using: parameters)
+                  let queue = DispatchQueue(label: "nw")
+                  final class Once: @unchecked Sendable { var done = false }
+                  let once = Once()
+                  return await withCheckedContinuation { continuation in
+                      @Sendable func finish(_ value: String) {
+                          queue.async {
+                              guard !once.done else { return }
+                              once.done = true
+                              connection.cancel()
+                              continuation.resume(returning: value)
+                          }
+                      }
+                      connection.stateUpdateHandler = { state in
+                          switch state {
+                          case .ready:
+                              connection.receiveMessage { data, _, _, error in
+                                  if let error { finish("FAIL(\(error))") } else {
+                                      let count = data?.count ?? -1
+                                      finish(count > 100 ? "ok(\(count) bytes)" : "ok(\(String(decoding: data ?? Data(), as: UTF8.self)))")
+                                  }
+                              }
+                          case .failed(let error): finish("FAIL(\(error))")
+                          case .waiting(let error): finish("WAITING(\(error))")
+                          default: break
+                          }
+                      }
+                      connection.start(queue: queue)
+                      queue.asyncAfter(deadline: .now() + 8) { finish("TIMEOUT") }
                   }
               }
           }
           SWIFT
-          cat > probe/Probe.app/Info.plist <<'PLIST'
+          xcrun -sdk iphonesimulator swiftc -swift-version 6 -parse-as-library \
+            -target arm64-apple-ios18.0-simulator Probe.swift -o Probe
+          make_app() {
+            local name="$1" ats="$2"
+            mkdir -p "$name.app"
+            cp Probe "$name.app/Probe"
+            cat > "$name.app/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
-            <key>CFBundleIdentifier</key><string>dev.clawdex.probe</string>
+            <key>CFBundleIdentifier</key><string>dev.clawdex.$name</string>
             <key>CFBundleExecutable</key><string>Probe</string>
-            <key>CFBundleName</key><string>Probe</string>
+            <key>CFBundleName</key><string>$name</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>1.0</string>
             <key>CFBundleVersion</key><string>1</string>
             <key>LSRequiresIPhoneOS</key><true/>
             <key>MinimumOSVersion</key><string>18.0</string>
             <key>UILaunchScreen</key><dict/>
-            <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><true/></dict>
+            <key>NSLocalNetworkUsageDescription</key><string>Connects to your bridge.</string>
+            <key>NSAppTransportSecurity</key><dict>$ats</dict>
           </dict></plist>
           PLIST
-          time xcrun -sdk iphonesimulator swiftc -swift-version 6 -parse-as-library \
-            -target arm64-apple-ios18.0-simulator probe/Probe.swift -o probe/Probe.app/Probe
-          codesign --force --sign - probe/Probe.app
-          xcrun simctl install "$UDID" probe/Probe.app
-          xcrun simctl launch "$UDID" dev.clawdex.probe
-          sleep 8
-          xcrun simctl io "$UDID" screenshot shots/light.png
-          xcrun simctl ui "$UDID" appearance dark
-          sleep 3
-          xcrun simctl io "$UDID" screenshot shots/dark.png
-          ls -la shots
+            plutil -lint "$name.app/Info.plist"
+            codesign --force --sign - "$name.app"
+          }
+          insecure="<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>"
+          make_app none ""
+          make_app localonly "<key>NSAllowsLocalNetworking</key><true/>"
+          make_app ranges "<key>NSAllowsLocalNetworking</key><true/><key>NSExceptionDomains</key><dict><key>100.64.0.0/10</key><dict>$insecure</dict><key>ts.net</key><dict><key>NSIncludesSubdomains</key><true/>$insecure</dict></dict>"
+          make_app arbitrary "<key>NSAllowsArbitraryLoads</key><true/>"
 
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: probe-${{ matrix.runner }}
-          path: shots
-          if-no-files-found: warn
-          retention-days: 7
+      - name: Run each policy
+        run: |
+          xcrun simctl bootstatus "$UDID" -b | tail -1
+          for name in none localonly ranges arbitrary; do
+            xcrun simctl install "$UDID" "$name.app"
+            xcrun simctl launch "$UDID" "dev.clawdex.$name"
+            data=$(xcrun simctl get_app_container "$UDID" "dev.clawdex.$name" data)
+            for i in $(seq 1 90); do [ -f "$data/Documents/results.txt" ] && break; sleep 2; done
+            echo "=== policy: $name"
+            cat "$data/Documents/results.txt" || echo "no results"
+          done
