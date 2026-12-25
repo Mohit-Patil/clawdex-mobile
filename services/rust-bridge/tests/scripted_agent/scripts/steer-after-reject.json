@@ -1,0 +1,16 @@
+{
+  "name": "ends its turn at a rejection, just when a message comes",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "git push", "kind": "execute", "status": "in_progress", "rawInput": {"command": "git push"}}}}},
+    {"request": {"method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1"}, "options": [{"optionId": "allow_once", "name": "Allow Once", "kind": "allow_once"}, {"optionId": "cancel", "name": "Reject", "kind": "reject_once"}]}}, "expectResult": {"outcome": {"outcome": "selected", "optionId": "cancel"}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed"}}}},
+    {"expect": "_session/steering", "reply": {"outcome": "promptRequired", "reason": "noRunningTurn"}},
+    {"release": "session/prompt", "reply": {"stopReason": "cancelled"}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "Then not. What instead?"}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

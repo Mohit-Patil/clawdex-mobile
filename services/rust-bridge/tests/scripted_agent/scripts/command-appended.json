@@ -1,0 +1,15 @@
+{
+  "name": "writes output only as pieces to append",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": []}}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "exec_command", "kind": "execute", "title": "echo to-stderr 1>&2; exit 3", "status": "in_progress", "content": [{"type": "terminal", "terminalId": "t1"}], "rawInput": {"command": "/bin/bash -lc 'echo to-stderr 1>&2; exit 3'", "cwd": "/work/project"}, "_meta": {"terminal_info": {"cwd": "/work/project", "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "_meta": {"terminal_output_delta": {"data": "to-stderr\n", "terminal_id": "t1"}, "terminal_exit": {"exit_code": 3, "signal": null, "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "The command "}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "failed."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "idle"}}}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

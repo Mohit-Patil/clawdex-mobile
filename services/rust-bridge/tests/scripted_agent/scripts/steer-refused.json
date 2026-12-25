@@ -1,0 +1,14 @@
+{
+  "name": "wants a message as a new prompt",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "OpenCode", "version": "2.6.7"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"close": {}, "list": {}, "resume": {}}}, "_meta": {"steering": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Almost done."}}}}},
+    {"expect": "_session/steering", "reply": {"outcome": "promptRequired", "reason": "noRunningTurn"}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "Now to your message."}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "opens a session, but its model needs a sign-in",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "OpenCode", "version": "2.6.7"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"close": {}, "list": {}, "resume": {}}}, "_meta": {"steering": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "error": {"code": -32000, "message": "Authentication required: provider authentication required", "data": {}}}
+  ]
+}

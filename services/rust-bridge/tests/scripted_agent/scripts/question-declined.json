@@ -1,0 +1,16 @@
+{
+  "name": "goes on when nobody wants to answer",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": []}}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Which environment?\n- Staging\n- Production\n\nAny notes?"}}}}},
+    {"request": {"method": "elicitation/create", "params": {"sessionId": "s1", "mode": "form", "message": "Which environment? (+1 more)", "requestedSchema": {"type": "object", "properties": {"question_0": {"title": "Which environment?", "_meta": {"codex": {"isOther": true, "isSecret": false}}, "type": "string", "oneOf": [{"const": "Staging", "title": "Staging"}, {"const": "Production", "title": "Production"}, {"const": "None of the above", "title": "None of the above", "description": "Provide a different answer in the note field."}]}, "question_0_note": {"type": "string", "title": "Additional answer or note", "_meta": {"codex": {"questionId": "question_0", "role": "user_note", "isSecret": false}}}, "question_1": {"title": "Any notes?", "_meta": {"codex": {"isOther": false, "isSecret": false}}, "type": "string"}}, "description": "Codex keeps working while you answer. Your answer continues the conversation."}, "_meta": {"codex": {"delivery": "async"}}}}, "expectResult": {"action": "decline"}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "I asked, and"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": " keep workin"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "g."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "idle"}}}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

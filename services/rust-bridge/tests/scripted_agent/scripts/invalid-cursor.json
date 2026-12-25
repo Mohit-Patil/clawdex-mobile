@@ -1,0 +1,12 @@
+{
+  "name": "cannot go on from an old cursor",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "_session/read", "error": {"code": -32602, "message": "Invalid params: invalid cursor", "data": {"reason": "invalid_cursor"}}},
+    {"expect": "_session/read", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Hello"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "Hello again."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "cursor1"}}}},
+    {"release": "_session/read", "reply": {"cursorId": "cursor1"}}
+  ]
+}

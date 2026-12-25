@@ -1,0 +1,15 @@
+{
+  "name": "shows what it writes only when it asks",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "OpenCode", "version": "2.6.7"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"close": {}, "list": {}, "resume": {}}}, "_meta": {"steering": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "write", "title": "write", "kind": "edit", "status": "pending", "locations": [], "rawInput": {}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "in_progress", "kind": "edit", "title": "write", "locations": [{"path": "/work/project/src/new.txt"}], "rawInput": {"path": "src/new.txt", "content": "line one\nline two\n"}}}}},
+    {"request": {"method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1", "name": "write", "title": "src/new.txt", "kind": "edit", "status": "pending", "locations": [{"path": "/work/project/src/new.txt"}], "rawInput": {"path": "src/new.txt", "content": "line one\nline two\n"}, "content": [{"type": "diff", "path": "/work/project/src/new.txt", "oldText": null, "newText": "line one\nline two\n"}]}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "always", "kind": "allow_always", "name": "Always allow"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}}, "expectResult": {"outcome": {"outcome": "selected", "optionId": "once"}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "locations": [{"path": "/work/project/src/new.txt"}], "content": [{"type": "content", "content": {"type": "text", "text": "Created file successfully: src/new.txt"}}], "rawOutput": {"metadata": {"truncated": false}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Added the fi"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "le."}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

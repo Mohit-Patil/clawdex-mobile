@@ -1,0 +1,17 @@
+{
+  "name": "plays a past session from its start, then from a cursor",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "_session/read", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "text one"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "pong"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "cursor1", "anchor": {"type": "agent_message", "messageId": "m2", "position": "after"}, "capabilities": {"read": {}}}}}},
+    {"release": "_session/read", "reply": {"cursorId": "cursor1"}},
+    {"expect": "_session/read", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m3", "content": {"type": "text", "text": "And now?"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "before:turn2", "capabilities": {"fork": {}}, "anchor": {"type": "agent_message", "messageId": "m3", "position": "before"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m4", "content": {"type": "text", "text": "All tests pass."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "cursor2"}}}},
+    {"release": "_session/read", "reply": {"cursorId": "cursor2"}}
+  ]
+}

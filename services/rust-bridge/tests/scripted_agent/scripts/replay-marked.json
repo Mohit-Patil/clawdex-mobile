@@ -1,0 +1,23 @@
+{
+  "name": "plays a past session and marks where turns begin",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "_session/read", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "text first"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "pong"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m3", "content": {"type": "text", "text": "slow"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "before:turn1", "capabilities": {"fork": {}}, "anchor": {"type": "user_message", "messageId": "m3", "position": "before"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m4", "content": {"type": "text", "text": "slow"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "before:turn2", "capabilities": {"fork": {}}, "anchor": {"type": "user_message", "messageId": "m4", "position": "before"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m5", "content": {"type": "text", "text": "text steered"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m6", "content": {"type": "text", "text": "pong"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m7", "content": {"type": "text", "text": "ask"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "before:turn3", "capabilities": {"fork": {}}, "anchor": {"type": "user_message", "messageId": "m7", "position": "before"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m8", "content": {"type": "text", "text": "Which environment?\n- Staging\n- Production\n\nAny notes?"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m9", "content": {"type": "text", "text": "I asked, and keep working."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "messageId": "m10", "content": {"type": "text", "text": "> Which environment?\n\nProduction\n\n> Any notes?\n\nlate"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "before:turn4", "capabilities": {"fork": {}}, "anchor": {"type": "user_message", "messageId": "m10", "position": "before"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "cursor_update", "cursorId": "cursor1", "anchor": {"type": "user_message", "messageId": "m10", "position": "after"}, "capabilities": {"read": {}}}}}},
+    {"release": "_session/read", "reply": {"cursorId": "cursor1"}}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "goes on in the background, whatever is closed",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "OpenCode", "version": "2.6.7"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"close": {}, "list": {}, "resume": {}}}, "_meta": {"steering": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "npm run watch &", "kind": "execute", "status": "in_progress", "rawInput": {"command": "npm run watch &"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "It runs in the background."}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}},
+    {"expect": "session/cancel"},
+    {"expect": "session/close"},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "still watching\n"}}], "rawOutput": {"metadata": {"exit": 0}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "The command has ended."}}}}}
+  ]
+}
