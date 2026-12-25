@@ -89,7 +89,7 @@
                 "steer": true,
                 "fork": true,
                 "delete": true,
-                "rename": false,
+                "rename": true,
                 "images": true,
                 "questions": true,
                 "signOut": false
@@ -609,7 +609,7 @@
                 "steer": true,
                 "fork": true,
                 "delete": true,
-                "rename": false,
+                "rename": true,
                 "images": true,
                 "questions": true,
                 "signOut": false
@@ -783,7 +783,7 @@
                 "steer": true,
                 "fork": true,
                 "delete": true,
-                "rename": false,
+                "rename": true,
                 "images": true,
                 "questions": true,
                 "signOut": false

@@ -562,7 +562,7 @@ First connection:
           "steer": true,
           "fork": true,
           "delete": true,
-          "rename": false,
+          "rename": true,
           "images": true,
           "questions": true,
           "signOut": false
@@ -885,7 +885,7 @@ Reconnection to the same bridge instance:
           "steer": true,
           "fork": true,
           "delete": true,
-          "rename": false,
+          "rename": true,
           "images": true,
           "questions": true,
           "signOut": false
@@ -1420,7 +1420,7 @@ Params: `refresh` (bool, opt): look for the agents' programs again before answer
           "steer": true,
           "fork": true,
           "delete": true,
-          "rename": false,
+          "rename": true,
           "images": true,
           "questions": true,
           "signOut": false
@@ -6135,7 +6135,7 @@ The agent's process ended while the request was open:
           "steer": true,
           "fork": true,
           "delete": true,
-          "rename": false,
+          "rename": true,
           "images": true,
           "questions": true,
           "signOut": false
