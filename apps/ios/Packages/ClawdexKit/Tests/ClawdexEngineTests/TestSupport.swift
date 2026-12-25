@@ -17,7 +17,9 @@ final class FakeClock: Sendable {
     var now: Date { state.withLock { $0.now } }
     /// Every duration `sleep` was asked for, in order.
     var asked: [Double] { state.withLock { $0.asked } }
-    func sleep(_ seconds: Double) async {
+    /// On the main actor by name: Swift 6.3 takes the continuation of a function without an actor through another
+    /// thread, and `settle()`, which counts turns of the main actor, was then sometimes faster than the sleeper.
+    @MainActor func sleep(_ seconds: Double) async {
         await withCheckedContinuation { wake in
             state.withLock {
                 $0.asked.append(seconds)
