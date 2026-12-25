@@ -141,12 +141,12 @@ class Bridge {
     });
   }
 
-  /** Takes the app's connection: a greeting, then every request that is still open. */
+  /** Takes the app's connection: a greeting, then once more the frame of every open request. */
   accept() {
     this.socket.readyState = 1;
     this.socket.onopen({});
     this.write(file('connection.state.notification').frame);
-    this.open.forEach((frame) => this.send(numbered(frame)));
+    this.open.forEach((frame) => this.write(frame));
   }
 
   drop() {
@@ -178,7 +178,8 @@ class Bridge {
   }
 
   /** Starts a turn with the message that the person sent. */
-  startTurn(turnId: string, content: Json) {
+  startTurn(turnId: string, input: Json) {
+    const content = input.map((part: Json) => ({ ...part, text_elements: undefined })); // Only requests have it.
     this.turn(turnId).status = 'in_progress';
     this.put(turnId, { id: `${turnId}:user`, type: 'userMessage', content });
   }
@@ -273,7 +274,7 @@ class Bridge {
   }
 
   private write(frame: Json) {
-    this.socket.onmessage?.({ data: JSON.stringify(frame) });
+    this.socket?.onmessage?.({ data: JSON.stringify(frame) });
   }
 
   private receive({ id, method, params }: Json) {
@@ -448,6 +449,7 @@ function expectTrueScreen() {
     expectWords(approval.command, approval.reason ?? '');
     expect(texts).toEqual(expect.arrayContaining(['Deny', 'Allow once', 'Session']));
     expect(texts.includes('Allow similar')).toBe(Boolean(approval.proposedExecpolicyAmendment?.length));
+    expect(phone.words()).not.toContain(words(`Ran ${approval.command}`)); // It waits for the answer.
   }
 
   const question = bridge.waiting('userInput').at(-1);
@@ -512,6 +514,13 @@ const NOTICES: Record<string, (params: Json) => void> = {
     [primary, secondary]
       .filter(Boolean)
       .forEach(({ usedPercent }) => expect(phone.texts()).toContain(`${100 - usedPercent}%`)),
+};
+
+/** What it says after the next poll. By then the greeting is gone, and the app has read a new piece of text. */
+const LATER: typeof NOTICES = {
+  ...NOTICES,
+  'bridge/connection/state': () => {},
+  'item/agentMessage/delta': ({ delta }) => expectWords(delta),
 };
 
 const BUTTONS: Record<string, string> = {
@@ -594,9 +603,13 @@ async function play(steps: Json[], pause = POLL_MS) {
       continue;
     }
 
-    if (frame.result?.thread) {
-      // The app reads the chat again after a turn. The person must not see it change.
-      expect(itemsOf(frame.result.thread).map(textOf)).toEqual(itemsOf(bridge.read()).map(textOf));
+    // The app reads by itself, and gets what the frames before have told. The file must say the same.
+    if (partner?.method === 'thread/read') {
+      const { status, turns } = bridge.read();
+      expect(frame.result.thread).toEqual({ ...frame.result.thread, status, turns });
+    }
+    if (partner?.method === 'bridge/approvals/list') {
+      expect(frame.result).toEqual(bridge.waiting('approval').reverse());
     }
     const before = { state: bridge.state(), texts: phone.texts() };
     let isForApp = true;
@@ -622,6 +635,7 @@ async function play(steps: Json[], pause = POLL_MS) {
       }
       expectTrueScreen();
       await phone.wait(pause);
+      LATER[method]?.(params);
       expectTrueScreen();
       await expectWholeChat();
     }
@@ -787,10 +801,10 @@ describe.each(['approval', 'userInput'])('a request of the kind %s', (kind) => {
   });
 
   it('is on the screen of an app that connects later', async () => {
-    const open = list.map((params: Json) => ({ ...asked.frame, params })).reverse();
-    await openChat(chatBefore(open.at(-1)), (bridge) => {
-      bridge.open = open;
-    });
+    const listed = list.map((params: Json) => ({ ...asked, frame: { ...asked.frame, params } }));
+    await openChat(chatBefore(asked.frame), (bridge) =>
+      inOrder(older, ...listed).forEach(({ frame }) => bridge.send(frame))
+    );
     expectTrueScreen();
   });
 
