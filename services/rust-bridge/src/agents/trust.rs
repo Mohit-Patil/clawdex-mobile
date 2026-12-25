@@ -17,7 +17,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
@@ -32,6 +32,16 @@ pub struct Trust {
     codex_config: PathBuf,
     /// A decision changes the whole file.
     writing: Mutex<()>,
+}
+
+/// Who said that a project is trusted. `clawdex trust` writes `cli`.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrustedBy {
+    /// The person, in an app.
+    Client,
+    /// The sessions that the person had there with the agent's own program.
+    Sessions,
 }
 
 /// The content of `trust.json`. `clawdex trust` writes it, too.
@@ -84,40 +94,37 @@ impl Trust {
         )
     }
 
-    /// Records that the person trusts the settings in the project that the folder belongs to, and
-    /// returns the root of the project.
-    pub fn allow(&self, agent: &AgentId, folder: &Path, at: Ms) -> io::Result<PathBuf> {
+    /// Records that the settings in the project that the folder belongs to are trusted, and returns
+    /// the root of the project.
+    pub fn allow(
+        &self,
+        agent: &AgentId,
+        folder: &Path,
+        by: TrustedBy,
+        at: Ms,
+    ) -> io::Result<PathBuf> {
         let folder = real_or_written(folder);
         let root = project_root(&folder);
         let _guard = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let mut decisions: Decisions = self.state.read(StateFile::Trust);
         let folders = decisions.folders.entry(agent.clone()).or_default();
-        let decision = json!({ "at": at, "by": "client" });
+        let decision = json!({ "at": at, "by": by });
         folders.insert(root.to_string_lossy().into_owned(), decision);
         self.state.write(StateFile::Trust, &decisions)?;
         Ok(root.to_path_buf())
     }
 
-    /// The settings that the agent would find on its way from the folder up to the root, relative
-    /// to the root.
+    /// The settings that the agent would find on its way up from the folder, the nearest first.
     fn settings(&self, rule: &TrustRule, folder: &Path, root: &Path) -> Vec<String> {
-        let mut files = BTreeSet::new();
-        for place in folder.ancestors().take_while(|it| it.starts_with(root)) {
+        let places = folder
+            .ancestors()
+            .take_while(|place| rule.above_root || place.starts_with(root))
             // The person's own settings for every project.
-            if place == self.home {
-                continue;
-            }
-            for name in rule.settings {
-                files.extend(content(&place.join(name)));
-            }
-        }
-        files
-            .iter()
-            .filter_map(|file| file.strip_prefix(root).ok())
-            .map(|file| {
-                let parts: Vec<_> = file.iter().map(|part| part.to_string_lossy()).collect();
-                parts.join("/")
-            })
+            .filter(|place| *place != self.home);
+        let settings = places.flat_map(|place| rule.settings.iter().map(|name| place.join(name)));
+        settings
+            .flat_map(|path| content(&path))
+            .map(|file| seen_from(root, &file))
             .take(MAX_FILES)
             .collect()
     }
@@ -139,7 +146,8 @@ impl Trust {
                 let mut decided = self.decided_in_codex().into_iter();
                 decided.any(|key| places.iter().flatten().any(|place| names(&key, place)))
             }
-            RecordedTrust::None => false,
+            // The core knows the sessions. It records what they say with `allow`.
+            RecordedTrust::Sessions | RecordedTrust::None => false,
         }
     }
 
@@ -218,14 +226,33 @@ fn names(key: &str, folder: &Path) -> bool {
 
 /// The file, or what is in the folder. What cannot be read counts as well.
 fn content(path: &Path) -> Vec<PathBuf> {
-    match fs::metadata(path) {
-        Ok(metadata) if metadata.is_dir() => match fs::read_dir(path) {
-            Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
-            Err(_) => vec![path.to_path_buf()],
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+    let content = || -> io::Result<Vec<PathBuf>> {
+        if !fs::metadata(path)?.is_dir() {
+            return Ok(vec![path.to_path_buf()]);
+        }
+        let mut entries = fs::read_dir(path)?
+            .map(|entry| Ok(entry?.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        entries.sort();
+        Ok(entries)
+    };
+    content().unwrap_or_else(|error| match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Vec::new(),
         _ => vec![path.to_path_buf()],
-    }
+    })
+}
+
+/// The path of a file from the root on, with `../` when it lies above.
+fn seen_from(root: &Path, file: &Path) -> String {
+    let mut steps = root.ancestors().enumerate();
+    let (up, rest) = steps
+        .find_map(|(up, place)| Some((up, file.strip_prefix(place).ok()?)))
+        .unwrap_or((0, file));
+    let up = std::iter::repeat_n("..".into(), up);
+    let parts: Vec<_> = up
+        .chain(rest.iter().map(|it| it.to_string_lossy()))
+        .collect();
+    parts.join("/")
 }
 
 #[cfg(test)]
@@ -284,12 +311,23 @@ mod tests {
             self.trust.check(&self.agent(agent), &self.path(folder))
         }
 
-        /// What a person would be asked about, and the project it belongs to.
+        /// What a person would be asked about, and the project it belongs to. OpenCode also looks
+        /// above the folder of this test, where a real home folder can lie.
         fn asks(&self, agent: &str, folder: &str) -> Option<(String, PathBuf)> {
             let error = self.check(agent, folder).err()?;
             assert_eq!(error.code(), ErrorCode::FolderUntrusted);
-            let data = *error.data;
-            Some((data.files.unwrap().join(" "), data.root.unwrap().into()))
+            let root = PathBuf::from(error.data.root.unwrap());
+            let mut files = error.data.files.unwrap();
+            files.retain(|file| normalize_path(&root.join(file)).starts_with(self.path("")));
+            (!files.is_empty()).then(|| (files.join(" "), root))
+        }
+
+        fn allow(&self, agent: &str, folder: &str, by: TrustedBy) -> PathBuf {
+            let agent = AgentId(agent.to_string());
+            let folder = self.path(folder);
+            self.trust
+                .allow(&agent, &folder, by, 1798190398000)
+                .unwrap()
         }
 
         /// Writes Codex's config with its answer for a folder.
@@ -379,6 +417,68 @@ mod tests {
     }
 
     #[test]
+    fn opencode_uses_settings_up_to_the_top_of_the_file_system() {
+        for (settings, asked) in [
+            (
+                "work/app/packages/api/opencode.json",
+                "packages/api/opencode.json",
+            ),
+            ("work/app/opencode.jsonc", "opencode.jsonc"),
+            ("work/app/.opencode/plugin/a.js", ".opencode/plugin"),
+            ("work/opencode.json", "../opencode.json"),
+            (".opencode/opencode.json", "../../.opencode/opencode.json"),
+            ("work/app/packages/web/opencode.json", ""),
+            ("work/app/packages/api/config.json", ""),
+        ] {
+            let computer = Computer::new();
+            assert_eq!(computer.asks("opencode", "work/app/packages/api"), None);
+            computer.write(settings, "");
+            let expected = (!asked.is_empty()).then(|| (asked.into(), computer.path("work/app")));
+            assert_eq!(
+                computer.asks("opencode", "work/app/packages/api"),
+                expected,
+                "{settings}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_nearest_settings_come_first() {
+        let computer = Computer::new();
+        for settings in [
+            "opencode.json",
+            "work/app/.opencode/opencode.json",
+            "work/app/.opencode/command/a.md",
+            "work/app/opencode.json",
+            "work/app/packages/api/opencode.jsonc",
+        ] {
+            computer.write(settings, "");
+        }
+        let (files, _) = computer.asks("opencode", "work/app/packages/api").unwrap();
+        assert_eq!(
+            files,
+            "packages/api/opencode.jsonc opencode.json .opencode/command \
+             .opencode/opencode.json ../../opencode.json"
+        );
+    }
+
+    /// The core looks for such a session when the folder was refused, and records it here.
+    #[test]
+    fn a_project_passes_in_which_the_person_has_used_the_agent() {
+        let computer = Computer::new();
+        assert_eq!(computer.asks("opencode", "work/app"), None);
+        computer.write("work/app/opencode.json", "");
+        assert!(computer.asks("opencode", "work/app").is_some());
+
+        let root = computer.allow("opencode", "work/app/packages/api", TrustedBy::Sessions);
+        assert_eq!(root, computer.path("work/app"));
+        assert_eq!(computer.asks("opencode", "work/app"), None);
+        let written: Value = computer.trust.state.read(StateFile::Trust);
+        let decision = &written["folders"]["opencode"][root.to_str().unwrap()];
+        assert_eq!(decision, &json!({"at": 1798190398000i64, "by": "sessions"}));
+    }
+
+    #[test]
     fn codex_can_keep_its_config_elsewhere() {
         let mut computer = Computer::new();
         computer.write("work/app/.codex/config.toml", "");
@@ -408,12 +508,7 @@ mod tests {
         let old = json!({"folders": {"codex": {"/gone": {"at": 1, "by": "cli"}}}});
         computer.trust.state.write(state, &old).unwrap();
 
-        let codex = AgentId("codex".to_string());
-        let folder = computer.path("work/app/packages/api");
-        let root = computer
-            .trust
-            .allow(&codex, &folder, 1798190398000)
-            .unwrap();
+        let root = computer.allow("codex", "work/app/packages/api", TrustedBy::Client);
         assert_eq!(root, computer.path("work/app"));
         assert_eq!(computer.asks("codex", "work/app/packages/api"), None);
         assert_eq!(computer.asks("codex", "work/app"), None);
@@ -461,7 +556,6 @@ mod tests {
     #[test]
     fn each_agent_has_its_own_settings() {
         let computer = Computer::new();
-        computer.write("work/app/opencode.json", "");
         computer.write("work/app/.claude/commands/review.md", "");
         fs::create_dir(computer.path("work/app/.codex")).unwrap();
         for agent in ["codex", "opencode", "claude", "cursor"] {
@@ -472,18 +566,21 @@ mod tests {
         let files = ".claude/settings.local.json .mcp.json".to_string();
         let expected = Some((files, computer.path("work/app")));
         assert_eq!(computer.asks("claude", "work/app"), expected);
-        assert_eq!(computer.asks("codex", "work/app"), None);
-        assert_eq!(computer.asks("cursor", "work/app"), None);
+        for agent in ["codex", "opencode", "cursor"] {
+            assert_eq!(computer.asks(agent, "work/app"), None, "{agent}");
+        }
     }
 
     #[test]
     fn the_settings_in_the_home_folder_are_the_persons_own() {
         let computer = Computer::new();
         computer.write("home/.claude/settings.json", "");
+        // OpenCode installs itself there.
+        computer.write("home/.opencode/bin/opencode", "");
         computer.write("home/notes/today.md", "");
         // Some people keep their home folder in Git.
         computer.write("home/.git/HEAD", "");
-        for agent in ["codex", "claude"] {
+        for agent in ["codex", "opencode", "claude"] {
             assert_eq!(computer.asks(agent, "home"), None);
             assert_eq!(computer.asks(agent, "home/notes"), None);
         }
@@ -495,8 +592,12 @@ mod tests {
     fn a_folder_that_is_gone_is_judged_by_what_is_left() {
         let computer = Computer::new();
         assert_eq!(computer.asks("codex", "work/app/gone/api"), None);
+        // It can also be a file by now.
+        let file = "work/app/packages/api/main.js";
+        assert_eq!(computer.asks("codex", file), None);
         computer.write("work/app/.codex/config.toml", "");
         assert!(computer.asks("codex", "work/app/gone/api").is_some());
+        assert!(computer.asks("codex", file).is_some());
     }
 
     #[test]
@@ -531,16 +632,21 @@ mod tests {
             computer.codex_says("work", "trust_level = 'trusted'");
             assert!(computer.asks("codex", "work/tree").is_some());
 
-            let codex = AgentId("codex".to_string());
-            computer
-                .trust
-                .allow(&codex, &computer.path("work/app"), 1)
-                .unwrap();
+            computer.allow("codex", "work/app", TrustedBy::Client);
             assert_eq!(computer.asks("codex", "work/tree"), None);
         }
     }
 
     /// To make a link takes a special right on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn settings_that_cannot_be_read_count() {
+        let computer = Computer::new();
+        std::os::unix::fs::symlink(".codex", computer.path("work/app/.codex")).unwrap();
+        let expected = (".codex".to_string(), computer.path("work/app"));
+        assert_eq!(computer.asks("codex", "work/app"), Some(expected));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_leads_to_the_same_project() {

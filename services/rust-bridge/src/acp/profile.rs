@@ -199,6 +199,8 @@ pub struct LoginStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrustRule {
     pub settings: &'static [&'static str],
+    /// The agent also uses those that lie above the root of the project.
+    pub above_root: bool,
     pub recorded: RecordedTrust,
 }
 
@@ -207,6 +209,9 @@ pub struct TrustRule {
 pub enum RecordedTrust {
     /// `[projects."<path>"] trust_level` in `$CODEX_HOME/config.toml`.
     CodexConfig,
+    /// The agent never asks and keeps none. A session that the person had in the project with the
+    /// agent's own program counts as one.
+    Sessions,
     /// The bridge does not read any.
     None,
 }
@@ -343,6 +348,7 @@ static CODEX: AgentProfile = AgentProfile {
     time_from_id: TimeFromId::UuidV7,
     trust: Some(TrustRule {
         settings: &[".codex"],
+        above_root: false,
         recorded: RecordedTrust::CodexConfig,
     }),
     ..GENERIC
@@ -378,6 +384,11 @@ static OPENCODE: AgentProfile = AgentProfile {
     slash: &[("thread/compact/start", "/compact")],
     sign_in_command: "opencode auth login",
     time_from_id: TimeFromId::OpenCode,
+    trust: Some(TrustRule {
+        settings: &["opencode.json", "opencode.jsonc", ".opencode"],
+        above_root: true,
+        recorded: RecordedTrust::Sessions,
+    }),
     ..GENERIC
 };
 
@@ -402,6 +413,7 @@ static CLAUDE: AgentProfile = AgentProfile {
             ".claude/settings.local.json",
             ".mcp.json",
         ],
+        above_root: false,
         recorded: RecordedTrust::None,
     }),
     ..GENERIC
