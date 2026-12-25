@@ -33,11 +33,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: macos-26, xcode: "26.6", device: iPhone 17 Pro }
-          - { image: xcode-27, xcode: "27.2", device: iPhone 18 Pro }
+          # The full list, on the Xcode that builds the release.
+          - image: macos-26
+            xcode: "26.6"
+            device: iPhone 17 Pro
+            pad: iPad Pro 11-inch
+            tests: -skip-testing:ClawdexUITests/SceneTests/testScenesPad -skip-testing:ClawdexUITests/SceneTests/testScenesSmoke
+          # The short list, on the newest iOS.
+          - image: xcode-27
+            xcode: "27.2"
+            device: iPhone 18 Pro
+            tests: >-
+              -only-testing:ClawdexTests -only-testing:ClawdexUITests/SceneTests/testScenesSmoke
+              -only-testing:ClawdexUITests/ScrollProbeTests -only-testing:ClawdexUITests/DiffProbeTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-      BUNDLE_ID: com.mohitpatil973.clawdexmobile
       DEVICE: ${{ matrix.device }}
       OUT: ${{ github.workspace }}/apps/ios/build
     defaults:
@@ -57,14 +67,12 @@ jobs:
       - name: Boot the newest matching simulator
         run: |
           xcodebuild -version
-          udid=$(xcrun simctl list devices available --json | jq -r --arg name "$DEVICE" '
-            [.devices | to_entries[] | select(.key | contains(".iOS-"))
-              | (.key | [scan("[0-9]+") | tonumber]) as $version
-              | .value[] | select(.name == $name) | {version: $version, udid}]
-            | sort_by(.version) | last | .udid // empty')
-          if [ -z "$udid" ]; then xcrun simctl list devices available; exit 1; fi
+          udid=$(Tools/simulator.sh "$DEVICE")
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
+
+      - name: Package tests on the Mac
+        run: swift test --package-path Packages/ClawdexKit
 
       # Ad hoc signing needs no account. Do not use CODE_SIGNING_ALLOWED=NO here: it drops the
       # entitlements, and the Keychain then fails in the simulator with -34018.
@@ -82,28 +90,31 @@ jobs:
         run: |
           set -o pipefail
           xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100
           xcodebuild test-without-building -project Clawdex.xcodeproj -scheme Clawdex \
             -destination "id=$UDID" -derivedDataPath "$OUT" \
-            -resultBundlePath "$OUT/Tests.xcresult" -parallel-testing-enabled NO \
+            -resultBundlePath "$OUT/Tests.xcresult" -parallel-testing-enabled NO ${{ matrix.tests }} \
             | xcbeautify --renderer github-actions
 
-      - name: Launch and take screenshots
-        if: ${{ !cancelled() }}
+      - name: Test on an iPad
+        if: ${{ matrix.pad && !cancelled() }}
         run: |
-          mkdir -p "$OUT/shots"
-          xcrun simctl install "$UDID" "$OUT/Build/Products/Debug-iphonesimulator/Clawdex.app"
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100
-          for look in light dark; do
-            xcrun simctl ui "$UDID" appearance "$look"
-            pid=$(xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -ClawdexDemo YES | awk '{print $NF}')
-            sleep 5
-            xcrun simctl io "$UDID" screenshot "$OUT/shots/home-$look.png"
-            kill -0 "$pid" # simulator apps are ordinary processes of this Mac: fails if the app crashed
-          done
+          set -o pipefail
+          udid=$(Tools/simulator.sh "${{ matrix.pad }}")
+          xcrun simctl shutdown "$UDID"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
+          xcodebuild test-without-building -project Clawdex.xcodeproj -scheme Clawdex \
+            -destination "id=$udid" -derivedDataPath "$OUT" \
+            -resultBundlePath "$OUT/TestsPad.xcresult" -parallel-testing-enabled NO \
+            -only-testing:ClawdexUITests/SceneTests/testScenesPad \
+            | xcbeautify --renderer github-actions
 
-      - name: Collect UI test screenshots
+      # Every picture keeps the name its test gave it: <scene>-<device>-<appearance>-<size>.png
+      - name: Collect the screenshots
         if: ${{ !cancelled() }}
-        run: xcrun xcresulttool export attachments --path "$OUT/Tests.xcresult" --output-path "$OUT/shots/tests"
+        run: Tools/screenshots.sh "$OUT/shots" "$OUT"/Tests*.xcresult
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -116,5 +127,5 @@ jobs:
         if: failure()
         with:
           name: test-results-${{ matrix.device }}
-          path: apps/ios/build/Tests.xcresult
+          path: apps/ios/build/Tests*.xcresult
           if-no-files-found: ignore

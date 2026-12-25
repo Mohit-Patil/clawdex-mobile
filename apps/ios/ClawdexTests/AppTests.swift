@@ -3,8 +3,15 @@ import ClawdexKit
 import SwiftUI
 import Testing
 
+/// Hosted tests: they run inside the app on a simulator. On Linux they are type-checked only.
 @MainActor struct AppTests {
-    @Test func homeViewBuilds() {
-        _ = HomeView().environment(ThreadStore.demo)
+    @Test(arguments: DemoScene.allCases) func everySceneBuildsItsRootView(scene: DemoScene) {
+        let model = scene.model()
+        _ = RootView().environment(model).cxTheme(.dark)
+    }
+
+    @Test func paletteBecomesColours() {
+        let cx = Cx(palette: .resolve(dark: true))
+        #expect(cx.textPrimary == Color(RGBA(0xF3F4F8)))
     }
 }
