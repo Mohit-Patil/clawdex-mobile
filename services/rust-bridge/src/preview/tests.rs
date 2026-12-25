@@ -125,6 +125,14 @@ async fn a_port_where_nobody_listens_is_no_web_server() {
     assert_eq!(loopback_http_url(&service().http, port).await, None);
 }
 
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_program_that_hangs_is_given_up() {
+    let started = tokio::time::Instant::now();
+    assert_eq!(read_command_stdout("sleep", &["100"]).await, None);
+    assert_eq!(started.elapsed().as_secs(), 5);
+}
+
 /// The first is a computer that speaks English, the second one that speaks German.
 #[cfg(windows)]
 #[test]

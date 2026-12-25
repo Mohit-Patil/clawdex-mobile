@@ -1,6 +1,9 @@
-use crate::*;
+use crate::{services::quiet_program, *};
 
 pub(crate) const BROWSER_PREVIEW_DISCOVERY_HTTP_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// `lsof` can wait for ever for a network drive that is gone.
+const PORT_LIST_TIME: Duration = Duration::from_secs(5);
 
 pub(crate) async fn discover_loopback_listening_ports(excluded_ports: &[u16]) -> Vec<u16> {
     let mut ports = HashSet::new();
@@ -37,13 +40,8 @@ pub(crate) async fn discover_loopback_listening_ports(excluded_ports: &[u16]) ->
 }
 
 pub(crate) async fn read_command_stdout(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .await
-        .ok()?;
+    let output = quiet_program(program).args(args).output();
+    let output = timeout(PORT_LIST_TIME, output).await.ok()?.ok()?;
     if !output.status.success() {
         return None;
     }
