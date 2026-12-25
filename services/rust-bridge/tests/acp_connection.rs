@@ -8,7 +8,7 @@ use codex_rust_bridge::acp::{
     agent::{AcpError, AgentConn, AgentMsg, RpcError},
     client::AgentEvent,
 };
-use harness::{after, play, script_file, update, Mailbox, Stage, LIMIT};
+use harness::{after, play, script, script_file, update, Mailbox, Stage, LIMIT};
 use serde_json::{json, Value};
 use std::{collections::HashMap, time::Duration};
 use tokio::time;
@@ -376,14 +376,16 @@ async fn calls_of_sessions_count_as_silence_too() {
     agent.finish().await;
 }
 
+/// Text, or answers that nobody waits for.
 #[tokio::test]
 async fn a_hundred_lines_that_are_no_messages_end_the_connection() {
-    let mut agent = Stage::new("some-agent", &script_file("garbage.json"))
-        .play()
-        .await
-        .unwrap();
-    let reason = agent.end().await;
-    assert!(reason.starts_with("garbage"), "{reason}");
+    let answer = r#"{"jsonrpc":"2.0","id":99,"result":{}}"#;
+    let answers = script(json!([{"garbage": answer, "times": 100}]));
+    for script in [script_file("garbage.json"), answers] {
+        let mut agent = Stage::new("some-agent", &script).play().await.unwrap();
+        let reason = agent.end().await;
+        assert!(reason.starts_with("garbage"), "{reason}");
+    }
 }
 
 #[tokio::test]

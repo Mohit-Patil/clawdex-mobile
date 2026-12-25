@@ -271,7 +271,10 @@ async fn an_agent_that_closes_a_pipe_and_runs_on_is_ended() {
     ]))
     .await;
     deaf.event().await;
-    deaf.conn.notify("session/cancel", json!({}));
+    // More than a pipe holds. A short message can still go in: a program that another test starts at
+    // this moment has a copy of the pipe until it runs.
+    deaf.conn
+        .notify("session/cancel", json!("x".repeat(1024 * 1024)));
     let reason = deaf.end().await;
     assert!(!ended_well(&reason), "{reason}");
 }
