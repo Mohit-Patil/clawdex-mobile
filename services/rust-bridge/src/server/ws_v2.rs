@@ -1,0 +1,211 @@
+//! The socket of the new apps, `GET /v2/rpc` (docs/bridge-protocol.md, section 1): it carries the
+//! frames of `v2::Client`, and it ends connections that are of no use.
+
+use crate::v2::{Client, Edge, REQUEST_BYTES};
+use axum::{
+    extract::{
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
+        State,
+    },
+    response::Response,
+    Error,
+};
+use futures_util::{
+    stream::{SplitSink, SplitStream},
+    SinkExt, StreamExt,
+};
+use std::{collections::VecDeque, future::poll_fn, sync::Arc, task::ready, time::Duration};
+use tokio::{
+    select,
+    sync::watch,
+    time::{interval_at, sleep, sleep_until, timeout, Instant, MissedTickBehavior},
+};
+use tokio_tungstenite::tungstenite;
+
+/// How long a socket waits for `hello`.
+const HELLO: Duration = Duration::from_secs(10);
+const PING: Duration = Duration::from_secs(20);
+/// An app that answers a ping later than this has nothing on its screen.
+const PONG: Duration = Duration::from_secs(5);
+/// Pings in a row without an answer that end a connection.
+const UNANSWERED: u32 = 2;
+/// Bytes that may wait for an app that reads slowly.
+const WAITING_BYTES: usize = 4 * 1_048_576;
+/// How long a connection may take to end.
+const GOODBYE: Duration = Duration::from_secs(3);
+
+const SHUTTING_DOWN: (u16, &str) = (1001, "The bridge is shutting down.");
+const BINARY: (u16, &str) = (1003, "Frames are text.");
+const TOO_LARGE: (u16, &str) = (1009, "That frame is larger than limits.requestBytes.");
+const NO_HELLO: (u16, &str) = (4001, "The first frame has to be hello.");
+const TOO_SLOW: (u16, &str) = (4008, "Too many frames wait for this app.");
+
+/// The sockets of all new apps.
+#[derive(Clone)]
+pub struct Sockets {
+    edge: Arc<Edge>,
+    /// True when they have to end. Each of them holds a receiver.
+    ending: watch::Sender<bool>,
+}
+
+impl Sockets {
+    pub fn new(edge: Arc<Edge>) -> Self {
+        Self {
+            edge,
+            ending: watch::Sender::new(false),
+        }
+    }
+
+    /// The handler of the route. The caller has checked the token.
+    pub async fn open(State(sockets): State<Self>, upgrade: WebSocketUpgrade) -> Response {
+        let ending = sockets.ending.subscribe();
+        upgrade
+            .max_message_size(REQUEST_BYTES)
+            .max_frame_size(REQUEST_BYTES)
+            .on_upgrade(|socket| serve(socket, sockets.edge, ending))
+    }
+
+    /// Tells every app that the bridge shuts down. Returns when all of them are gone, or when it
+    /// took too long.
+    pub async fn close(&self) {
+        self.ending.send_replace(true);
+        if timeout(GOODBYE, self.ending.closed()).await.is_err() {
+            eprintln!("not every app said goodbye in time");
+        }
+    }
+}
+
+async fn serve(socket: WebSocket, edge: Arc<Edge>, mut ending: watch::Receiver<bool>) {
+    let (sink, mut stream) = socket.split();
+    let mut out = Out {
+        sink,
+        waiting: VecDeque::new(),
+        bytes: 0,
+    };
+    let mut client = Client::new(edge);
+    let start = Instant::now();
+    let mut ping = interval_at(start + PING, PING);
+    // After the computer slept, one ping is enough.
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut unanswered = 0;
+    let mut late = None;
+
+    let end = loop {
+        select! {
+            // What the bridge has to do comes before what an app wants from it.
+            biased;
+            Err(_) = out.flush() => break None,
+            () = client.work() => {}
+            _ = ending.wait_for(|ending| *ending) => break Some(SHUTTING_DOWN),
+            () = sleep_until(start + HELLO), if !client.is_greeted() => break Some(NO_HELLO),
+            _ = ping.tick() => {
+                if unanswered == UNANSWERED {
+                    break None;
+                }
+                unanswered += 1;
+                late = Some(Instant::now() + PONG);
+                out.ping();
+            }
+            () = sleep_until(late.unwrap_or(start)), if late.is_some() => {
+                late = None;
+                client.silent();
+            }
+            frame = stream.next(), if client.has_room() => match frame {
+                Some(Ok(Message::Text(text))) => client.receive(&text),
+                Some(Ok(Message::Pong(_))) => {
+                    unanswered = 0;
+                    late = None;
+                }
+                // The library answers it.
+                Some(Ok(Message::Ping(_))) => {}
+                Some(Ok(Message::Binary(_))) => break Some(BINARY),
+                Some(Err(error)) if is_too_large(&error) => break Some(TOO_LARGE),
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break None,
+            },
+        }
+        for frame in client.take_frames() {
+            out.push(frame);
+        }
+        if out.bytes > WAITING_BYTES {
+            // It gets the state when it connects again.
+            out.waiting.clear();
+            break Some(TOO_SLOW);
+        }
+    };
+    // From here on the app follows nothing, and pushes go to its phone.
+    drop(client);
+    goodbye(out, stream, end).await;
+}
+
+/// Ends the connection. The app reads why, unless it is gone.
+async fn goodbye(mut out: Out, mut stream: SplitStream<WebSocket>, end: Option<(u16, &str)>) {
+    let goodbye = async {
+        if let Some((code, reason)) = end {
+            eprintln!("closing the connection of an app ({code}): {reason}");
+            let reason = reason.into();
+            let close = Message::Close(Some(CloseFrame { code, reason }));
+            out.waiting.push_back(close);
+            if out.flush().await.is_err() {
+                return;
+            }
+        }
+        // A connection that ends with something unread can take the last frames along, so this waits
+        // for the answer of the app.
+        while let Some(Ok(_)) = stream.next().await {}
+        if end == Some(TOO_LARGE) {
+            // Nothing can be read any more.
+            sleep(GOODBYE).await;
+        }
+    };
+    // When it takes longer, the app is gone too.
+    let _ = timeout(GOODBYE, goodbye).await;
+}
+
+/// Frames on their way to an app.
+struct Out {
+    sink: SplitSink<WebSocket, Message>,
+    waiting: VecDeque<Message>,
+    /// Text in `waiting`.
+    bytes: usize,
+}
+
+impl Out {
+    fn push(&mut self, frame: String) {
+        self.bytes += frame.len();
+        self.waiting.push_back(Message::text(frame));
+    }
+
+    /// An app that reads slowly has to see it in time, so it goes in front.
+    fn ping(&mut self) {
+        self.waiting.push_front(Message::Ping(Default::default()));
+    }
+
+    /// Writes everything that waits. Dropping the future loses nothing.
+    async fn flush(&mut self) -> Result<(), Error> {
+        poll_fn(|cx| loop {
+            if self.waiting.is_empty() {
+                return self.sink.poll_flush_unpin(cx);
+            }
+            ready!(self.sink.poll_ready_unpin(cx))?;
+            if let Some(message) = self.waiting.pop_front() {
+                if let Message::Text(text) = &message {
+                    self.bytes -= text.len();
+                }
+                self.sink.start_send_unpin(message)?;
+            }
+        })
+        .await
+    }
+}
+
+fn is_too_large(error: &Error) -> bool {
+    use tungstenite::{error::CapacityError, Error};
+    let error = std::error::Error::source(error).and_then(|error| error.downcast_ref());
+    matches!(
+        error,
+        Some(Error::Capacity(CapacityError::MessageTooLong { .. }))
+    )
+}
+
+#[cfg(test)]
+mod tests;

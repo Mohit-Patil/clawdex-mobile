@@ -70,7 +70,7 @@ mod process_ctl;
 mod protocol;
 mod push;
 mod queue;
-mod server;
+pub mod server;
 pub mod services;
 mod state;
 pub mod state_dir;

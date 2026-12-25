@@ -1,6 +1,7 @@
 mod dispatch;
 mod http;
 mod ws;
+pub mod ws_v2;
 
 pub(crate) use dispatch::*;
 pub(crate) use http::*;
