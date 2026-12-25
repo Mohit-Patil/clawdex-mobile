@@ -354,7 +354,7 @@ mod tests {
         for broken in [&b""[..], b"\0\0\0", b"b_01\n", b"\xff\xfe"] {
             fs::write(state.path("bridge-id"), broken).unwrap();
             let new = state.bridge_id();
-            assert_ne!(new, id);
+            assert!(new != id && new.len() == id.len(), "{new}");
             assert_eq!(state.bridge_id(), new);
         }
     }

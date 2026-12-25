@@ -189,6 +189,8 @@ fn what_is_put_back_as_it_was_is_no_change() {
     timeline.put_turn(turn("t_1"));
     timeline.put_item(call("c", ToolKind::Execute));
     timeline.append_output("c", "out");
+    timeline.put_item(call("e", ToolKind::Edit));
+    timeline.set_patches("e", vec![patch("a.rs", "@@\n+a\n")]);
     step(&mut timeline);
 
     let turn = timeline.turn("t_1").unwrap().clone();
@@ -198,6 +200,7 @@ fn what_is_put_back_as_it_was_is_no_change() {
     timeline.append_text("c", "");
     timeline.append_output("c", "");
     timeline.set_output("c", "out");
+    timeline.set_patches("e", vec![patch("a.rs", "@@\n+a\n")]);
     let title = timeline.session().row.title.clone();
     timeline.session_mut().row.title = "other".to_string();
     timeline.session_mut().row.title = title;
@@ -227,6 +230,12 @@ fn what_only_grew_is_one_delta_and_everything_else_the_whole_item() {
     timeline.set_output("c", "another text");
     assert_eq!(told(&mut timeline), ["a", "c"]);
     assert_eq!(timeline.item("a").unwrap().text, "one two three!");
+
+    // Two fields of one item, and a text that is longer than what an item shows.
+    timeline.append_text("c", "x");
+    timeline.append_output("c", "y");
+    timeline.append_text("a", &"x".repeat(INLINE_TEXT_BYTES + 1));
+    assert_eq!(told(&mut timeline), ["c", "a"]);
 
     // A tool that is no command shows an output only when it has one: that is a new field.
     timeline.put_item(call("r", ToolKind::Read));
@@ -273,6 +282,24 @@ fn a_long_text_shows_its_start_and_stays_whole_when_the_item_is_put_back() {
     assert_eq!(step(&mut timeline).1, []);
     let short = timeline.item("a").unwrap();
     assert_eq!((short.text_bytes, short.truncated), (5, false));
+}
+
+#[test]
+fn a_text_that_streams_is_kept_up_to_a_mebibyte() {
+    let mut timeline = timeline();
+    timeline.put_item(answer("a", ""));
+    timeline.append_text("a", &"x".repeat(INLINE_TEXT_BYTES));
+    assert!(!timeline.item("a").unwrap().truncated);
+    timeline.append_text("a", "x");
+    assert!(timeline.item("a").unwrap().truncated);
+
+    // Now there is room for one byte. A character that needs more ends the text.
+    let held = KEEP_BYTES - 1;
+    timeline.append_text("a", &"x".repeat(held - INLINE_TEXT_BYTES - 1));
+    timeline.append_text("a", "\u{20ac}");
+    timeline.append_text("a", "x");
+    assert_eq!(timeline.item("a").unwrap().text_bytes, held as u64);
+    assert_eq!(timeline.text("a").len(), held);
 }
 
 #[test]
@@ -436,9 +463,10 @@ fn a_step_that_does_not_fit_into_a_frame_sends_the_clients_back_to_open() {
 
 #[test]
 fn a_replaced_content_goes_on_with_the_counter() {
-    let mut loaded = Timeline::new(example().session, 1);
+    let mut loaded = Timeline::new(example().session, 70);
     loaded.put_turn(turn("t_1"));
     loaded.put_item(answer("a", "Hello"));
+    step(&mut loaded);
 
     let mut timeline = timeline();
     timeline.put_item(answer("old", ""));

@@ -248,6 +248,17 @@ fn who_comes_back_gets_what_changed_or_everything_when_that_is_too_much() {
     }
     assert_eq!(timeline.open(Some(first + 6), 60).mode, SyncMode::Delta);
     assert_eq!(timeline.open(Some(first + 2), 60).mode, SyncMode::Snapshot);
+
+    // Small changes, but many. 200 are the most.
+    let before = timeline.rev();
+    for number in 100..300 {
+        timeline.append_text(&format!("i{number}"), "!");
+    }
+    timeline.commit();
+    assert_eq!(timeline.open(Some(before), 60).items.len(), 200);
+    timeline.append_text("i99", "!");
+    timeline.commit();
+    assert_eq!(timeline.open(Some(before), 60).items.len(), 60);
 }
 
 #[test]
@@ -384,7 +395,11 @@ fn a_session_without_end_keeps_its_newest_items() {
 
     let (held, last) = (timeline.items().len(), KEEP_ITEMS + KEEP_ITEMS / 4 - 1);
     assert!((KEEP_ITEMS..=KEEP_ITEMS * 11 / 10).contains(&held));
-    assert_eq!(timeline.items().last().unwrap().id, format!("i{last}"));
+    let newest = timeline.items().last().unwrap();
+    assert_eq!(
+        (&newest.id, newest.seq),
+        (&format!("i{last}"), last as u64 + 1)
+    );
     assert!(timeline.item("i150").is_none() && timeline.turn("t_1").is_none());
     let first = &timeline.items()[0];
     assert_eq!(timeline.item(&first.id), Some(first));
@@ -392,6 +407,9 @@ fn a_session_without_end_keeps_its_newest_items() {
     let turn = &timeline.turns()[1];
     assert_eq!(timeline.turn(&turn.id), Some(turn));
 
+    let opened = timeline.open(None, 10);
+    let page = timeline.page_before(&opened.before.unwrap(), 10).unwrap();
+    assert_eq!(page.items.last().unwrap().seq + 1, opened.items[0].seq);
     // Who reads on from an item that is gone comes to the start of the history.
     let page = timeline.page_before(&cursor.unwrap(), 100).unwrap();
     assert_eq!((page.items.len(), page.before), (0, None));
@@ -526,11 +544,14 @@ fn an_error_as_long_as_a_book_stops_nobody_who_reads_on() {
         retry_at: None,
     });
     timeline.put_turn(failed);
-    timeline.put_item(answer("a", "Hm."));
+    for number in 0..PAGE_ITEMS {
+        timeline.put_item(answer(&format!("i{number}"), "Hm."));
+    }
     timeline.commit();
-    let opened = timeline.open(None, 60);
+    let opened = timeline.open(None, PAGE_ITEMS);
     assert!(frame(&opened) <= FRAME_BYTES);
-    assert_eq!((opened.turns.len(), opened.items.len()), (1, 1));
+    // It is there once and not once per item, or fewer of them would fit.
+    assert_eq!((opened.turns.len(), opened.items.len()), (1, PAGE_ITEMS));
 }
 
 #[test]
