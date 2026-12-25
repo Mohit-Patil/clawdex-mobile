@@ -1,0 +1,13 @@
+{
+  "name": "git.branches.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "method": "git.branches",
+    "params": {
+      "cwd": "/home/dev/app"
+    }
+  }
+}

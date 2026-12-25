@@ -1,0 +1,13 @@
+{
+  "name": "bridge.update.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "bridge.update",
+    "params": {
+      "version": null
+    }
+  }
+}

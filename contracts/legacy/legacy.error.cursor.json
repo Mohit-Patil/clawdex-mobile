@@ -1,0 +1,16 @@
+{
+  "name": "legacy.error.cursor",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "id": "1798189920004-7",
+    "error": {
+      "code": -32000,
+      "message": "Cursor is not available on this bridge version. Start a Codex or OpenCode chat.",
+      "data": {
+        "code": "agent_disabled",
+        "retryable": false
+      }
+    }
+  }
+}

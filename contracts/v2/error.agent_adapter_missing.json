@@ -1,0 +1,23 @@
+{
+  "name": "error.agent_adapter_missing",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9009,
+    "error": {
+      "code": -32000,
+      "message": "The Claude adapter is not installed on this computer.",
+      "data": {
+        "code": "agent_adapter_missing",
+        "retryable": false,
+        "agentId": "claude",
+        "action": {
+          "kind": "command",
+          "label": "Run on the computer",
+          "command": "clawdex agents install claude"
+        }
+      }
+    }
+  }
+}

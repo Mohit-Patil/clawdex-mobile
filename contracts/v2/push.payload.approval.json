@@ -1,0 +1,54 @@
+{
+  "name": "push.payload.approval",
+  "direction": "bridge",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "POST",
+      "url": "https://exp.host/--/api/v2/push/send",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": [
+        {
+          "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+          "title": "Codex needs approval",
+          "body": "touch approved.txt && echo approved",
+          "sound": "default",
+          "priority": "high",
+          "categoryId": "approval",
+          "data": {
+            "v": 2,
+            "kind": "approval",
+            "bridgeId": "br_4f7c2a9e1b3d",
+            "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "requestId": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+            "agentId": "codex",
+            "agentName": "Codex",
+            "folder": "app",
+            "allowOptionId": "allow_once",
+            "rejectOptionId": "cancel",
+            "type": "approval_requested",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "approvalId": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6"
+          }
+        }
+      ]
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "data": [
+          {
+            "status": "ok",
+            "id": "00000000-0000-4000-8000-000000000001"
+          }
+        ]
+      }
+    }
+  }
+}

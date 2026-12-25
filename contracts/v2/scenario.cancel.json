@@ -1,0 +1,667 @@
+{
+  "name": "scenario.cancel",
+  "frames": [
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 71,
+        "method": "session.stop",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10"
+        }
+      },
+      "note": "A command is running and one message is queued."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2250,
+          "rev": 2251,
+          "events": [
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "stopping",
+                "startedAt": 1798190400012,
+                "endedAt": null,
+                "endReason": null,
+                "error": null,
+                "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+                "finalItemId": null,
+                "files": [],
+                "rev": 2251
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 71,
+        "result": {
+          "state": "stopping",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0"
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2251,
+          "rev": 2252,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "exec-c41d77e9",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "tool",
+                "status": "interrupted",
+                "createdAt": 1798190404000,
+                "title": "npm run build",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2252,
+                "tool": {
+                  "kind": "execute",
+                  "name": "exec_command",
+                  "command": "npm run build",
+                  "cwd": "/home/dev/app",
+                  "exitCode": null,
+                  "background": false,
+                  "startedAt": 1798190404000,
+                  "endedAt": 1798190420028,
+                  "locations": [],
+                  "output": {
+                    "bytes": 15,
+                    "tail": "building 14/90\n",
+                    "truncated": false
+                  }
+                }
+              }
+            },
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "interrupted",
+                "startedAt": 1798190400012,
+                "endedAt": 1798190420028,
+                "endReason": "stopped",
+                "error": null,
+                "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+                "finalItemId": null,
+                "files": [],
+                "rev": 2252
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190420028,
+                "phase": "idle",
+                "phaseAt": 1798190420028,
+                "activeTurnId": null,
+                "lastTurn": {
+                  "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                  "state": "interrupted",
+                  "endReason": "stopped",
+                  "endedAt": 1798190420028
+                },
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 1,
+                "preview": "",
+                "unread": false,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1852,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": {
+                    "reason": "stopped",
+                    "message": "Paused because you stopped the turn."
+                  },
+                  "items": [
+                    {
+                      "id": "q_01KDA7U2D5G8K1N4R7U0X3A6C9",
+                      "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                      "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Then update the changelog."
+                        }
+                      ],
+                      "createdAt": 1798190430000
+                    }
+                  ]
+                },
+                "can": {
+                  "send": true,
+                  "steer": false,
+                  "stop": false,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 58210,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "note": "The agent confirmed after 28 ms. Without a confirmation the bridge ends the turn itself after 10 s."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "sessions.changed",
+        "params": {
+          "rev": 1852,
+          "sessions": [
+            {
+              "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+              "agentId": "codex",
+              "title": "Fix flaky upload test",
+              "cwd": "/home/dev/app",
+              "createdAt": 1798189331000,
+              "updatedAt": 1798190420028,
+              "phase": "idle",
+              "phaseAt": 1798190420028,
+              "activeTurnId": null,
+              "lastTurn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "state": "interrupted",
+                "endReason": "stopped",
+                "endedAt": 1798190420028
+              },
+              "open": {
+                "approvals": 0,
+                "questions": 0
+              },
+              "queued": 1,
+              "preview": "",
+              "unread": false,
+              "seenAt": 1798190398000,
+              "archived": false,
+              "origin": "bridge",
+              "lock": "here",
+              "elsewhereAt": null,
+              "listRev": 1852
+            }
+          ],
+          "removed": []
+        }
+      }
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 72,
+        "method": "session.stop",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10"
+        }
+      },
+      "note": "Stop is safe to repeat."
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 72,
+        "result": {
+          "state": "idle",
+          "turnId": null
+        }
+      }
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 73,
+        "method": "queue.update",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "op": "resume"
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2252,
+          "rev": 2253,
+          "events": [
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "origin": "user",
+                "state": "starting",
+                "startedAt": 1798190460000,
+                "endedAt": null,
+                "endReason": null,
+                "error": null,
+                "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                "finalItemId": null,
+                "files": [],
+                "rev": 2253
+              }
+            },
+            {
+              "type": "item",
+              "item": {
+                "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:user",
+                "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "kind": "user",
+                "status": "done",
+                "createdAt": 1798190460000,
+                "title": "You",
+                "text": "Then update the changelog.",
+                "textBytes": 26,
+                "truncated": false,
+                "rev": 2253,
+                "user": {
+                  "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                  "intent": "queued",
+                  "origin": "client",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Then update the changelog."
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190460000,
+                "phase": "working",
+                "phaseAt": 1798190460000,
+                "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "lastTurn": {
+                  "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                  "state": "interrupted",
+                  "endReason": "stopped",
+                  "endedAt": 1798190420028
+                },
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+                "unread": false,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1853,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": true,
+                  "stop": true,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 58210,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 73,
+        "result": {
+          "queue": {
+            "held": null,
+            "items": []
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "legacy.approval.requested.fileChange.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "bridge/approval.requested",
+    "eventId": 1798189200000063,
+    "params": {
+      "id": "r_01KDA7QA1B2C3D4E5F6G7H8J9K",
+      "kind": "fileChange",
+      "threadId": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+      "turnId": "t_01KDA7Q9Z8Y7X6W5V4U3T2S1R0",
+      "itemId": "call_e41f",
+      "requestedAt": "2026-12-25T09:26:40.000Z",
+      "reason": null,
+      "command": "Edit src/config.ts",
+      "cwd": "/home/dev/app",
+      "grantRoot": null,
+      "proposedExecpolicyAmendment": null
+    }
+  }
+}

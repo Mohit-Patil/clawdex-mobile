@@ -1,0 +1,11 @@
+{
+  "name": "preview.discover.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 59,
+    "method": "preview.discover",
+    "params": {}
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "name": "session.history.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 18,
+    "result": {
+      "turns": [
+        {
+          "id": "h_5d0c93ab17e4f2a6",
+          "origin": "elsewhere",
+          "state": "completed",
+          "startedAt": null,
+          "endedAt": null,
+          "endReason": null,
+          "error": null,
+          "messageId": null,
+          "finalItemId": "msg_02c4aa",
+          "files": [],
+          "rev": 1
+        }
+      ],
+      "items": [
+        {
+          "id": "h_5d0c93ab17e4f2a6:user",
+          "turnId": "h_5d0c93ab17e4f2a6",
+          "kind": "user",
+          "status": "done",
+          "createdAt": 1798189331000,
+          "title": "You",
+          "text": "Where is the upload retry configured?",
+          "textBytes": 37,
+          "truncated": false,
+          "rev": 1,
+          "user": {
+            "messageId": null,
+            "intent": "turn",
+            "origin": "elsewhere",
+            "content": [
+              {
+                "type": "text",
+                "text": "Where is the upload retry configured?"
+              }
+            ]
+          }
+        },
+        {
+          "id": "msg_02c4aa",
+          "turnId": "h_5d0c93ab17e4f2a6",
+          "kind": "assistant",
+          "status": "done",
+          "createdAt": null,
+          "title": "Codex",
+          "text": "In src/upload.ts, in the function retryUpload.",
+          "textBytes": 46,
+          "truncated": false,
+          "rev": 1
+        }
+      ],
+      "before": null
+    }
+  }
+}

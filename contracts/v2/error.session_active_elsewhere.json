@@ -1,0 +1,22 @@
+{
+  "name": "error.session_active_elsewhere",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9017,
+    "error": {
+      "code": -32000,
+      "message": "This chat was active in another client a moment ago. Send anyway?",
+      "data": {
+        "code": "session_active_elsewhere",
+        "retryable": true,
+        "sessionId": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+        "elsewhereAt": 1798218100000,
+        "actions": [
+          "force"
+        ]
+      }
+    }
+  }
+}

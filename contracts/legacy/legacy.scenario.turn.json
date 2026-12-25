@@ -1,0 +1,474 @@
+{
+  "name": "legacy.scenario.turn",
+  "title": "A turn with a command and an edit, sent through the queue call",
+  "frames": [
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-30",
+        "method": "bridge/thread/queue/send",
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "content": "Find out why the upload test is flaky and fix it.",
+          "turnStart": {
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "input": [
+              {
+                "type": "text",
+                "text": "Find out why the upload test is flaky and fix it.",
+                "text_elements": []
+              }
+            ],
+            "cwd": "/home/dev/app",
+            "approvalPolicy": "never",
+            "sandboxPolicy": null,
+            "model": null,
+            "effort": null,
+            "serviceTier": null,
+            "summary": "auto",
+            "personality": null,
+            "outputSchema": null,
+            "collaborationMode": null
+          }
+        }
+      },
+      "note": "the app's normal send for an existing chat"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/status/changed",
+        "eventId": 1798189200000101,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "status": "running"
+        }
+      },
+      "note": "may also arrive after the response"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/started",
+        "eventId": 1798189200000102,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "turn": {
+            "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+            "status": "in_progress"
+          }
+        }
+      },
+      "note": "exactly one per turn"
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-30",
+        "result": {
+          "disposition": "sent",
+          "queue": {
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "items": [],
+            "lastError": null
+          },
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3"
+        }
+      },
+      "note": "sent when the turn is recorded; thread/read already holds the turn and its userMessage"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/started",
+        "eventId": 1798189200000103,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "item": {
+            "id": "rs_41c07a",
+            "type": "reasoning",
+            "text": ""
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/reasoning/textDelta",
+        "eventId": 1798189200000104,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "itemId": "rs_41c07a",
+          "delta": "The timer is module-level, so two tests share it."
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000105,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "item": {
+            "id": "rs_41c07a",
+            "type": "reasoning",
+            "text": "The timer is module-level, so two tests share it."
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/started",
+        "eventId": 1798189200000106,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "item": {
+            "id": "exec-41c0e2aa",
+            "type": "commandExecution",
+            "command": "npm test -- upload",
+            "cwd": "/home/dev/app",
+            "status": "running"
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/commandExecution/outputDelta",
+        "eventId": 1798189200000107,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "itemId": "exec-41c0e2aa",
+          "delta": "> vitest run upload\n ✓ upload.spec.ts (3)\n"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000108,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "item": {
+            "id": "exec-41c0e2aa",
+            "type": "commandExecution",
+            "command": "npm test -- upload",
+            "cwd": "/home/dev/app",
+            "status": "completed",
+            "aggregatedOutput": "> vitest run upload\n ✓ upload.spec.ts (3)\n",
+            "exitCode": 0
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/started",
+        "eventId": 1798189200000109,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "item": {
+            "id": "patch-7e19b4c0",
+            "type": "fileChange",
+            "status": "running",
+            "changes": [
+              {
+                "path": "src/upload.ts",
+                "kind": {
+                  "type": "update"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000110,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "item": {
+            "id": "patch-7e19b4c0",
+            "type": "fileChange",
+            "status": "completed",
+            "changes": [
+              {
+                "path": "src/upload.ts",
+                "kind": {
+                  "type": "update"
+                }
+              }
+            ],
+            "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -12,4 +12,8 @@\n export async function upload(file: File) {\n-  clearTimeout(retryTimer);\n-  retryTimer = setTimeout(retry, 500);\n+  const timer = setTimeout(() => retry(file), 500);\n+  try {\n+    return await send(file);\n+  } finally {\n+    clearTimeout(timer);\n+  }\n }\n"
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/agentMessage/delta",
+        "eventId": 1798189200000111,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "itemId": "msg_0b7d1e",
+          "delta": "The upload test was flaky because the retry timer was shared."
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/agentMessage/delta",
+        "eventId": 1798189200000112,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "itemId": "msg_0b7d1e",
+          "delta": " I moved it into the request."
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000113,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "item": {
+            "id": "msg_0b7d1e",
+            "type": "agentMessage",
+            "text": "The upload test was flaky because the retry timer was shared. I moved it into the request."
+          }
+        }
+      },
+      "note": "agent messages also get item/completed with the whole text"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/tokenUsage/updated",
+        "eventId": 1798189200000114,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "modelContextWindow": 200000,
+          "tokenUsage": {
+            "total": {
+              "totalTokens": 58210
+            },
+            "last": {
+              "totalTokens": 58210
+            },
+            "modelContextWindow": 200000
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/status/changed",
+        "eventId": 1798189200000115,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "status": "completed"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/completed",
+        "eventId": 1798189200000116,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "status": "completed",
+          "turn": {
+            "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+            "status": "completed",
+            "error": null
+          }
+        }
+      },
+      "note": "exactly one per turn"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/git/updated",
+        "eventId": 1798189200000117,
+        "params": {
+          "branch": "main",
+          "clean": false,
+          "raw": "## main...origin/main [ahead 1]\n M src/upload.ts",
+          "cwd": "/home/dev/app",
+          "files": [
+            {
+              "path": "src/upload.ts",
+              "originalPath": null,
+              "indexStatus": " ",
+              "worktreeStatus": "M",
+              "staged": false,
+              "unstaged": true,
+              "untracked": false,
+              "added": 6,
+              "removed": 2
+            }
+          ],
+          "ahead": 1,
+          "behind": 0,
+          "counts": {
+            "staged": 0,
+            "unstaged": 1,
+            "untracked": 0
+          },
+          "truncated": false
+        }
+      },
+      "note": "the turn changed files"
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-31",
+        "method": "thread/read",
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "includeTurns": true
+        }
+      },
+      "note": "the app reloads the chat"
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-31",
+        "result": {
+          "thread": {
+            "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "engine": "codex",
+            "name": "Fix flaky upload test",
+            "title": "Fix flaky upload test",
+            "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+            "createdAt": 1798189331,
+            "updatedAt": 1798190172,
+            "status": {
+              "type": "idle"
+            },
+            "cwd": "/home/dev/app",
+            "source": "appServer",
+            "turns": [
+              {
+                "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                "status": "completed",
+                "items": [
+                  {
+                    "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3:user",
+                    "type": "userMessage",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Find out why the upload test is flaky and fix it."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "rs_41c07a",
+                    "type": "reasoning",
+                    "text": "The timer is module-level, so two tests share it."
+                  },
+                  {
+                    "id": "exec-41c0e2aa",
+                    "type": "commandExecution",
+                    "command": "npm test -- upload",
+                    "cwd": "/home/dev/app",
+                    "status": "completed",
+                    "aggregatedOutput": "> vitest run upload\n ✓ upload.spec.ts (3)\n",
+                    "exitCode": 0
+                  },
+                  {
+                    "id": "patch-7e19b4c0",
+                    "type": "fileChange",
+                    "status": "completed",
+                    "changes": [
+                      {
+                        "path": "src/upload.ts",
+                        "kind": {
+                          "type": "update"
+                        }
+                      }
+                    ],
+                    "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -12,4 +12,8 @@\n export async function upload(file: File) {\n-  clearTimeout(retryTimer);\n-  retryTimer = setTimeout(retry, 500);\n+  const timer = setTimeout(() => retry(file), 500);\n+  try {\n+    return await send(file);\n+  } finally {\n+    clearTimeout(timer);\n+  }\n }\n"
+                  },
+                  {
+                    "id": "msg_0b7d1e",
+                    "type": "agentMessage",
+                    "text": "The upload test was flaky because the retry timer was shared. I moved it into the request."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "note": "the same ids as the live events"
+    }
+  ]
+}

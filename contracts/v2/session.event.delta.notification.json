@@ -1,0 +1,23 @@
+{
+  "name": "session.event.delta.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "session.event",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "prev": 2239,
+      "rev": 2240,
+      "events": [
+        {
+          "type": "delta",
+          "itemId": "msg_1c9e4f",
+          "field": "text",
+          "offset": 0,
+          "text": "Fixed two lint errors "
+        }
+      ]
+    }
+  }
+}

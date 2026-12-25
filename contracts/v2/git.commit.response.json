@@ -1,0 +1,18 @@
+{
+  "name": "git.commit.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 47,
+    "result": {
+      "cwd": "/home/dev/app",
+      "ok": true,
+      "code": 0,
+      "stdout": "[main 3b1d9c2] Fix shared retry timer in upload\n 1 file changed, 18 insertions(+), 4 deletions(-)\n",
+      "stderr": "",
+      "timedOut": false,
+      "committed": true
+    }
+  }
+}

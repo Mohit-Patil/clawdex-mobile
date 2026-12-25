@@ -1,0 +1,36 @@
+{
+  "name": "http.upload",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "POST",
+      "path": "/v2/uploads",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "Content-Type": "image/png",
+        "Content-Length": "48213",
+        "X-Upload-Id": "8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c",
+        "X-File-Name": "screenshot.png"
+      },
+      "bodyBytes": 48213
+    },
+    "response": {
+      "status": 201,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "uploadId": "u_01KDA7W1C4F7J0M3Q6T9W2Z5B8",
+        "path": "/home/dev/.clawdex-mobile-attachments/2026-12/u_01KDA7W1C4F7J0M3Q6T9W2Z5B8-screenshot.png",
+        "name": "screenshot.png",
+        "mime": "image/png",
+        "bytes": 48213,
+        "kind": "image",
+        "width": 1170,
+        "height": 2532,
+        "duplicate": false
+      }
+    }
+  }
+}

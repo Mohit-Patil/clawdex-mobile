@@ -1,0 +1,12 @@
+{
+  "name": "legacy.error.method_removed",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "id": "1798189920004-22",
+    "error": {
+      "code": -32601,
+      "message": "skills/list is not available on this bridge version."
+    }
+  }
+}

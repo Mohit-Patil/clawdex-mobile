@@ -1,0 +1,18 @@
+{
+  "name": "error.agent_disabled",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9010,
+    "error": {
+      "code": -32000,
+      "message": "Claude is turned off on this bridge.",
+      "data": {
+        "code": "agent_disabled",
+        "retryable": false,
+        "agentId": "claude"
+      }
+    }
+  }
+}

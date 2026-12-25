@@ -1,0 +1,33 @@
+{
+  "name": "legacy.queue.send.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "id": "1798189920004-10",
+    "method": "bridge/thread/queue/send",
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "content": "Then update the changelog.",
+      "turnStart": {
+        "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "input": [
+          {
+            "type": "text",
+            "text": "Then update the changelog.",
+            "text_elements": []
+          }
+        ],
+        "cwd": "/home/dev/app",
+        "approvalPolicy": "never",
+        "sandboxPolicy": null,
+        "model": null,
+        "effort": null,
+        "serviceTier": null,
+        "summary": "auto",
+        "personality": null,
+        "outputSchema": null,
+        "collaborationMode": null
+      }
+    }
+  }
+}

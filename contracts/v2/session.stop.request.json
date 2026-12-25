@@ -1,0 +1,13 @@
+{
+  "name": "session.stop.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 20,
+    "method": "session.stop",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10"
+    }
+  }
+}

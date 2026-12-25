@@ -1,0 +1,44 @@
+{
+  "name": "legacy.account.rateLimits.read.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-20",
+    "result": {
+      "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "primary": {
+          "usedPercent": 42,
+          "windowDurationMins": 300,
+          "resetsAt": 1798203600
+        },
+        "secondary": {
+          "usedPercent": 7,
+          "windowDurationMins": 10080,
+          "resetsAt": 1798585200
+        },
+        "credits": null,
+        "planType": null
+      },
+      "rateLimitsByLimitId": {
+        "codex": {
+          "limitId": "codex",
+          "limitName": null,
+          "primary": {
+            "usedPercent": 42,
+            "windowDurationMins": 300,
+            "resetsAt": 1798203600
+          },
+          "secondary": {
+            "usedPercent": 7,
+            "windowDurationMins": 10080,
+            "resetsAt": 1798585200
+          },
+          "credits": null,
+          "planType": null
+        }
+      }
+    }
+  }
+}

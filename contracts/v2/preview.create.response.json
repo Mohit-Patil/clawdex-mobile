@@ -1,0 +1,17 @@
+{
+  "name": "preview.create.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 57,
+    "result": {
+      "previewId": "pv_01KDA83C7R",
+      "targetUrl": "http://127.0.0.1:5173",
+      "previewPort": 8788,
+      "previewBaseUrl": "http://192.0.2.10:8788",
+      "bootstrapPath": "/__clawdex/bootstrap?sid=pv_01KDA83C7R&st=3kq9w2x8v5n1m7b4c6z0",
+      "createdAt": 1798218720000
+    }
+  }
+}

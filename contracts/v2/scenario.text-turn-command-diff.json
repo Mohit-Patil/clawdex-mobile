@@ -1,0 +1,1022 @@
+{
+  "name": "scenario.text-turn-command-diff",
+  "frames": [
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "method": "session.send",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+          "content": [
+            {
+              "type": "text",
+              "text": "Also run the linter and fix what it finds."
+            }
+          ],
+          "delivery": "auto"
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2231,
+          "rev": 2232,
+          "events": [
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "starting",
+                "startedAt": 1798190400012,
+                "endedAt": null,
+                "endReason": null,
+                "error": null,
+                "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+                "finalItemId": null,
+                "files": [],
+                "rev": 2232
+              }
+            },
+            {
+              "type": "item",
+              "item": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:user",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "user",
+                "status": "done",
+                "createdAt": 1798190400012,
+                "title": "You",
+                "text": "Also run the linter and fix what it finds.",
+                "textBytes": 42,
+                "truncated": false,
+                "rev": 2232,
+                "user": {
+                  "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+                  "intent": "turn",
+                  "origin": "client",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Also run the linter and fix what it finds."
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190400012,
+                "phase": "working",
+                "phaseAt": 1798190400012,
+                "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "lastTurn": {
+                  "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                  "state": "completed",
+                  "endReason": "end_turn",
+                  "endedAt": 1798190172870
+                },
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+                "unread": false,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1847,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": true,
+                  "stop": true,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 58210,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "note": "The turn and the user item exist before the agent is touched."
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "result": {
+          "disposition": "started",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:user",
+          "queueItemId": null,
+          "duplicate": false
+        }
+      },
+      "note": "Events caused by a request may arrive before or after its response."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "sessions.changed",
+        "params": {
+          "rev": 1847,
+          "sessions": [
+            {
+              "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+              "agentId": "codex",
+              "title": "Fix flaky upload test",
+              "cwd": "/home/dev/app",
+              "createdAt": 1798189331000,
+              "updatedAt": 1798190400012,
+              "phase": "working",
+              "phaseAt": 1798190400012,
+              "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+              "lastTurn": {
+                "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                "state": "completed",
+                "endReason": "end_turn",
+                "endedAt": 1798190172870
+              },
+              "open": {
+                "approvals": 0,
+                "questions": 0
+              },
+              "queued": 0,
+              "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+              "unread": false,
+              "seenAt": 1798190398000,
+              "archived": false,
+              "origin": "bridge",
+              "lock": "here",
+              "elsewhereAt": null,
+              "listRev": 1847
+            }
+          ],
+          "removed": []
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2232,
+          "rev": 2233,
+          "events": [
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "running",
+                "startedAt": 1798190400012,
+                "endedAt": null,
+                "endReason": null,
+                "error": null,
+                "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+                "finalItemId": null,
+                "files": [],
+                "rev": 2233
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2233,
+          "rev": 2234,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "rs_77aa01",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "thought",
+                "status": "running",
+                "createdAt": 1798190401040,
+                "title": "Thinking",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2234
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2234,
+          "rev": 2235,
+          "events": [
+            {
+              "type": "delta",
+              "itemId": "rs_77aa01",
+              "field": "text",
+              "offset": 0,
+              "text": "Running the linter first."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2235,
+          "rev": 2236,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "rs_77aa01",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "thought",
+                "status": "done",
+                "createdAt": 1798190401040,
+                "title": "Thinking",
+                "text": "Running the linter first.",
+                "textBytes": 25,
+                "truncated": false,
+                "rev": 2236
+              }
+            },
+            {
+              "type": "item",
+              "item": {
+                "id": "exec-5b21c9d0",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "tool",
+                "status": "running",
+                "createdAt": 1798190402300,
+                "title": "npm run lint",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2236,
+                "tool": {
+                  "kind": "execute",
+                  "name": "exec_command",
+                  "command": "npm run lint",
+                  "cwd": "/home/dev/app",
+                  "exitCode": null,
+                  "background": false,
+                  "startedAt": 1798190402300,
+                  "endedAt": null,
+                  "locations": [],
+                  "output": {
+                    "bytes": 0,
+                    "tail": "",
+                    "truncated": false
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2236,
+          "rev": 2237,
+          "events": [
+            {
+              "type": "delta",
+              "itemId": "exec-5b21c9d0",
+              "field": "output",
+              "offset": 0,
+              "text": "> eslint .\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2237,
+          "rev": 2238,
+          "events": [
+            {
+              "type": "delta",
+              "itemId": "exec-5b21c9d0",
+              "field": "output",
+              "offset": 11,
+              "text": "src/upload.ts\n  12:7  error  'timer' is assigned a value but never used\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2238,
+          "rev": 2239,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "exec-5b21c9d0",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "tool",
+                "status": "failed",
+                "createdAt": 1798190402300,
+                "title": "npm run lint",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2239,
+                "tool": {
+                  "kind": "execute",
+                  "name": "exec_command",
+                  "command": "npm run lint",
+                  "cwd": "/home/dev/app",
+                  "exitCode": 1,
+                  "background": false,
+                  "startedAt": 1798190402300,
+                  "endedAt": 1798190406015,
+                  "locations": [],
+                  "output": {
+                    "bytes": 83,
+                    "tail": "> eslint .\nsrc/upload.ts\n  12:7  error  'timer' is assigned a value but never used\n",
+                    "truncated": false
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "note": "Exit code 1: the bridge decides the item failed."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2239,
+          "rev": 2240,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "patch-2d8e6f1a",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "tool",
+                "status": "done",
+                "createdAt": 1798190409500,
+                "title": "Edit src/upload.ts",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2240,
+                "tool": {
+                  "kind": "edit",
+                  "name": "apply_patch",
+                  "startedAt": 1798190409500,
+                  "endedAt": 1798190409561,
+                  "locations": [
+                    {
+                      "path": "/home/dev/app/src/upload.ts",
+                      "line": 12
+                    }
+                  ],
+                  "files": [
+                    {
+                      "path": "src/upload.ts",
+                      "change": "modify",
+                      "added": 1,
+                      "removed": 2
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "running",
+                "startedAt": 1798190400012,
+                "endedAt": null,
+                "endReason": null,
+                "error": null,
+                "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+                "finalItemId": null,
+                "files": [
+                  {
+                    "path": "src/upload.ts",
+                    "change": "modify",
+                    "added": 1,
+                    "removed": 2
+                  }
+                ],
+                "rev": 2240
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2240,
+          "rev": 2241,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "msg_1c9e4f",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "assistant",
+                "status": "running",
+                "createdAt": 1798190411008,
+                "title": "Codex",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2241
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2241,
+          "rev": 2242,
+          "events": [
+            {
+              "type": "delta",
+              "itemId": "msg_1c9e4f",
+              "field": "text",
+              "offset": 0,
+              "text": "Fixed two lint errors "
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2242,
+          "rev": 2243,
+          "events": [
+            {
+              "type": "delta",
+              "itemId": "msg_1c9e4f",
+              "field": "text",
+              "offset": 22,
+              "text": "in src/upload.ts."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2243,
+          "rev": 2244,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "msg_1c9e4f",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "assistant",
+                "status": "done",
+                "createdAt": 1798190411008,
+                "title": "Codex",
+                "text": "Fixed two lint errors in src/upload.ts.",
+                "textBytes": 39,
+                "truncated": false,
+                "rev": 2244
+              }
+            },
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "completed",
+                "startedAt": 1798190400012,
+                "endedAt": 1798190412430,
+                "endReason": "end_turn",
+                "error": null,
+                "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+                "finalItemId": "msg_1c9e4f",
+                "files": [
+                  {
+                    "path": "src/upload.ts",
+                    "change": "modify",
+                    "added": 1,
+                    "removed": 2
+                  }
+                ],
+                "rev": 2244
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190412430,
+                "phase": "idle",
+                "phaseAt": 1798190412430,
+                "activeTurnId": null,
+                "lastTurn": {
+                  "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                  "state": "completed",
+                  "endReason": "end_turn",
+                  "endedAt": 1798190412430
+                },
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "Fixed two lint errors in src/upload.ts.",
+                "unread": true,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1848,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": false,
+                  "stop": false,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 61020,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "note": "Exactly one end per turn. The full item replaces whatever the deltas built."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "sessions.changed",
+        "params": {
+          "rev": 1848,
+          "sessions": [
+            {
+              "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+              "agentId": "codex",
+              "title": "Fix flaky upload test",
+              "cwd": "/home/dev/app",
+              "createdAt": 1798189331000,
+              "updatedAt": 1798190412430,
+              "phase": "idle",
+              "phaseAt": 1798190412430,
+              "activeTurnId": null,
+              "lastTurn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "state": "completed",
+                "endReason": "end_turn",
+                "endedAt": 1798190412430
+              },
+              "open": {
+                "approvals": 0,
+                "questions": 0
+              },
+              "queued": 0,
+              "preview": "Fixed two lint errors in src/upload.ts.",
+              "unread": true,
+              "seenAt": 1798190398000,
+              "archived": false,
+              "origin": "bridge",
+              "lock": "here",
+              "elsewhereAt": null,
+              "listRev": 1848
+            }
+          ],
+          "removed": []
+        }
+      }
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "method": "session.seen",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "at": 1798190413000
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "result": {
+          "seenAt": 1798190413000,
+          "unread": false
+        }
+      }
+    }
+  ]
+}

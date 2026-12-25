@@ -1,0 +1,51 @@
+{
+  "name": "push.payload.finished",
+  "direction": "bridge",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "POST",
+      "url": "https://exp.host/--/api/v2/push/send",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": [
+        {
+          "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+          "title": "Codex finished",
+          "body": "I moved it into the request.",
+          "sound": "default",
+          "priority": "high",
+          "data": {
+            "v": 2,
+            "kind": "finished",
+            "bridgeId": "br_4f7c2a9e1b3d",
+            "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+            "requestId": null,
+            "agentId": "codex",
+            "agentName": "Codex",
+            "folder": "app",
+            "type": "turn_completed",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "approvalId": null
+          }
+        }
+      ]
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "data": [
+          {
+            "status": "ok",
+            "id": "00000000-0000-4000-8000-000000000001"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "preview.close.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 58,
+    "method": "preview.close",
+    "params": {
+      "previewId": "pv_01KDA83C7R"
+    }
+  }
+}

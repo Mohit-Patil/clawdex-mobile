@@ -1,0 +1,142 @@
+{
+  "name": "agents.options.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "result": {
+      "options": [
+        {
+          "id": "mode",
+          "label": "Mode",
+          "category": "mode",
+          "type": "select",
+          "value": "agent",
+          "choices": [
+            {
+              "value": "read-only",
+              "label": "Read-only",
+              "description": "Requires approval to edit files and access the internet.",
+              "access": "ask"
+            },
+            {
+              "value": "workspace-write",
+              "label": "Workspace access",
+              "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+              "access": "ask"
+            },
+            {
+              "value": "agent",
+              "label": "Auto review",
+              "description": "Only ask for actions detected as potentially unsafe",
+              "access": "auto"
+            },
+            {
+              "value": "agent-full-access",
+              "label": "Full access",
+              "description": "Unrestricted access to the internet and any file on your computer",
+              "access": "full"
+            }
+          ]
+        },
+        {
+          "id": "model",
+          "label": "Model",
+          "category": "model",
+          "type": "select",
+          "value": "model-a",
+          "choices": [
+            {
+              "value": "model-a",
+              "label": "Model A",
+              "description": "Default model."
+            },
+            {
+              "value": "model-b",
+              "label": "Model B",
+              "description": "Smaller and faster."
+            }
+          ]
+        },
+        {
+          "id": "reasoning_effort",
+          "label": "Reasoning effort",
+          "category": "effort",
+          "type": "select",
+          "value": "medium",
+          "choices": [
+            {
+              "value": "low",
+              "label": "Low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "value": "medium",
+              "label": "Medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "value": "high",
+              "label": "High",
+              "description": "Greater reasoning depth for complex problems"
+            }
+          ]
+        },
+        {
+          "id": "fast-mode",
+          "label": "Speed",
+          "category": "other",
+          "type": "select",
+          "value": "off",
+          "choices": [
+            {
+              "value": "off",
+              "label": "Standard",
+              "description": "Default speed, normal usage"
+            },
+            {
+              "value": "fast",
+              "label": "Fast",
+              "description": "1.5x speed, increased usage"
+            }
+          ]
+        },
+        {
+          "id": "collaboration_mode",
+          "label": "Collaboration mode",
+          "category": "other",
+          "type": "select",
+          "value": "default",
+          "choices": [
+            {
+              "value": "default",
+              "label": "Default"
+            },
+            {
+              "value": "plan",
+              "label": "Plan",
+              "description": "Plan before making changes",
+              "access": "plan"
+            }
+          ]
+        }
+      ],
+      "commands": [
+        {
+          "name": "compact",
+          "description": "Summarise the conversation to free context."
+        },
+        {
+          "name": "review",
+          "description": "Review uncommitted changes."
+        },
+        {
+          "name": "plan",
+          "description": "Switch to plan mode.",
+          "hint": "what to plan"
+        }
+      ]
+    }
+  }
+}

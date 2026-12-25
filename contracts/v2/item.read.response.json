@@ -1,0 +1,17 @@
+{
+  "name": "item.read.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 33,
+    "result": {
+      "part": "output",
+      "text": "> vitest run upload\n ✓ upload.spec.ts (3)\n",
+      "offset": 0,
+      "nextOffset": null,
+      "bytes": 44,
+      "dropped": 0
+    }
+  }
+}

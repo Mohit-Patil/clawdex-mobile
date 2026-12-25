@@ -1,0 +1,15 @@
+{
+  "name": "terminal.exec.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 53,
+    "method": "terminal.exec",
+    "params": {
+      "command": "git log --oneline -3",
+      "cwd": "/home/dev/app",
+      "timeoutMs": 15000
+    }
+  }
+}

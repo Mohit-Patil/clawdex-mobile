@@ -1,0 +1,27 @@
+{
+  "name": "legacy.item.completed.fileChange.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "item/completed",
+    "eventId": 1798189200000047,
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+      "item": {
+        "id": "patch-7e19b4c0",
+        "type": "fileChange",
+        "status": "completed",
+        "changes": [
+          {
+            "path": "src/upload.ts",
+            "kind": {
+              "type": "update"
+            }
+          }
+        ],
+        "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -12,4 +12,8 @@\n export async function upload(file: File) {\n-  clearTimeout(retryTimer);\n-  retryTimer = setTimeout(retry, 500);\n+  const timer = setTimeout(() => retry(file), 500);\n+  try {\n+    return await send(file);\n+  } finally {\n+    clearTimeout(timer);\n+  }\n }\n"
+      }
+    }
+  }
+}

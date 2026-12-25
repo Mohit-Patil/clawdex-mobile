@@ -1,0 +1,36 @@
+{
+  "name": "legacy.push.payload.finished",
+  "direction": "bridge",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "POST",
+      "url": "https://exp.host/--/api/v2/push/send",
+      "body": [
+        {
+          "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+          "title": "Turn finished",
+          "body": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+          "data": {
+            "type": "turn_completed",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "approvalId": null
+          },
+          "sound": "default",
+          "priority": "high"
+        }
+      ]
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "status": "ok",
+            "id": "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
+          }
+        ]
+      }
+    }
+  }
+}

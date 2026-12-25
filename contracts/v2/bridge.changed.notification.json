@@ -1,0 +1,30 @@
+{
+  "name": "bridge.changed.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "bridge.changed",
+    "params": {
+      "bridge": {
+        "version": "6.0.0",
+        "latestVersion": "6.0.1",
+        "updateAvailable": true,
+        "installKind": "publishedCli",
+        "canUpdate": true,
+        "canRestart": true,
+        "update": {
+          "jobId": "job_01KDA80Q2M",
+          "state": "succeeded",
+          "targetVersion": "6.0.1",
+          "message": "Updated to 6.0.1. Restarting.",
+          "startedAt": 1798218300000,
+          "finishedAt": 1798218348000
+        },
+        "shuttingDown": true,
+        "startedAt": 1798180200000,
+        "clients": 2
+      }
+    }
+  }
+}

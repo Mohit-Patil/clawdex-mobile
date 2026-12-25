@@ -1,0 +1,45 @@
+{
+  "name": "sessions.changed.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "sessions.changed",
+    "params": {
+      "rev": 1847,
+      "sessions": [
+        {
+          "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "agentId": "codex",
+          "title": "Fix flaky upload test",
+          "cwd": "/home/dev/app",
+          "createdAt": 1798189331000,
+          "updatedAt": 1798190400012,
+          "phase": "working",
+          "phaseAt": 1798190400012,
+          "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "lastTurn": {
+            "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+            "state": "completed",
+            "endReason": "end_turn",
+            "endedAt": 1798190172870
+          },
+          "open": {
+            "approvals": 0,
+            "questions": 0
+          },
+          "queued": 0,
+          "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+          "unread": false,
+          "seenAt": 1798190398000,
+          "archived": false,
+          "origin": "bridge",
+          "lock": "here",
+          "elsewhereAt": null,
+          "listRev": 1847
+        }
+      ],
+      "removed": []
+    }
+  }
+}

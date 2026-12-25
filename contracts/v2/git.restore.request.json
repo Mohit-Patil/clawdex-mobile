@@ -1,0 +1,14 @@
+{
+  "name": "git.restore.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 46,
+    "method": "git.restore",
+    "params": {
+      "cwd": "/home/dev/app",
+      "path": "src/upload.ts"
+    }
+  }
+}

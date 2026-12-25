@@ -1,0 +1,18 @@
+{
+  "name": "error.not_found",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9005,
+    "error": {
+      "code": -32000,
+      "message": "This chat no longer exists on the bridge.",
+      "data": {
+        "code": "not_found",
+        "retryable": false,
+        "what": "session"
+      }
+    }
+  }
+}

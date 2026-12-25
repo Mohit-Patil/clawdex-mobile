@@ -1,0 +1,13 @@
+{
+  "name": "git.pull.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 50,
+    "method": "git.pull",
+    "params": {
+      "cwd": "/home/dev/app"
+    }
+  }
+}

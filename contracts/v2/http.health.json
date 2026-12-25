@@ -1,0 +1,32 @@
+{
+  "name": "http.health",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "GET",
+      "path": "/health",
+      "headers": {}
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "status": "ok",
+        "at": "2026-12-25T17:02:10.900Z",
+        "uptimeSec": 37930,
+        "bridge": "clawdex",
+        "version": "6.0.0",
+        "protocols": {
+          "legacy": true,
+          "v2": {
+            "min": 1,
+            "max": 1
+          }
+        }
+      }
+    }
+  }
+}

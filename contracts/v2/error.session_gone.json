@@ -1,0 +1,17 @@
+{
+  "name": "error.session_gone",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9006,
+    "error": {
+      "code": -32000,
+      "message": "The agent no longer has this chat. You can still read what is cached here.",
+      "data": {
+        "code": "session_gone",
+        "retryable": false
+      }
+    }
+  }
+}

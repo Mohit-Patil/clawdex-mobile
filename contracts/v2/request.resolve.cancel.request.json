@@ -1,0 +1,14 @@
+{
+  "name": "request.resolve.cancel.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "method": "request.resolve",
+    "params": {
+      "requestId": "r_01KDA7SJ8K1N4R7U0X3A6C9F2H",
+      "action": "cancel"
+    }
+  }
+}

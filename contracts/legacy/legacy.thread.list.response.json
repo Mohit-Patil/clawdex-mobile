@@ -1,0 +1,42 @@
+{
+  "name": "legacy.thread.list.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-4",
+    "result": {
+      "data": [
+        {
+          "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "engine": "codex",
+          "name": "Fix flaky upload test",
+          "title": "Fix flaky upload test",
+          "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+          "createdAt": 1798189331,
+          "updatedAt": 1798190172,
+          "status": {
+            "type": "idle"
+          },
+          "cwd": "/home/dev/app",
+          "source": "appServer"
+        },
+        {
+          "id": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+          "engine": "opencode",
+          "name": "Add dark mode",
+          "title": "Add dark mode",
+          "preview": "Dark mode is behind the appearance setting now.",
+          "createdAt": 1798188002,
+          "updatedAt": 1798188931,
+          "status": {
+            "type": "idle"
+          },
+          "cwd": "/home/dev/app",
+          "source": "appServer"
+        }
+      ],
+      "nextCursor": null,
+      "backwardsCursor": null
+    }
+  }
+}

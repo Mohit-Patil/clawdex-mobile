@@ -1,0 +1,25 @@
+{
+  "name": "git.branches.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "result": {
+      "cwd": "/home/dev/app",
+      "current": "main",
+      "branches": [
+        {
+          "name": "main",
+          "remote": false,
+          "current": true
+        },
+        {
+          "name": "origin/main",
+          "remote": true,
+          "current": false
+        }
+      ]
+    }
+  }
+}

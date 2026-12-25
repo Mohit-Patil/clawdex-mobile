@@ -1,0 +1,17 @@
+{
+  "name": "error.transcription_unavailable",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9031,
+    "error": {
+      "code": -32000,
+      "message": "Voice transcription is not set up on this computer.",
+      "data": {
+        "code": "transcription_unavailable",
+        "retryable": false
+      }
+    }
+  }
+}

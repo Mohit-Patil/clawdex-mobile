@@ -1,0 +1,1447 @@
+{
+  "name": "scenario.approval",
+  "frames": [
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 31,
+        "method": "session.send",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+          "content": [
+            {
+              "type": "text",
+              "text": "Create approved.txt"
+            }
+          ],
+          "delivery": "auto"
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2231,
+          "rev": 2232,
+          "events": [
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "starting",
+                "startedAt": 1798190400012,
+                "endedAt": null,
+                "endReason": null,
+                "error": null,
+                "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                "finalItemId": null,
+                "files": [],
+                "rev": 2232
+              }
+            },
+            {
+              "type": "item",
+              "item": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:user",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "user",
+                "status": "done",
+                "createdAt": 1798190400012,
+                "title": "You",
+                "text": "Create approved.txt",
+                "textBytes": 19,
+                "truncated": false,
+                "rev": 2232,
+                "user": {
+                  "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                  "intent": "turn",
+                  "origin": "client",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Create approved.txt"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190400012,
+                "phase": "working",
+                "phaseAt": 1798190400012,
+                "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "lastTurn": {
+                  "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                  "state": "completed",
+                  "endReason": "end_turn",
+                  "endedAt": 1798190172870
+                },
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+                "unread": false,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1847,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": true,
+                  "stop": true,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 58210,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 31,
+        "result": {
+          "disposition": "started",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:user",
+          "queueItemId": null,
+          "duplicate": false
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2232,
+          "rev": 2233,
+          "events": [
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "running",
+                "startedAt": 1798190400012,
+                "endedAt": null,
+                "endReason": null,
+                "error": null,
+                "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                "finalItemId": null,
+                "files": [],
+                "rev": 2233
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2233,
+          "rev": 2234,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "exec-9a3f77d1",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "tool",
+                "status": "pending",
+                "createdAt": 1798190403100,
+                "title": "touch approved.txt && echo approved",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2234,
+                "tool": {
+                  "kind": "execute",
+                  "name": "exec_command",
+                  "command": "touch approved.txt && echo approved",
+                  "cwd": "/home/dev/app",
+                  "exitCode": null,
+                  "background": false,
+                  "startedAt": 1798190403100,
+                  "endedAt": null,
+                  "locations": [],
+                  "output": {
+                    "bytes": 0,
+                    "tail": "",
+                    "truncated": false
+                  }
+                }
+              }
+            },
+            {
+              "type": "item",
+              "item": {
+                "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "request",
+                "status": "pending",
+                "createdAt": 1798190403120,
+                "title": "Approval needed",
+                "text": "touch approved.txt && echo approved",
+                "textBytes": 35,
+                "truncated": false,
+                "rev": 2234,
+                "request": {
+                  "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+                  "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                  "agentId": "codex",
+                  "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                  "aboutItemId": "exec-9a3f77d1",
+                  "kind": "approval",
+                  "state": "open",
+                  "title": "touch approved.txt && echo approved",
+                  "detail": {
+                    "toolKind": "execute",
+                    "command": "touch approved.txt && echo approved",
+                    "cwd": "/home/dev/app"
+                  },
+                  "options": [
+                    {
+                      "optionId": "allow_once",
+                      "name": "Yes, proceed",
+                      "kind": "allow_once"
+                    },
+                    {
+                      "optionId": "accept_execpolicy_amendment",
+                      "name": "Yes, and don't ask again for commands that start with `touch approved.txt`",
+                      "kind": "allow_always"
+                    },
+                    {
+                      "optionId": "cancel",
+                      "name": "No, and tell Codex what to do differently",
+                      "kind": "reject_once",
+                      "endsTurn": true
+                    }
+                  ],
+                  "createdAt": 1798190403120,
+                  "resolvedAt": null,
+                  "resolution": null
+                }
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190403120,
+                "phase": "needsApproval",
+                "phaseAt": 1798190403120,
+                "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "lastTurn": {
+                  "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                  "state": "completed",
+                  "endReason": "end_turn",
+                  "endedAt": 1798190172870
+                },
+                "open": {
+                  "approvals": 1,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+                "unread": false,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1848,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": true,
+                  "stop": true,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 58210,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "note": "The request is an item in the timeline and an object of its own."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "request.changed",
+        "params": {
+          "request": {
+            "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+            "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "agentId": "codex",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "aboutItemId": "exec-9a3f77d1",
+            "kind": "approval",
+            "state": "open",
+            "title": "touch approved.txt && echo approved",
+            "detail": {
+              "toolKind": "execute",
+              "command": "touch approved.txt && echo approved",
+              "cwd": "/home/dev/app"
+            },
+            "options": [
+              {
+                "optionId": "allow_once",
+                "name": "Yes, proceed",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "accept_execpolicy_amendment",
+                "name": "Yes, and don't ask again for commands that start with `touch approved.txt`",
+                "kind": "allow_always"
+              },
+              {
+                "optionId": "cancel",
+                "name": "No, and tell Codex what to do differently",
+                "kind": "reject_once",
+                "endsTurn": true
+              }
+            ],
+            "createdAt": 1798190403120,
+            "resolvedAt": null,
+            "resolution": null
+          }
+        }
+      },
+      "note": "Sent to every connection, so Home and a notification action can answer without opening the chat."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "sessions.changed",
+        "params": {
+          "rev": 1848,
+          "sessions": [
+            {
+              "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+              "agentId": "codex",
+              "title": "Fix flaky upload test",
+              "cwd": "/home/dev/app",
+              "createdAt": 1798189331000,
+              "updatedAt": 1798190403120,
+              "phase": "needsApproval",
+              "phaseAt": 1798190403120,
+              "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+              "lastTurn": {
+                "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                "state": "completed",
+                "endReason": "end_turn",
+                "endedAt": 1798190172870
+              },
+              "open": {
+                "approvals": 1,
+                "questions": 0
+              },
+              "queued": 0,
+              "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+              "unread": false,
+              "seenAt": 1798190398000,
+              "archived": false,
+              "origin": "bridge",
+              "lock": "here",
+              "elsewhereAt": null,
+              "listRev": 1848
+            }
+          ],
+          "removed": []
+        }
+      }
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "method": "request.resolve",
+        "params": {
+          "requestId": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+          "optionId": "allow_once"
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "result": {
+          "applied": true,
+          "request": {
+            "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+            "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "agentId": "codex",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "aboutItemId": "exec-9a3f77d1",
+            "kind": "approval",
+            "state": "answered",
+            "title": "touch approved.txt && echo approved",
+            "detail": {
+              "toolKind": "execute",
+              "command": "touch approved.txt && echo approved",
+              "cwd": "/home/dev/app"
+            },
+            "options": [
+              {
+                "optionId": "allow_once",
+                "name": "Yes, proceed",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "accept_execpolicy_amendment",
+                "name": "Yes, and don't ask again for commands that start with `touch approved.txt`",
+                "kind": "allow_always"
+              },
+              {
+                "optionId": "cancel",
+                "name": "No, and tell Codex what to do differently",
+                "kind": "reject_once",
+                "endsTurn": true
+              }
+            ],
+            "createdAt": 1798190403120,
+            "resolvedAt": 1798190409002,
+            "resolution": {
+              "by": "client",
+              "client": {
+                "name": "clawdex-ios",
+                "deviceId": "d_3f9a52c17e04"
+              },
+              "optionId": "allow_once"
+            }
+          }
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "request.changed",
+        "params": {
+          "request": {
+            "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+            "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "agentId": "codex",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "aboutItemId": "exec-9a3f77d1",
+            "kind": "approval",
+            "state": "answered",
+            "title": "touch approved.txt && echo approved",
+            "detail": {
+              "toolKind": "execute",
+              "command": "touch approved.txt && echo approved",
+              "cwd": "/home/dev/app"
+            },
+            "options": [
+              {
+                "optionId": "allow_once",
+                "name": "Yes, proceed",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "accept_execpolicy_amendment",
+                "name": "Yes, and don't ask again for commands that start with `touch approved.txt`",
+                "kind": "allow_always"
+              },
+              {
+                "optionId": "cancel",
+                "name": "No, and tell Codex what to do differently",
+                "kind": "reject_once",
+                "endsTurn": true
+              }
+            ],
+            "createdAt": 1798190403120,
+            "resolvedAt": 1798190409002,
+            "resolution": {
+              "by": "client",
+              "client": {
+                "name": "clawdex-ios",
+                "deviceId": "d_3f9a52c17e04"
+              },
+              "optionId": "allow_once"
+            }
+          }
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2234,
+          "rev": 2235,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "request",
+                "status": "done",
+                "createdAt": 1798190403120,
+                "title": "Approval needed",
+                "text": "touch approved.txt && echo approved",
+                "textBytes": 35,
+                "truncated": false,
+                "rev": 2235,
+                "request": {
+                  "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+                  "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                  "agentId": "codex",
+                  "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                  "aboutItemId": "exec-9a3f77d1",
+                  "kind": "approval",
+                  "state": "answered",
+                  "title": "touch approved.txt && echo approved",
+                  "detail": {
+                    "toolKind": "execute",
+                    "command": "touch approved.txt && echo approved",
+                    "cwd": "/home/dev/app"
+                  },
+                  "options": [
+                    {
+                      "optionId": "allow_once",
+                      "name": "Yes, proceed",
+                      "kind": "allow_once"
+                    },
+                    {
+                      "optionId": "accept_execpolicy_amendment",
+                      "name": "Yes, and don't ask again for commands that start with `touch approved.txt`",
+                      "kind": "allow_always"
+                    },
+                    {
+                      "optionId": "cancel",
+                      "name": "No, and tell Codex what to do differently",
+                      "kind": "reject_once",
+                      "endsTurn": true
+                    }
+                  ],
+                  "createdAt": 1798190403120,
+                  "resolvedAt": 1798190409002,
+                  "resolution": {
+                    "by": "client",
+                    "client": {
+                      "name": "clawdex-ios",
+                      "deviceId": "d_3f9a52c17e04"
+                    },
+                    "optionId": "allow_once"
+                  }
+                }
+              }
+            },
+            {
+              "type": "item",
+              "item": {
+                "id": "exec-9a3f77d1",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "tool",
+                "status": "running",
+                "createdAt": 1798190403100,
+                "title": "touch approved.txt && echo approved",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2235,
+                "tool": {
+                  "kind": "execute",
+                  "name": "exec_command",
+                  "command": "touch approved.txt && echo approved",
+                  "cwd": "/home/dev/app",
+                  "exitCode": null,
+                  "background": false,
+                  "startedAt": 1798190403100,
+                  "endedAt": null,
+                  "locations": [],
+                  "output": {
+                    "bytes": 0,
+                    "tail": "",
+                    "truncated": false
+                  }
+                }
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190409002,
+                "phase": "working",
+                "phaseAt": 1798190409002,
+                "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "lastTurn": {
+                  "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                  "state": "completed",
+                  "endReason": "end_turn",
+                  "endedAt": 1798190172870
+                },
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+                "unread": false,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1849,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": true,
+                  "stop": true,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 58210,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2235,
+          "rev": 2236,
+          "events": [
+            {
+              "type": "delta",
+              "itemId": "exec-9a3f77d1",
+              "field": "output",
+              "offset": 0,
+              "text": "approved\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2236,
+          "rev": 2237,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "exec-9a3f77d1",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "tool",
+                "status": "done",
+                "createdAt": 1798190403100,
+                "title": "touch approved.txt && echo approved",
+                "text": "",
+                "textBytes": 0,
+                "truncated": false,
+                "rev": 2237,
+                "tool": {
+                  "kind": "execute",
+                  "name": "exec_command",
+                  "command": "touch approved.txt && echo approved",
+                  "cwd": "/home/dev/app",
+                  "exitCode": 0,
+                  "background": false,
+                  "startedAt": 1798190403100,
+                  "endedAt": 1798190409240,
+                  "locations": [],
+                  "output": {
+                    "bytes": 9,
+                    "tail": "approved\n",
+                    "truncated": false
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2237,
+          "rev": 2238,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "msg_2a6b90",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "assistant",
+                "status": "done",
+                "createdAt": 1798190410700,
+                "title": "Codex",
+                "text": "Created approved.txt.",
+                "textBytes": 21,
+                "truncated": false,
+                "rev": 2238
+              }
+            },
+            {
+              "type": "turn",
+              "turn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "origin": "user",
+                "state": "completed",
+                "startedAt": 1798190400012,
+                "endedAt": 1798190411000,
+                "endReason": "end_turn",
+                "error": null,
+                "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                "finalItemId": "msg_2a6b90",
+                "files": [],
+                "rev": 2238
+              }
+            },
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+                "agentId": "codex",
+                "title": "Fix flaky upload test",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798189331000,
+                "updatedAt": 1798190411000,
+                "phase": "idle",
+                "phaseAt": 1798190411000,
+                "activeTurnId": null,
+                "lastTurn": {
+                  "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                  "state": "completed",
+                  "endReason": "end_turn",
+                  "endedAt": 1798190411000
+                },
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "Created approved.txt.",
+                "unread": true,
+                "seenAt": 1798190398000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1850,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": false,
+                  "stop": false,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 58210,
+                  "size": 200000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "sessions.changed",
+        "params": {
+          "rev": 1850,
+          "sessions": [
+            {
+              "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+              "agentId": "codex",
+              "title": "Fix flaky upload test",
+              "cwd": "/home/dev/app",
+              "createdAt": 1798189331000,
+              "updatedAt": 1798190411000,
+              "phase": "idle",
+              "phaseAt": 1798190411000,
+              "activeTurnId": null,
+              "lastTurn": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "state": "completed",
+                "endReason": "end_turn",
+                "endedAt": 1798190411000
+              },
+              "open": {
+                "approvals": 0,
+                "questions": 0
+              },
+              "queued": 0,
+              "preview": "Created approved.txt.",
+              "unread": true,
+              "seenAt": 1798190398000,
+              "archived": false,
+              "origin": "bridge",
+              "lock": "here",
+              "elsewhereAt": null,
+              "listRev": 1850
+            }
+          ],
+          "removed": []
+        }
+      }
+    }
+  ]
+}

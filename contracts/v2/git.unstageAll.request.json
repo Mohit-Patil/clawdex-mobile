@@ -1,0 +1,13 @@
+{
+  "name": "git.unstageAll.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 45,
+    "method": "git.unstageAll",
+    "params": {
+      "cwd": "/home/dev/app"
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "name": "git.status.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 38,
+    "result": {
+      "cwd": "/home/dev/app",
+      "branch": "main",
+      "clean": false,
+      "ahead": 0,
+      "behind": 0,
+      "counts": {
+        "staged": 0,
+        "unstaged": 1,
+        "untracked": 1
+      },
+      "files": [
+        {
+          "path": "src/upload.ts",
+          "originalPath": null,
+          "indexStatus": " ",
+          "worktreeStatus": "M",
+          "staged": false,
+          "unstaged": true,
+          "untracked": false,
+          "added": 6,
+          "removed": 2
+        },
+        {
+          "path": "approved.txt",
+          "originalPath": null,
+          "indexStatus": "?",
+          "worktreeStatus": "?",
+          "staged": false,
+          "unstaged": false,
+          "untracked": true,
+          "added": 0,
+          "removed": 0
+        }
+      ],
+      "truncated": false
+    }
+  }
+}

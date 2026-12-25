@@ -1,0 +1,140 @@
+{
+  "name": "agents.changed.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "agents.changed",
+    "params": {
+      "agents": [
+        {
+          "id": "codex",
+          "name": "Codex",
+          "iconKey": "codex",
+          "state": "crashed",
+          "problem": {
+            "code": "agent_crashed",
+            "message": "Codex stopped unexpectedly. It starts again with your next message.",
+            "action": {
+              "kind": "restart",
+              "label": "Restart Codex"
+            }
+          },
+          "version": "0.180.0",
+          "adapterVersion": "2.18.0",
+          "experimental": false,
+          "auth": {
+            "state": "signedIn",
+            "account": "ChatGPT",
+            "methods": [
+              {
+                "id": "chat-gpt-device-code",
+                "kind": "deviceCode",
+                "label": "Sign in with ChatGPT",
+                "fromPhone": true
+              },
+              {
+                "id": "api-key",
+                "kind": "apiKey",
+                "label": "Use an API key",
+                "fromPhone": false,
+                "command": "codex login --with-api-key"
+              }
+            ]
+          },
+          "can": {
+            "list": true,
+            "follow": true,
+            "steer": true,
+            "fork": true,
+            "delete": true,
+            "rename": true,
+            "images": true,
+            "questions": true,
+            "signOut": true
+          },
+          "defaults": {
+            "mode": null
+          },
+          "quota": null
+        },
+        {
+          "id": "opencode",
+          "name": "OpenCode",
+          "iconKey": "opencode",
+          "state": "ready",
+          "problem": null,
+          "version": "2.6.7",
+          "adapterVersion": null,
+          "experimental": false,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": [
+              {
+                "id": "opencode-login",
+                "kind": "terminal",
+                "label": "Sign in from a terminal",
+                "fromPhone": false,
+                "command": "opencode auth login"
+              }
+            ]
+          },
+          "can": {
+            "list": true,
+            "follow": true,
+            "steer": true,
+            "fork": true,
+            "delete": true,
+            "rename": false,
+            "images": true,
+            "questions": true,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "quota": null
+        },
+        {
+          "id": "claude",
+          "name": "Claude",
+          "iconKey": "claude",
+          "state": "adapterMissing",
+          "problem": {
+            "code": "agent_adapter_missing",
+            "message": "The Claude adapter is not installed on this computer.",
+            "action": {
+              "kind": "command",
+              "label": "Run on the computer",
+              "command": "clawdex agents install claude"
+            }
+          },
+          "version": "2.1.330",
+          "adapterVersion": null,
+          "experimental": true,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": []
+          },
+          "can": {
+            "list": false,
+            "follow": false,
+            "steer": false,
+            "fork": false,
+            "delete": false,
+            "rename": false,
+            "images": false,
+            "questions": false,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "quota": null
+        }
+      ]
+    }
+  }
+}

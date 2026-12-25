@@ -1,0 +1,19 @@
+{
+  "name": "legacy.userInput.resolve.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "id": "1798189920004-17",
+    "method": "bridge/userInput/resolve",
+    "params": {
+      "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+      "answers": {
+        "question_0": {
+          "answers": [
+            "Staging"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "legacy.account.read.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-19",
+    "result": {
+      "account": {
+        "type": "chatgpt",
+        "email": null,
+        "planType": null
+      },
+      "requiresOpenaiAuth": true
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "fs.list.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 36,
+    "result": {
+      "root": "/home/dev",
+      "path": "/home/dev",
+      "parentPath": "/home",
+      "entries": [
+        {
+          "name": "app",
+          "path": "/home/dev/app",
+          "kind": "directory",
+          "hidden": false,
+          "isGitRepo": true
+        },
+        {
+          "name": "tools",
+          "path": "/home/dev/tools",
+          "kind": "directory",
+          "hidden": false,
+          "isGitRepo": true
+        }
+      ],
+      "truncated": false
+    }
+  }
+}

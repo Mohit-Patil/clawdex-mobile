@@ -1,0 +1,15 @@
+{
+  "name": "queue.update.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 28,
+    "method": "queue.update",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "op": "remove",
+      "queueItemId": "q_01KDA7U6F9J2M5Q8T1W4Z7B0E3"
+    }
+  }
+}

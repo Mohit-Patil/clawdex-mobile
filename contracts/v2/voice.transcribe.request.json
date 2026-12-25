@@ -1,0 +1,14 @@
+{
+  "name": "voice.transcribe.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 54,
+    "method": "voice.transcribe",
+    "params": {
+      "uploadId": "u_01KDA7W1C4F7J0M3Q6T9W2Z5B8",
+      "prompt": null
+    }
+  }
+}

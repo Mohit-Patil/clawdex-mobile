@@ -1,0 +1,17 @@
+{
+  "name": "error.internal",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9033,
+    "error": {
+      "code": -32000,
+      "message": "Something went wrong inside the bridge. The log on the computer has the details.",
+      "data": {
+        "code": "internal",
+        "retryable": true
+      }
+    }
+  }
+}

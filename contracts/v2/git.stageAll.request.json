@@ -1,0 +1,13 @@
+{
+  "name": "git.stageAll.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 44,
+    "method": "git.stageAll",
+    "params": {
+      "cwd": "/home/dev/app"
+    }
+  }
+}

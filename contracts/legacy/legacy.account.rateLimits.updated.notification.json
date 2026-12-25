@@ -1,0 +1,27 @@
+{
+  "name": "legacy.account.rateLimits.updated.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "account/rateLimits/updated",
+    "eventId": 1798189200000068,
+    "params": {
+      "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "primary": {
+          "usedPercent": 42,
+          "windowDurationMins": 300,
+          "resetsAt": 1798203600
+        },
+        "secondary": {
+          "usedPercent": 7,
+          "windowDurationMins": 10080,
+          "resetsAt": 1798585200
+        },
+        "credits": null,
+        "planType": null
+      }
+    }
+  }
+}

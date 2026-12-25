@@ -1,0 +1,21 @@
+{
+  "name": "bridge.status.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "version": "6.0.0",
+      "latestVersion": "6.0.1",
+      "updateAvailable": true,
+      "installKind": "publishedCli",
+      "canUpdate": true,
+      "canRestart": true,
+      "update": null,
+      "shuttingDown": false,
+      "startedAt": 1798180200000,
+      "clients": 2
+    }
+  }
+}

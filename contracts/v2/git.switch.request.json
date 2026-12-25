@@ -1,0 +1,14 @@
+{
+  "name": "git.switch.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 48,
+    "method": "git.switch",
+    "params": {
+      "cwd": "/home/dev/app",
+      "branch": "fix/upload-timer"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "queue.update.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 28,
+    "result": {
+      "queue": {
+        "held": null,
+        "items": [
+          {
+            "id": "q_01KDA7U2D5G8K1N4R7U0X3A6C9",
+            "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+            "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+            "content": [
+              {
+                "type": "text",
+                "text": "Then update the changelog."
+              }
+            ],
+            "createdAt": 1798190430000
+          }
+        ]
+      }
+    }
+  }
+}

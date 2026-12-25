@@ -1,0 +1,45 @@
+{
+  "name": "legacy.capabilities.changed.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "bridge/capabilities/changed",
+    "eventId": 1798189200000070,
+    "params": {
+      "activeEngine": "codex",
+      "availableEngines": [
+        "codex",
+        "opencode"
+      ],
+      "unifiedChatList": true,
+      "supports": {
+        "reviewStart": true,
+        "turnSteer": true,
+        "commandOutputDelta": true,
+        "selfUpdate": true,
+        "browserPreview": true,
+        "genericUiSurface": true
+      },
+      "engines": {
+        "codex": {
+          "state": "ready",
+          "supports": {
+            "reviewStart": true,
+            "turnSteer": true,
+            "compact": true,
+            "fork": true
+          }
+        },
+        "opencode": {
+          "state": "ready",
+          "supports": {
+            "reviewStart": false,
+            "turnSteer": true,
+            "compact": false,
+            "fork": true
+          }
+        }
+      }
+    }
+  }
+}

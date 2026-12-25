@@ -1,0 +1,36 @@
+{
+  "name": "request.resolve.cancel.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "result": {
+      "applied": true,
+      "request": {
+        "id": "r_01KDA7SJ8K1N4R7U0X3A6C9F2H",
+        "sessionId": null,
+        "agentId": "codex",
+        "turnId": null,
+        "aboutItemId": null,
+        "kind": "signIn",
+        "state": "withdrawn",
+        "title": "Sign in to ChatGPT",
+        "detail": {},
+        "url": "https://auth.example.com/codex/device",
+        "code": "ABCD-12345",
+        "message": "Sign in to ChatGPT and enter this code: ABCD-12345",
+        "createdAt": 1798218361000,
+        "resolvedAt": 1798218390000,
+        "resolution": {
+          "by": "client",
+          "client": {
+            "name": "clawdex-ios",
+            "deviceId": "d_3f9a52c17e04"
+          },
+          "action": "cancel"
+        }
+      }
+    }
+  }
+}

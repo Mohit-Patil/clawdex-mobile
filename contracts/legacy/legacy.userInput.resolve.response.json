@@ -1,0 +1,37 @@
+{
+  "name": "legacy.userInput.resolve.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-17",
+    "result": {
+      "ok": true,
+      "request": {
+        "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+        "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+        "itemId": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+        "requestedAt": "2026-12-25T09:31:05.400Z",
+        "questions": [
+          {
+            "id": "question_0",
+            "header": "Which environment should I deploy to?",
+            "question": "Which environment should I deploy to?",
+            "isOther": true,
+            "isSecret": false,
+            "options": [
+              {
+                "label": "Staging",
+                "description": "Safe to break."
+              },
+              {
+                "label": "Production",
+                "description": ""
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "session.archive.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 23,
+    "result": {
+      "archived": true
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "legacy.turn.steer.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "id": "1798189920004-13",
+    "method": "turn/steer",
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "expectedTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+      "input": [
+        {
+          "type": "text",
+          "text": "Skip the slow tests.",
+          "text_elements": []
+        }
+      ]
+    }
+  }
+}

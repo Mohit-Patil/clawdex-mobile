@@ -1,0 +1,20 @@
+{
+  "name": "git.restore.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 46,
+    "result": {
+      "cwd": "/home/dev/app",
+      "ok": true,
+      "code": 0,
+      "stdout": "",
+      "stderr": "",
+      "timedOut": false,
+      "restored": true,
+      "path": "src/upload.ts",
+      "action": "restored"
+    }
+  }
+}

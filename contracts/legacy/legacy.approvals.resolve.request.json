@@ -1,0 +1,13 @@
+{
+  "name": "legacy.approvals.resolve.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "id": "1798189920004-15",
+    "method": "bridge/approvals/resolve",
+    "params": {
+      "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+      "decision": "accept"
+    }
+  }
+}

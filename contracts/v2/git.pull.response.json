@@ -1,0 +1,18 @@
+{
+  "name": "git.pull.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 50,
+    "result": {
+      "cwd": "/home/dev/app",
+      "ok": true,
+      "code": 0,
+      "stdout": "Already up to date.\n",
+      "stderr": "",
+      "timedOut": false,
+      "pulled": true
+    }
+  }
+}

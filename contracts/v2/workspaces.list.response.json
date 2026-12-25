@@ -1,0 +1,25 @@
+{
+  "name": "workspaces.list.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 35,
+    "result": {
+      "root": "/home/dev",
+      "allowOutsideRoot": true,
+      "workspaces": [
+        {
+          "path": "/home/dev/app",
+          "sessions": 14,
+          "updatedAt": 1798217920511
+        },
+        {
+          "path": "/home/dev/tools",
+          "sessions": 3,
+          "updatedAt": 1798188249000
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "error.path_not_found",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9024,
+    "error": {
+      "code": -32000,
+      "message": "No such file: /home/dev/app/missing.png",
+      "data": {
+        "code": "path_not_found",
+        "retryable": false,
+        "path": "/home/dev/app/missing.png"
+      }
+    }
+  }
+}

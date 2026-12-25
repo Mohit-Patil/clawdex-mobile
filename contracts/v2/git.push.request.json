@@ -1,0 +1,13 @@
+{
+  "name": "git.push.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 49,
+    "method": "git.push",
+    "params": {
+      "cwd": "/home/dev/app"
+    }
+  }
+}

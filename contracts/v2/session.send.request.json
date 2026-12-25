@@ -1,0 +1,21 @@
+{
+  "name": "session.send.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 19,
+    "method": "session.send",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
+      "content": [
+        {
+          "type": "text",
+          "text": "Also run the linter and fix what it finds."
+        }
+      ],
+      "delivery": "auto"
+    }
+  }
+}

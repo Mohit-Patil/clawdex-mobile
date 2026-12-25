@@ -1,0 +1,13 @@
+{
+  "name": "legacy.connection.state.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "bridge/connection/state",
+    "params": {
+      "at": "2026-12-25T09:12:00.004Z",
+      "status": "connected",
+      "instanceId": "in_01KDA7M2Q4"
+    }
+  }
+}

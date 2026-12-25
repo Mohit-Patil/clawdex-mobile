@@ -1,0 +1,19 @@
+{
+  "name": "error.quota_exceeded",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9015,
+    "error": {
+      "code": -32000,
+      "message": "You have reached the Codex usage limit. It resets at 13:00.",
+      "data": {
+        "code": "quota_exceeded",
+        "retryable": true,
+        "agentId": "codex",
+        "retryAt": 1798203600000
+      }
+    }
+  }
+}

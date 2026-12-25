@@ -1,0 +1,15 @@
+{
+  "name": "legacy.item.agentMessage.delta.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "item/agentMessage/delta",
+    "eventId": 1798189200000049,
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+      "itemId": "msg_0b7d1e",
+      "delta": "The upload test was flaky because "
+    }
+  }
+}

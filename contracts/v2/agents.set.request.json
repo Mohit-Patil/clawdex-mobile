@@ -1,0 +1,16 @@
+{
+  "name": "agents.set.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 11,
+    "method": "agents.set",
+    "params": {
+      "agentId": "codex",
+      "defaults": {
+        "mode": "read-only"
+      }
+    }
+  }
+}

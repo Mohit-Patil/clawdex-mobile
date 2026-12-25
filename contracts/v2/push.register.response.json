@@ -1,0 +1,12 @@
+{
+  "name": "push.register.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 55,
+    "result": {
+      "registered": true
+    }
+  }
+}

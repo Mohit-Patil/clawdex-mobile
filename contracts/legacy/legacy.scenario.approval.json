@@ -1,0 +1,280 @@
+{
+  "name": "legacy.scenario.approval",
+  "title": "An approval answered with Allow once; a second answer; Stop with an open approval",
+  "frames": [
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/started",
+        "eventId": 1798189200000201,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-9a3f77d1",
+            "type": "commandExecution",
+            "command": "touch approved.txt && echo approved",
+            "cwd": "/home/dev/app",
+            "status": "running"
+          }
+        }
+      },
+      "note": "the tool the request is about exists first"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.requested",
+        "eventId": 1798189200000202,
+        "params": {
+          "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+          "kind": "commandExecution",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "exec-9a3f77d1",
+          "requestedAt": "2026-12-25T09:20:03.120Z",
+          "reason": null,
+          "command": "touch approved.txt && echo approved",
+          "cwd": "/home/dev/app",
+          "grantRoot": null,
+          "proposedExecpolicyAmendment": [
+            "Yes, and don't ask again for commands that start with `touch approved.txt`"
+          ]
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-40",
+        "method": "bridge/approvals/list"
+      },
+      "note": "a reconnecting app asks what is open"
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-40",
+        "result": [
+          {
+            "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+            "kind": "commandExecution",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "itemId": "exec-9a3f77d1",
+            "requestedAt": "2026-12-25T09:20:03.120Z",
+            "reason": null,
+            "command": "touch approved.txt && echo approved",
+            "cwd": "/home/dev/app",
+            "grantRoot": null,
+            "proposedExecpolicyAmendment": [
+              "Yes, and don't ask again for commands that start with `touch approved.txt`"
+            ]
+          }
+        ]
+      },
+      "note": ""
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-41",
+        "method": "bridge/approvals/resolve",
+        "params": {
+          "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+          "decision": "accept"
+        }
+      },
+      "note": "Allow once"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.resolved",
+        "eventId": 1798189200000203,
+        "params": {
+          "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "decision": "accept",
+          "resolvedAt": "2026-12-25T09:20:09.048Z"
+        }
+      },
+      "note": "before or after the response"
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-41",
+        "result": {
+          "ok": true,
+          "approval": {
+            "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+            "kind": "commandExecution",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "itemId": "exec-9a3f77d1",
+            "requestedAt": "2026-12-25T09:20:03.120Z",
+            "reason": null,
+            "command": "touch approved.txt && echo approved",
+            "cwd": "/home/dev/app",
+            "grantRoot": null,
+            "proposedExecpolicyAmendment": [
+              "Yes, and don't ask again for commands that start with `touch approved.txt`"
+            ]
+          },
+          "decision": "accept"
+        }
+      },
+      "note": "the bridge answered the agent with optionId allow_once"
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-42",
+        "method": "bridge/approvals/resolve",
+        "params": {
+          "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+          "decision": "accept"
+        }
+      },
+      "note": "a second device answers late"
+    },
+    {
+      "direction": "bridge",
+      "kind": "error",
+      "frame": {
+        "id": "1798189920004-42",
+        "error": {
+          "code": -32004,
+          "message": "Approval not found.",
+          "data": {
+            "error": "approval_not_found"
+          }
+        }
+      },
+      "note": "as today"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000204,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-9a3f77d1",
+            "type": "commandExecution",
+            "command": "touch approved.txt && echo approved",
+            "cwd": "/home/dev/app",
+            "status": "completed",
+            "aggregatedOutput": "approved\n",
+            "exitCode": 0
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.requested",
+        "eventId": 1798189200000205,
+        "params": {
+          "id": "r_01KDA7QF6H9L2P5S8V1Y4B7E0G",
+          "kind": "commandExecution",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "exec-b7c2d9e4",
+          "requestedAt": "2026-12-25T09:21:00.000Z",
+          "reason": null,
+          "command": "rm -rf dist",
+          "cwd": "/home/dev/app",
+          "grantRoot": null,
+          "proposedExecpolicyAmendment": null
+        }
+      },
+      "note": "a second request in the same turn"
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-43",
+        "method": "turn/interrupt",
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0"
+        }
+      },
+      "note": "Stop while it is open"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.resolved",
+        "eventId": 1798189200000206,
+        "params": {
+          "id": "r_01KDA7QF6H9L2P5S8V1Y4B7E0G",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "decision": "cancel",
+          "resolvedAt": "2026-12-25T09:21:04.300Z"
+        }
+      },
+      "note": "every requested gets a resolved"
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-43",
+        "result": {}
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/status/changed",
+        "eventId": 1798189200000207,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "status": "interrupted"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/completed",
+        "eventId": 1798189200000208,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "status": "interrupted",
+          "turn": {
+            "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "status": "interrupted",
+            "error": null
+          }
+        }
+      },
+      "note": ""
+    }
+  ]
+}

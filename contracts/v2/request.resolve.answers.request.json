@@ -1,0 +1,16 @@
+{
+  "name": "request.resolve.answers.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 31,
+    "method": "request.resolve",
+    "params": {
+      "requestId": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+      "answers": {
+        "question_0": "Staging"
+      }
+    }
+  }
+}

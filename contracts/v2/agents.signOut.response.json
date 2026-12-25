@@ -1,0 +1,62 @@
+{
+  "name": "agents.signOut.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 10,
+    "result": {
+      "agent": {
+        "id": "codex",
+        "name": "Codex",
+        "iconKey": "codex",
+        "state": "signedOut",
+        "problem": {
+          "code": "agent_signed_out",
+          "message": "Codex is signed out on this computer.",
+          "action": {
+            "kind": "signIn",
+            "label": "Sign in"
+          }
+        },
+        "version": "0.180.0",
+        "adapterVersion": "2.18.0",
+        "experimental": false,
+        "auth": {
+          "state": "signedOut",
+          "account": null,
+          "methods": [
+            {
+              "id": "chat-gpt-device-code",
+              "kind": "deviceCode",
+              "label": "Sign in with ChatGPT",
+              "fromPhone": true
+            },
+            {
+              "id": "api-key",
+              "kind": "apiKey",
+              "label": "Use an API key",
+              "fromPhone": false,
+              "command": "codex login --with-api-key"
+            }
+          ]
+        },
+        "can": {
+          "list": true,
+          "follow": true,
+          "steer": true,
+          "fork": true,
+          "delete": true,
+          "rename": true,
+          "images": true,
+          "questions": true,
+          "signOut": true
+        },
+        "defaults": {
+          "mode": null
+        },
+        "quota": null
+      }
+    }
+  }
+}

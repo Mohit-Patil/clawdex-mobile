@@ -1,0 +1,13 @@
+{
+  "name": "preview.create.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 57,
+    "method": "preview.create",
+    "params": {
+      "targetUrl": "http://127.0.0.1:5173"
+    }
+  }
+}

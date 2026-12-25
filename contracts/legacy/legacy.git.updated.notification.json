@@ -1,0 +1,36 @@
+{
+  "name": "legacy.git.updated.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "bridge/git/updated",
+    "eventId": 1798189200000069,
+    "params": {
+      "branch": "main",
+      "clean": false,
+      "raw": "## main...origin/main [ahead 1]\n M src/upload.ts",
+      "cwd": "/home/dev/app",
+      "files": [
+        {
+          "path": "src/upload.ts",
+          "originalPath": null,
+          "indexStatus": " ",
+          "worktreeStatus": "M",
+          "staged": false,
+          "unstaged": true,
+          "untracked": false,
+          "added": 6,
+          "removed": 2
+        }
+      ],
+      "ahead": 1,
+      "behind": 0,
+      "counts": {
+        "staged": 0,
+        "unstaged": 1,
+        "untracked": 0
+      },
+      "truncated": false
+    }
+  }
+}

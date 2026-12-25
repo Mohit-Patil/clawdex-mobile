@@ -1,0 +1,14 @@
+{
+  "name": "git.unstage.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 43,
+    "method": "git.unstage",
+    "params": {
+      "cwd": "/home/dev/app",
+      "path": "src/upload.ts"
+    }
+  }
+}

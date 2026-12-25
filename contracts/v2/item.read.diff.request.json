@@ -1,0 +1,16 @@
+{
+  "name": "item.read.diff.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 34,
+    "method": "item.read",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "itemId": "patch-7e19b4c0",
+      "part": "diff",
+      "path": "src/upload.ts"
+    }
+  }
+}

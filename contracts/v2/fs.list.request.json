@@ -1,0 +1,15 @@
+{
+  "name": "fs.list.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 36,
+    "method": "fs.list",
+    "params": {
+      "path": "/home/dev",
+      "includeHidden": false,
+      "directoriesOnly": true
+    }
+  }
+}

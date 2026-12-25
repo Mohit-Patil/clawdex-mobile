@@ -1,0 +1,15 @@
+{
+  "name": "legacy.approval.resolved.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "bridge/approval.resolved",
+    "eventId": 1798189200000064,
+    "params": {
+      "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "decision": "accept",
+      "resolvedAt": "2026-12-25T09:20:09.048Z"
+    }
+  }
+}

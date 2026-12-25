@@ -1,0 +1,26 @@
+{
+  "name": "legacy.thread.started.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "thread/started",
+    "eventId": 1798189200000030,
+    "params": {
+      "threadId": "codex:0199a3b0-7d2e-7a11-b6c3-9e4f5a6b7c8d",
+      "thread": {
+        "id": "codex:0199a3b0-7d2e-7a11-b6c3-9e4f5a6b7c8d",
+        "engine": "codex",
+        "name": null,
+        "title": null,
+        "preview": "",
+        "createdAt": 1798191600,
+        "updatedAt": 1798191600,
+        "status": {
+          "type": "idle"
+        },
+        "cwd": "/home/dev/app",
+        "source": "appServer"
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "fs.search.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 37,
+    "result": {
+      "cwd": "/home/dev/app",
+      "entries": [
+        {
+          "path": "src/upload.ts",
+          "name": "upload.ts",
+          "kind": "file"
+        },
+        {
+          "path": "test/upload.spec.ts",
+          "name": "upload.spec.ts",
+          "kind": "file"
+        }
+      ],
+      "truncated": false
+    }
+  }
+}

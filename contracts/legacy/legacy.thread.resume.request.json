@@ -1,0 +1,27 @@
+{
+  "name": "legacy.thread.resume.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "id": "1798189920004-8",
+    "method": "thread/resume",
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "engine": "codex",
+      "model": null,
+      "modelProvider": null,
+      "cwd": "/home/dev/app",
+      "approvalPolicy": "never",
+      "sandbox": "danger-full-access",
+      "config": null,
+      "baseInstructions": null,
+      "developerInstructions": null,
+      "personality": null,
+      "ephemeral": null,
+      "experimentalRawEvents": true,
+      "persistExtendedHistory": true,
+      "history": null,
+      "path": null
+    }
+  }
+}

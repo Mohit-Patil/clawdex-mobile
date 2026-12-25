@@ -1,0 +1,19 @@
+{
+  "name": "error.option_rejected",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9018,
+    "error": {
+      "code": -32000,
+      "message": "Codex did not accept mode \"read-only\". The chat was not created.",
+      "data": {
+        "code": "option_rejected",
+        "retryable": false,
+        "optionId": "mode",
+        "value": "read-only"
+      }
+    }
+  }
+}

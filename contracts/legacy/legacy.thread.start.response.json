@@ -1,0 +1,27 @@
+{
+  "name": "legacy.thread.start.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-7",
+    "result": {
+      "thread": {
+        "id": "codex:0199a3b0-7d2e-7a11-b6c3-9e4f5a6b7c8d",
+        "engine": "codex",
+        "name": null,
+        "title": null,
+        "preview": "",
+        "createdAt": 1798191600,
+        "updatedAt": 1798191600,
+        "status": {
+          "type": "idle"
+        },
+        "cwd": "/home/dev/app",
+        "source": "appServer",
+        "turns": []
+      },
+      "model": "model-a",
+      "reasoningEffort": "medium"
+    }
+  }
+}

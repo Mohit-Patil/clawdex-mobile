@@ -1,0 +1,23 @@
+{
+  "name": "error.agent_not_installed",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9007,
+    "error": {
+      "code": -32000,
+      "message": "OpenCode is not installed on this computer.",
+      "data": {
+        "code": "agent_not_installed",
+        "retryable": false,
+        "agentId": "opencode",
+        "action": {
+          "kind": "command",
+          "label": "Install OpenCode",
+          "command": "npm i -g opencode-ai"
+        }
+      }
+    }
+  }
+}

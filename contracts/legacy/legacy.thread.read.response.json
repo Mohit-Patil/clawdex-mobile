@@ -1,0 +1,75 @@
+{
+  "name": "legacy.thread.read.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-5",
+    "result": {
+      "thread": {
+        "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "engine": "codex",
+        "name": "Fix flaky upload test",
+        "title": "Fix flaky upload test",
+        "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+        "createdAt": 1798189331,
+        "updatedAt": 1798190172,
+        "status": {
+          "type": "idle"
+        },
+        "cwd": "/home/dev/app",
+        "source": "appServer",
+        "turns": [
+          {
+            "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+            "status": "completed",
+            "items": [
+              {
+                "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3:user",
+                "type": "userMessage",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Find out why the upload test is flaky and fix it."
+                  }
+                ]
+              },
+              {
+                "id": "rs_41c07a",
+                "type": "reasoning",
+                "text": "The timer is module-level, so two tests share it."
+              },
+              {
+                "id": "exec-41c0e2aa",
+                "type": "commandExecution",
+                "command": "npm test -- upload",
+                "cwd": "/home/dev/app",
+                "status": "completed",
+                "aggregatedOutput": "> vitest run upload\n ✓ upload.spec.ts (3)\n",
+                "exitCode": 0
+              },
+              {
+                "id": "patch-7e19b4c0",
+                "type": "fileChange",
+                "status": "completed",
+                "changes": [
+                  {
+                    "path": "src/upload.ts",
+                    "kind": {
+                      "type": "update"
+                    }
+                  }
+                ],
+                "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -12,4 +12,8 @@\n export async function upload(file: File) {\n-  clearTimeout(retryTimer);\n-  retryTimer = setTimeout(retry, 500);\n+  const timer = setTimeout(() => retry(file), 500);\n+  try {\n+    return await send(file);\n+  } finally {\n+    clearTimeout(timer);\n+  }\n }\n"
+              },
+              {
+                "id": "msg_0b7d1e",
+                "type": "agentMessage",
+                "text": "The upload test was flaky because the retry timer was shared. I moved it into the request."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "sessions.list.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 13,
+    "method": "sessions.list",
+    "params": {
+      "cursor": null,
+      "limit": 50,
+      "query": "upload",
+      "agentId": null,
+      "cwd": null,
+      "archived": false
+    }
+  }
+}

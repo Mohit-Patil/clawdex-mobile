@@ -1,0 +1,221 @@
+{
+  "name": "scenario.steer",
+  "frames": [
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "method": "session.send",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
+          "content": [
+            {
+              "type": "text",
+              "text": "Also update the changelog."
+            }
+          ],
+          "delivery": "steer"
+        }
+      },
+      "note": "A turn is running and session.can.steer is true."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "prev": 2240,
+          "rev": 2241,
+          "events": [
+            {
+              "type": "item",
+              "item": {
+                "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:steer:1",
+                "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "kind": "user",
+                "status": "done",
+                "createdAt": 1798190408000,
+                "title": "You",
+                "text": "Also update the changelog.",
+                "textBytes": 26,
+                "truncated": false,
+                "rev": 2241,
+                "user": {
+                  "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
+                  "intent": "steer",
+                  "origin": "client",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Also update the changelog."
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 51,
+        "result": {
+          "disposition": "steered",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:steer:1",
+          "queueItemId": null,
+          "duplicate": false
+        }
+      },
+      "note": "The agent took the text into the running turn."
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 52,
+        "method": "session.send",
+        "params": {
+          "sessionId": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+          "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+          "content": [
+            {
+              "type": "text",
+              "text": "Also update the changelog."
+            }
+          ],
+          "delivery": "steer"
+        }
+      },
+      "note": "Same wish on a chat whose agent cannot take it now."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+          "prev": 96,
+          "rev": 97,
+          "events": [
+            {
+              "type": "session",
+              "session": {
+                "id": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+                "agentId": "opencode",
+                "title": "Add retry to uploader",
+                "cwd": "/home/dev/app",
+                "createdAt": 1798216802000,
+                "updatedAt": 1798217942000,
+                "phase": "working",
+                "phaseAt": 1798217930000,
+                "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+                "lastTurn": null,
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 1,
+                "preview": "I will run the tests first.",
+                "unread": false,
+                "seenAt": 1798217925000,
+                "archived": false,
+                "origin": "bridge",
+                "lock": "here",
+                "elsewhereAt": null,
+                "listRev": 1870,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "build",
+                    "choices": [
+                      {
+                        "value": "build",
+                        "label": "build",
+                        "access": "unknown"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "plan",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [],
+                "queue": {
+                  "held": null,
+                  "items": [
+                    {
+                      "id": "q_01KDA7U2D5G8K1N4R7U0X3A6C9",
+                      "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                      "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Also update the changelog."
+                        }
+                      ],
+                      "createdAt": 1798217942000
+                    }
+                  ]
+                },
+                "can": {
+                  "send": true,
+                  "steer": true,
+                  "stop": true,
+                  "queue": true,
+                  "fork": true,
+                  "rename": false,
+                  "delete": true,
+                  "images": true,
+                  "release": true,
+                  "setOptions": true
+                },
+                "usage": {
+                  "used": 9100,
+                  "size": 128000
+                },
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 52,
+        "result": {
+          "disposition": "queued",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "itemId": null,
+          "queueItemId": "q_01KDA7U2D5G8K1N4R7U0X3A6C9",
+          "duplicate": false
+        }
+      },
+      "note": "Not steered. The message waits first in the queue and the answer says so."
+    }
+  ]
+}

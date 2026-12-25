@@ -1,0 +1,14 @@
+{
+  "name": "session.rename.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 22,
+    "method": "session.rename",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "title": "Upload test fix"
+    }
+  }
+}

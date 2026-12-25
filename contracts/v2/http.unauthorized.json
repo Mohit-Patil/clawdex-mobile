@@ -1,0 +1,25 @@
+{
+  "name": "http.unauthorized",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "GET",
+      "path": "/v2/rpc",
+      "headers": {
+        "Authorization": "Bearer <wrong token>",
+        "Upgrade": "websocket"
+      }
+    },
+    "response": {
+      "status": 401,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "error": "unauthorized",
+        "message": "Missing or invalid bridge credentials"
+      }
+    }
+  }
+}

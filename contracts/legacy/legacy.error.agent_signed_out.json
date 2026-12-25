@@ -1,0 +1,16 @@
+{
+  "name": "legacy.error.agent_signed_out",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "id": "1798189920004-9",
+    "error": {
+      "code": -32000,
+      "message": "Codex is signed out on this computer. Run `codex login` on the computer.",
+      "data": {
+        "code": "agent_signed_out",
+        "retryable": false
+      }
+    }
+  }
+}

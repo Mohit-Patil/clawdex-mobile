@@ -1,0 +1,22 @@
+{
+  "name": "legacy.item.completed.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "item/completed",
+    "eventId": 1798189200000046,
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+      "item": {
+        "id": "exec-41c0e2aa",
+        "type": "commandExecution",
+        "command": "npm test -- upload",
+        "cwd": "/home/dev/app",
+        "status": "completed",
+        "aggregatedOutput": "> vitest run upload\n ✓ upload.spec.ts (3)\n",
+        "exitCode": 0
+      }
+    }
+  }
+}
