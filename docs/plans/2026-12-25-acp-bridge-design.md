@@ -1114,7 +1114,7 @@ No message text is stored. A file that grows above 1 MiB loses its older half (8
 
 ### 8.4 Migration of stored data
 
-Only one thing moves: at first start, if `push.json` is missing and `<BRIDGE_WORKDIR>/.clawdex-push-registry.json` exists, it is copied (not moved, so a rollback to 5.2.3 still finds it). Legacy registrations have no device id: they are keyed by token and keep their old event names (`legacy-contract.md` section 10). The voice sign-in cache `~/.clawdex/chatgpt-auth.json` stays where it is.
+Nothing moves. `<BRIDGE_WORKDIR>/.clawdex-push-registry.json` is not read: it can come with a cloned project, and its device would then get what the agents say. The shipped apps register again whenever they connect, so a phone misses pushes only until its app is opened once after the update. The file stays for a rollback to 5.2.3. Legacy registrations have no device id: they are keyed by token and keep their old event names (`legacy-contract.md` section 10). The voice sign-in cache `~/.clawdex/chatgpt-auth.json` stays where it is.
 
 ## 9. Agent catalog, detection, install, sign-in
 

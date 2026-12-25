@@ -31,7 +31,7 @@ pub async fn old_edge(core: &FakeCore, root: &Path) -> Arc<Edge> {
         )),
         updater: Arc::new(UpdateService::discover()),
         preview: Arc::new(BrowserPreviewService::new(8787, 8788, None)),
-        push: Push::new(state.clone(), root),
+        push: Push::new(state.clone()),
         front: Front::new(),
         uploads: Uploads::new(root, state),
         features: hello.features,

@@ -485,7 +485,7 @@ pub fn edge_in(core: &FakeCore, hello: &str, root: &Path) -> Arc<Edge> {
             PathRules::new(&work, true, &uploads::folder(&work), []),
             uploads,
             Terminal::new(true, []),
-            Push::new(state, &work),
+            Push::new(state),
             Arc::new(previews),
             0,
             Arc::default(),

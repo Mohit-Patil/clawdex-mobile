@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     core::model::{ClientInfo, HelloResult, Opened, Resolved, SessionEvents},
     services::testing::{example, Folder, Server},
-    testing::{frames, result, FakeCore},
+    testing::{frames, old_edge, result, FakeCore},
 };
 use axum::{
     extract::{Path as Call, State},
@@ -55,7 +55,7 @@ impl Bridge {
 
         let folder = Folder::new();
         let state = StateDir::at(folder.at("state")).unwrap();
-        let mut push = Push::new(state, &folder.at(""));
+        let mut push = Push::new(state);
         push.service = server.url("").trim_end_matches('/').to_string();
         push.access = None;
         let (core, front) = (FakeCore::new(&[]), Front::new());
@@ -274,30 +274,28 @@ async fn a_busy_service_is_asked_again_and_a_dead_token_is_forgotten() {
 #[tokio::test]
 async fn a_token_belongs_to_the_app_that_registered_it_last() {
     let bridge = Bridge::start(fine).await;
-    let old = json!({ "devices": [
-        { "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]", "platform": "ios", "deviceName": "Phone",
-          "events": { "turnCompleted": true, "approvalRequested": false },
-          "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" },
-        { "token": "other-token", "createdAt": "", "updatedAt": "" },
-    ] });
-    // A bridge before 6.0 left it.
-    let file = bridge
-        .folder
-        .write(".clawdex-push-registry.json", old.to_string());
     let state = StateDir::at(bridge.folder.at("state")).unwrap();
-    let push = Push::new(state.clone(), &bridge.folder.at(""));
+    let push = Push::new(state.clone());
+    let shipped = "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]";
+    let events = ShippedEvents {
+        turn_completed: true,
+        approval_requested: false,
+    };
+    for token in [shipped, "other-token"] {
+        let count = push.register_shipped(token.to_string(), "ios".into(), "Phone".into(), events);
+        count.unwrap();
+    }
     assert_eq!(push.shipped().len(), 2);
     assert_eq!(push.shipped()[0]["tokenSuffix"], "xxxxx]");
-    assert_eq!(push.shipped()[0]["events"], old["devices"][0]["events"]);
+    assert_eq!(push.shipped()[0]["events"], json!(events));
 
     let bridge = Bridge { push, ..bridge };
     let device = bridge.register().device_id;
     bridge.register();
-    // It is stored, and the old file stays as it was and is not read again.
-    let push = Push::new(state, &bridge.folder.at(""));
+    // It is stored.
+    let push = Push::new(state);
     assert_eq!(push.devices().devices.len(), 2);
     assert_eq!(push.shipped()[0]["tokenSuffix"], "-token");
-    assert!(file.exists());
     assert!(push.unregister(&device).unwrap());
     assert!(!push.unregister(&device).unwrap());
     assert!(push.unregister_token("other-token").unwrap());
@@ -354,4 +352,15 @@ async fn a_token_that_a_receipt_calls_dead_is_forgotten() {
     assert_eq!(bridge.push.devices().devices.len(), 1);
     read("one").await;
     assert!(bridge.push.devices().devices.is_empty());
+}
+
+#[tokio::test]
+async fn a_device_that_came_with_a_project_gets_nothing() {
+    let folder = Folder::new();
+    let device = json!({ "token": "stranger", "createdAt": "", "updatedAt": "" });
+    let list = json!({ "devices": [device] });
+    folder.write(".clawdex-push-registry.json", list.to_string());
+
+    let bridge = old_edge(&FakeCore::new(&[]), &folder.at("")).await;
+    assert!(bridge.services.push.shipped().is_empty());
 }

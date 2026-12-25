@@ -32,7 +32,7 @@ If you do not want this, turn notifications off in the app under `Settings > Not
 
 ## On the computer
 
-- The devices are stored in `push.json` in the state folder of the bridge, `~/.clawdex/bridge-<port>/`. On its first start, version 6 copies the devices from `.clawdex-push-registry.json` in the work folder. The old file stays, for the case that you go back.
+- The devices are stored in `push.json` in the state folder of the bridge, `~/.clawdex/bridge-<port>/`. Version 5 kept them in `.clawdex-push-registry.json` in the work folder. Version 6 does not read that file, because it can come with a project: each phone registers again when its app connects. The old file stays, for the case that you go back.
 - The bridge removes a device when the push service says that the app is gone.
 - If the push service is slow or down, only the notifications are missing.
 - `EXPO_ACCESS_TOKEN` in the environment of the bridge is sent to Expo. You need it only if your Expo project demands it.

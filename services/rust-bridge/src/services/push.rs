@@ -21,9 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashSet, VecDeque},
-    env, fs,
+    env,
     future::Future,
-    path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -123,20 +122,11 @@ impl Default for ShippedEvents {
 }
 
 impl Push {
-    /// `root` is the bridge's folder. Bridges before 6.0 kept the devices there; their file stays
-    /// for the case that the person goes back to one.
-    pub fn new(state: StateDir, root: &Path) -> Self {
-        let mut devices: Devices = state.read(StateFile::Push);
-        if !state.path("push.json").exists() {
-            let old = fs::read(root.join(".clawdex-push-registry.json"));
-            let old = old.ok().and_then(|old| serde_json::from_slice(&old).ok());
-            if let Some(old) = old {
-                devices = old;
-                if let Err(error) = state.write(StateFile::Push, &devices) {
-                    eprintln!("the devices for pushes cannot be stored: {error}");
-                }
-            }
-        }
+    /// Bridges before 6.0 kept the devices in their work folder. That file is not read: it can have
+    /// come with a project, and its device would get what the agents say. The apps register again
+    /// when they connect.
+    pub fn new(state: StateDir) -> Self {
+        let devices: Devices = state.read(StateFile::Push);
         let access = env::var("EXPO_ACCESS_TOKEN").ok();
         Self {
             devices: Arc::new(Mutex::new(devices)),

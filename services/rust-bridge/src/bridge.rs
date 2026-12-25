@@ -70,7 +70,7 @@ impl Bridge {
         let registry = Registry::start(agents.clone(), hub.clone(), state.clone(), now, load);
 
         let front = Front::new();
-        let push = Push::new(state.clone(), &root);
+        let push = Push::new(state.clone());
         let terminal = Terminal::new(
             !config.disable_terminal_exec,
             config.terminal_allowed_commands.iter().cloned(),
