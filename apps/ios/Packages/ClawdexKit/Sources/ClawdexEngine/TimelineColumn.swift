@@ -102,12 +102,22 @@ public struct TimelineColumn: Sendable {
         guard newWidth != width || newSize != textSize else { return false }
         width = newWidth
         textSize = newSize
+        keepTopRow()
         measured = []
         if var held = hold, held.of == nil, let index = places[held.id] {
             held.of = height(index)
             hold = held
         }
         return true
+    }
+
+    /// The kept row is the first that was measured when the person stopped. A row that came in above it was measured since: the same
+    /// place is now said by that one, or its text would move when its height changes with the width.
+    private mutating func keepTopRow() {
+        guard let held = hold, held.of == nil, held.cut < 0, let kept = places[held.id] else { return }
+        let begin = tops[kept] + held.cut
+        guard let index = rows(from: begin, to: tops[kept]).first(where: { rows[$0].canHold && isMeasured($0) }) else { return }
+        hold = Hold(id: rows[index].id, cut: begin - tops[index])
     }
 
     public mutating func measure(_ index: Int, _ height: Double) {

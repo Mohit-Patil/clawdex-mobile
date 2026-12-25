@@ -167,10 +167,12 @@ public enum Wording {
         func copy(_ text: String, _ action: FailureAction = .none, detail: String? = nil) -> FailureCopy {
             FailureCopy(text: text, action: action, detail: detail)
         }
+        // The name of a computer stays as it is.
+        let first = computer == "the computer" ? "The computer" : computer
         switch error.code {
-        case .offline: return copy("\(computer.capitalizedFirst) cannot be reached.", .retry)
-        case .timeout: return copy("\(computer.capitalizedFirst) did not answer in time.", .retry, detail: detail)
-        case .unauthorized: return copy("\(computer.capitalizedFirst) no longer accepts this phone.", .pairAgain)
+        case .offline: return copy("\(first) cannot be reached.", .retry)
+        case .timeout: return copy("\(first) did not answer in time.", .retry, detail: detail)
+        case .unauthorized: return copy("\(first) no longer accepts this phone.", .pairAgain)
         case .bridgeTooOld: return copy("The bridge on \(computer) is older than this app needs.", .updateBridge)
         case .appTooOld: return copy("The bridge on \(computer) is newer than this app.", .updateApp)
         case .notABridge: return copy("Something answered, but it is not a Clawdex bridge.", .openComputer)

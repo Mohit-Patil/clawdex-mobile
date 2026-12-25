@@ -44,7 +44,8 @@ struct SignInSheet: View {
     }
 
     private func start() async {
-        guard let agent = store.agent(agent), let method = picked ?? SignInPage.methods(agent).first else { return }
+        // One that is open already is shown, not started a second time.
+        guard store.signIn(for: agent) == nil, let agent = store.agent(agent), let method = picked ?? SignInPage.methods(agent).first else { return }
         // Its own task: the sheet changes to the page and the code before the answer is through.
         let answer = Task { await store.changeAgent(agent.id, .signIn(methodID: method.id)) }
         failure = await answer.value

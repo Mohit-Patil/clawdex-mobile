@@ -29,9 +29,11 @@ struct CxRing: View {
                 .trim(from: 0, to: 290.0 / 360.0)
                 .stroke(cx.running, style: StrokeStyle(lineWidth: side * 0.108, lineCap: .round))
                 .padding(side * 0.054)
-                .rotationEffect(.degrees(turning && !reduceMotion && phase ? 360 : 0))
-                .opacity(turning && reduceMotion && phase ? 0.5 : 1)
-                .animation(turning ? (reduceMotion ? .easeInOut(duration: Motion.shimmer).repeatForever(autoreverses: true) : .linear(duration: Motion.ringTurn).repeatForever(autoreverses: false)) : nil, value: phase)
+                // Only these two are animated: `animation(_:value:)` would also catch the ring's place, and move it there and back for ever.
+                .animation(turning ? (reduceMotion ? .easeInOut(duration: Motion.shimmer).repeatForever(autoreverses: true) : .linear(duration: Motion.ringTurn).repeatForever(autoreverses: false)) : nil) {
+                    $0.rotationEffect(.degrees(turning && !reduceMotion && phase ? 360 : 0))
+                        .opacity(turning && reduceMotion && phase ? 0.5 : 1)
+                }
         }
         .onAppear { phase = true }
         .accessibilityHidden(true)

@@ -72,7 +72,7 @@ struct QuestionCard: View {
         let words = RequestRules.decline(request)
         return HStack(spacing: Space.x6) {
             if let caption = words.caption { Text(caption).font(CxFont.caption).foregroundStyle(cx.textMuted) }
-            Button { answer(.decline) } label: { Text(words.label).font(CxFont.label).foregroundStyle(cx.accent).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+            Button { answer(.decline) } label: { Text(words.label).font(CxFont.label).foregroundStyle(cx.accent).fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
                 .buttonStyle(.plain)
                 .disabled(isSending)
         }

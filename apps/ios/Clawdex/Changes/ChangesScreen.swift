@@ -284,11 +284,14 @@ private struct ChangesView: View {
                     if store.files.indices.contains(place) { feed?.ask(about: store.files[place].file.path) }
                     if !isPane { model.router.closeChanges() }
                 } label: {
-                    Label("Ask", systemImage: "text.bubble").font(CxFont.choice).foregroundStyle(cx.textPrimary).lineLimit(1)
+                    // The pane beside a thread is narrow: "Commit…" needs the room of the word.
+                    Group { if isPane { Image(systemName: "text.bubble") } else { Label("Ask", systemImage: "text.bubble") } }
+                        .font(CxFont.choice).foregroundStyle(cx.textPrimary).lineLimit(1)
                         .padding(.horizontal, Space.x14).frame(minHeight: 50).contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
                 .cxGlass(in: Capsule(), interactive: true)
+                .accessibilityLabel("Ask")
                 .accessibilityHint("Mentions the file in view in your message")
             }
             .fixedSize()

@@ -116,15 +116,40 @@ struct CardEyebrow<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     @Environment(\.cx) private var cx
 
+    @Environment(\.isLargeText) private var isLargeText
+
     var body: some View {
+        Group {
+            if isLargeText {
+                VStack(alignment: .leading, spacing: Space.x4) {
+                    title
+                    HStack(spacing: Space.x6) {
+                        count
+                        Spacer(minLength: Space.x8)
+                        trailing
+                    }
+                }
+            } else {
+                HStack(spacing: Space.x6) {
+                    title
+                    Spacer(minLength: Space.x8)
+                    count
+                    trailing
+                }
+            }
+        }
+        .foregroundStyle(cx.attention)
+    }
+
+    private var title: some View {
         HStack(spacing: Space.x6) {
             Image(systemName: symbol).font(CxFont.choice).accessibilityHidden(true)
             Text(text).font(CxFont.micro).fontWeight(.bold)
-            Spacer(minLength: Space.x8)
-            if total > 1 { Text("\(position) of \(total)").font(CxFont.caption).fontWeight(.semibold).foregroundStyle(cx.textMuted) }
-            trailing
         }
-        .foregroundStyle(cx.attention)
+    }
+
+    @ViewBuilder private var count: some View {
+        if total > 1 { Text("\(position) of \(total)").font(CxFont.caption).fontWeight(.semibold).foregroundStyle(cx.textMuted).fixedSize() }
     }
 }
 

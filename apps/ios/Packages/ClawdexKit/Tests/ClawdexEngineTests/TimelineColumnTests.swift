@@ -92,6 +92,25 @@ struct TimelineColumnTests {
         #expect(place("r20", column, seen(1130)) == 70)
     }
 
+    /// The last move of a swipe brings a new row to the top. It is measured after the look, so the row below it is the kept one.
+    /// At another width the text at the top counts all the same.
+    @Test func aRowMeasuredAfterTheLookKeepsItsShareAtAnotherWidth() {
+        var column = column(measured: false)
+        for index in 20..<40 { column.measure(index, 50) }
+        column.look(seen(1190))
+        #expect(column.keptRow == "r20")
+        column.measure(19, 50)
+        let view = seen(column.target(seen(1190)))
+        #expect(place("r19", column, view) == -40)
+        column.look(view)
+        column.setMeasure(width: 718, textSize: "large")
+        for index in 0..<100 { column.measure(index, 25) }
+        #expect(abs(place("r19", column, view) + 20) < 0.001)
+        column.setMeasure(width: 370, textSize: "large")
+        for index in 0..<100 { column.measure(index, 50) }
+        #expect(abs(place("r19", column, view) + 40) < 0.001)
+    }
+
     @Test func theEndIsWithin24Points() {
         var column = column()
         column.look(seen(4476))

@@ -108,7 +108,7 @@ import Testing
         await reload([ChangedFile(path: "a")])
         bench.store.liveLink = nil
         await store.push()
-        #expect(store.lastFailure == "Studio-mac cannot be reached." && store.files.count == 1 && store.load == .loaded)
+        #expect(store.lastFailure == "studio-mac cannot be reached." && store.files.count == 1 && store.load == .loaded)
         await store.loadFile("a")
         #expect(store.files[0].body == .notLoaded) // read when the computer is back
         bench.store.liveLink = link

@@ -87,7 +87,7 @@ private final class Owner: DeviceAuth {
         #expect(await feed.stop() == nil)
         #expect(await feed.stop() == nil)
         link.fail("StopTurn", with: BridgeError(.offline))
-        #expect(await feed.stop() == "Studio-mac cannot be reached.")
+        #expect(await feed.stop() == "studio-mac cannot be reached.")
     }
 
     @Test func tryAgainSendsTheSameTextAsANewMessage() async throws {
@@ -115,7 +115,7 @@ private final class Owner: DeviceAuth {
         copy.id = "codex:copy"
         link.fail("ForkSession", with: BridgeError(.timeout))
         let refused = await feed.fork()
-        #expect(refused.copy == nil && refused.failure == "Studio-mac did not answer in time.")
+        #expect(refused.copy == nil && refused.failure == "studio-mac did not answer in time.")
         link.fail("ForkSession", with: nil)
         link.on(ForkSession.self) { [copy] _ in SessionCopied(summary: copy) }
         #expect(await feed.fork().copy == SessionRef(computer: "c1", session: "codex:copy"))

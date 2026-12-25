@@ -400,7 +400,7 @@ struct RuleTests {
         for code in BridgeError.Code.allCases {
             let copy = Wording.failure(BridgeError(code), agent: "Codex", computer: "studio-mac")
             #expect(!copy.text.isEmpty, "\(code)")
-            #expect(copy.text.first?.isUppercase == true, "\(code)")
+            #expect(copy.text.first?.isUppercase == true || copy.text.hasPrefix("studio-mac "), "\(code)")
         }
         #expect(Wording.failure(BridgeError(.offline)).text == "The computer cannot be reached.")
         #expect(Wording.failure(BridgeError(.agentSignedOut), agent: "Codex", computer: "studio-mac") == FailureCopy(text: "Codex is signed out on studio-mac.", action: .signIn))
