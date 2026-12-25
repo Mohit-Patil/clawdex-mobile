@@ -56,9 +56,12 @@ struct HomeScreen: View {
         .safeAreaBar(edge: .top) {
             if layout != .phone {
                 HStack(spacing: 0) {
-                    Button { withAnimation { model.router.sidebarHidden = true } } label: { BarGlyph(symbol: "sidebar.left") }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Hide sidebar")
+                    // Only a thread has the button that brings the sidebar back.
+                    if model.router.tab == .sessions, model.router.selectedSession != nil {
+                        Button { withAnimation { model.router.sidebarHidden = true } } label: { BarGlyph(symbol: "sidebar.left") }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Hide sidebar")
+                    }
                     Spacer(minLength: 0)
                     headerButtons
                 }
