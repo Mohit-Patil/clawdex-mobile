@@ -48,6 +48,9 @@ pub struct Request {
     /// For `Question`: the form.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fields: Option<Vec<FormField>>,
+    /// For `Question`: whether the turn ends when the person declines. `None` when nobody knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decline_ends_turn: Option<bool>,
     /// For `SignIn`: the page to open, always `https`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,

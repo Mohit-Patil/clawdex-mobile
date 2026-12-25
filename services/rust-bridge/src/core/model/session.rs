@@ -185,9 +185,12 @@ pub struct SessionCan {
 pub struct Usage {
     pub used: u64,
     pub size: u64,
-    /// In the agent's currency unit, written the way the agent reports it.
+    /// Written the way the agent reports it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<Number>,
+    /// The unit of `cost` as the agent names it, for example `USD`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
 }
 
 /// Whether the bridge could read the session's history from the agent.

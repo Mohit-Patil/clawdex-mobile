@@ -595,6 +595,7 @@ fn add_change(files: &mut Vec<FileChange>, edit: &FileChange) {
             *file = FileChange {
                 added: file.added + edit.added,
                 removed: file.removed + edit.removed,
+                no_diff: file.no_diff.and(edit.no_diff),
                 ..edit.clone()
             }
         }

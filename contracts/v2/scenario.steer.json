@@ -190,7 +190,9 @@
                 },
                 "usage": {
                   "used": 9100,
-                  "size": 128000
+                  "size": 128000,
+                  "cost": 0.0312,
+                  "currency": "USD"
                 },
                 "history": {
                   "state": "ready"

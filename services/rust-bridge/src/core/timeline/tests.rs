@@ -88,6 +88,7 @@ fn patch(path: &str, text: &str) -> FilePatch {
             added: 2,
             removed: 1,
             too_large: None,
+            no_diff: None,
         },
         patch: text.to_string(),
         line_numbers: true,
@@ -321,7 +322,13 @@ fn the_files_of_a_turn_are_those_of_its_edits_that_are_done() {
         "e1",
         vec![patch("a.rs", "@@\n+a\n"), patch("b.rs", "@@\n+b")],
     );
-    timeline.set_patches("e2", vec![patch("a.rs", "@@\n+c\n")]);
+    let named = |path: &str| {
+        let mut file = patch(path, "");
+        (file.change.added, file.change.no_diff) = (0, Some(true));
+        file
+    };
+    let edits = vec![patch("a.rs", "@@\n+c\n"), named("b.rs"), named("c.rs")];
+    timeline.set_patches("e2", edits);
     let (_, content) = step(&mut timeline);
     assert_eq!(content[0].patch.as_deref(), Some("@@\n+a\n@@\n+b\n"));
     assert_eq!(timeline.turn("t_1").unwrap().files, []);
@@ -336,9 +343,14 @@ fn the_files_of_a_turn_are_those_of_its_edits_that_are_done() {
     let files = &timeline.turn("t_1").unwrap().files;
     let counts: Vec<_> = files
         .iter()
-        .map(|file| (file.path.as_str(), file.added))
+        .map(|file| (file.path.as_str(), file.added, file.no_diff))
         .collect();
-    assert_eq!(counts, [("a.rs", 4), ("b.rs", 2)]);
+    let expected = [
+        ("a.rs", 4, None),
+        ("b.rs", 2, None),
+        ("c.rs", 0, Some(true)),
+    ];
+    assert_eq!(counts, expected);
 
     // A client that puts the turn back cannot lose them.
     timeline.put_turn(turn("t_1"));

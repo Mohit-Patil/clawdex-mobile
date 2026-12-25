@@ -180,8 +180,12 @@ pub struct FileChange {
     /// Lines.
     pub added: u64,
     pub removed: u64,
+    /// The patch was above the limit and is cut.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub too_large: Option<bool>,
+    /// The agent only named the file. There is no patch, and the lines were not counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_diff: Option<bool>,
 }
 
 /// Where a tool of kind `Mcp` comes from.
