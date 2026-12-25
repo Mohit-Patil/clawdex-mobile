@@ -1,12 +1,12 @@
 //! What the list of sessions says about a session because of its content (design, section 7.14).
 
 use super::{
-    cut,
+    cut, has_ended,
     limits::{one_line, title},
     Place, Timeline,
 };
 use crate::core::model::{
-    EndReason, Item, ItemBody, ItemStatus, LastTurn, Ms, Request, Turn, TurnOrigin, TurnState,
+    EndReason, Item, ItemBody, ItemStatus, LastTurn, Ms, Request, Turn, TurnOrigin,
 };
 
 const PREVIEW_CHARS: usize = 200;
@@ -26,6 +26,7 @@ pub struct Facts {
     pub first_message: String,
     /// The turn that has not ended.
     pub active_turn_id: Option<String>,
+    pub active_turn_started_at: Option<Ms>,
 
     /// The agent has a new title for the session.
     pub new_title: Option<String>,
@@ -39,12 +40,14 @@ impl Timeline {
     /// Read before `commit`, which begins the next step.
     pub fn facts(&self) -> Facts {
         let last_turn = self.turns.iter().rev().find(|turn| has_ended(turn));
+        let active_turn = self.active_turn();
         let mut facts = Facts {
             is_empty: self.turns.is_empty() && self.items.is_empty(),
             last_turn: last_turn.and_then(ran_here),
             preview: self.preview(),
             first_message: self.first_message(),
-            active_turn_id: self.active_turn().map(|turn| turn.id.clone()),
+            active_turn_id: active_turn.map(|turn| turn.id.clone()),
+            active_turn_started_at: active_turn.and_then(|turn| turn.started_at),
             ..Facts::default()
         };
         if self.session.row.title != self.committed.row.title {
@@ -99,18 +102,12 @@ impl Timeline {
     }
 }
 
-fn has_ended(turn: &Turn) -> bool {
-    matches!(
-        turn.state,
-        TurnState::Completed | TurnState::Interrupted | TurnState::Failed
-    )
-}
-
 fn ran_here(turn: &Turn) -> Option<LastTurn> {
     (turn.origin != TurnOrigin::Elsewhere).then(|| LastTurn {
         id: turn.id.clone(),
         state: turn.state,
         end_reason: turn.end_reason.unwrap_or(EndReason::Unknown),
         ended_at: turn.ended_at,
+        error_code: turn.error.as_ref().map(|error| error.code),
     })
 }

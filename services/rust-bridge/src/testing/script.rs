@@ -11,9 +11,9 @@ use crate::core::{
     hub::{Change, ItemContent},
     model::{
         AgentId, AgentList, BridgeChanged, DeltaField, ErrorCode, ErrorObject, GitChanged,
-        HelloResult, ItemBody, Opened, PartChunk, Request, RequestChanged, Rev, SessionDetail,
-        SessionEvent, SessionEvents, SessionId, SessionRow, SessionsPage, SyncMode, ToolOutput,
-        Workspace,
+        HelloResult, ItemBody, Opened, PartChunk, Request, RequestChanged, RequestState, Rev,
+        SessionDetail, SessionEvent, SessionEvents, SessionId, SessionRow, SessionsPage, SyncMode,
+        ToolOutput, Workspace,
     },
 };
 use serde_json::Value;
@@ -262,8 +262,8 @@ impl State {
             None => 0,
             Some(Ok(start)) => start,
             Some(Err(_)) => {
-                let error = CoreError::new(ErrorCode::InvalidParams, "This page does not exist.");
-                return Err(error.with(|data| data.field = Some("cursor".to_string())));
+                let sentence = "This page does not exist.";
+                return Err(CoreError::new(ErrorCode::CursorExpired, sentence));
             }
         };
         let text = query.query.as_deref().unwrap_or_default().to_lowercase();
@@ -311,6 +311,13 @@ impl State {
 pub fn opened(whole: &Whole, have: Option<Rev>, limit: usize) -> Opened {
     let mut turns = whole.turns.clone();
     let mut items = whole.items.clone();
+    let requests = items.iter().filter_map(|item| match &item.body {
+        ItemBody::Request { request } if request.state == RequestState::Open => {
+            Some(request.clone())
+        }
+        _ => None,
+    });
+    let requests = requests.collect();
     if let Some(have) = have.filter(|have| *have <= whole.rev) {
         turns.retain(|turn| turn.rev > have);
         items.retain(|item| item.rev > have);
@@ -320,6 +327,7 @@ pub fn opened(whole: &Whole, have: Option<Rev>, limit: usize) -> Opened {
             session: whole.session.clone(),
             turns,
             items,
+            requests,
             before: None,
         };
     }
@@ -338,6 +346,7 @@ pub fn opened(whole: &Whole, have: Option<Rev>, limit: usize) -> Opened {
         session: whole.session.clone(),
         turns,
         items,
+        requests,
         before: (first > 0).then(|| format!("c_{first}")),
     }
 }

@@ -69,6 +69,9 @@ impl Client {
 
     /// Step 11, and the exception of step 13: a longer text that has no hole stays.
     fn item(&mut self, mut item: Item) {
+        if self.items.first().is_some_and(|first| item.seq < first.seq) {
+            return;
+        }
         match self.items.iter_mut().find(|held| held.id == item.id) {
             Some(held) => {
                 if item.truncated && held.text.len() as u64 >= item.text_bytes {
@@ -122,6 +125,7 @@ impl Client {
         let place = timeline.items().iter().position(|item| item.id == first.id);
         let there = &timeline.items()[place.unwrap()..];
         assert_eq!(there.len(), self.items.len());
+        assert!(there.windows(2).all(|two| two[0].seq < two[1].seq));
         for (here, there) in self.items.iter().zip(there) {
             let whole = timeline.text(&there.id);
             assert_eq!(here.text_bytes, whole.len() as u64);
@@ -175,8 +179,11 @@ fn change(timeline: &mut Timeline, dice: &mut Dice, number: usize) {
     let some = match timeline.items().len() {
         0 => None,
         count => {
-            let recent = dice.roll(count.min(8));
-            Some(timeline.items()[count - 1 - recent].clone())
+            let recent = match dice.roll(10) {
+                0 => count,
+                _ => count.min(8),
+            };
+            Some(timeline.items()[count - 1 - dice.roll(recent)].clone())
         }
     };
     match (dice.roll(12), some) {

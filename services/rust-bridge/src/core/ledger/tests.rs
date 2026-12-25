@@ -24,6 +24,7 @@ fn turn(id: &str, message_id: &str) -> Turn {
         message_id: Some(message_id.to_string()),
         final_item_id: None,
         files: Vec::new(),
+        steps: 0,
         rev: 0,
     }
 }
@@ -94,7 +95,8 @@ fn a_new_bridge_knows_what_the_last_one_wrote() {
     assert_eq!(turns[0], expected);
     assert_eq!((turns.len(), &turns[1].end), (2, &None));
     let last = |ledger: &Ledger| ledger.last_turn(&session).unwrap();
-    assert_eq!(last(&ledger).id, "t_1");
+    let first = last(&ledger);
+    assert_eq!((first.id.as_str(), first.error_code), ("t_1", None));
 
     // The turn that ran when the bridge stopped failed when the next one started, once.
     for start in 1..4 {
@@ -108,6 +110,7 @@ fn a_new_bridge_knows_what_the_last_one_wrote() {
         let last = last(&ledger);
         assert_eq!((last.id.as_str(), last.ended_at), ("t_2", Some(NOW + 100)));
         assert_eq!(last.end_reason, EndReason::BridgeRestarted);
+        assert_eq!(last.error_code, Some(ErrorCode::BridgeRestarted));
         assert!(ledger.knows(&session));
     }
 }

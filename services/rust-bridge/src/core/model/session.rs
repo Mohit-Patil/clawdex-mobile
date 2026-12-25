@@ -1,7 +1,10 @@
 //! Sessions, turns, the queue and the calls on them (docs/bridge-protocol.md, sections 6.2 to 6.4,
 //! 6.7, 6.9, 8.3 and 8.4).
 
-use super::{AgentId, ContentBlock, ErrorCode, FileChange, Item, Ms, Rev, SessionId, ShownBlock};
+use super::{
+    is_none_yet, AgentId, ContentBlock, ErrorCode, FileChange, Item, Ms, Request, Rev, SessionId,
+    ShownBlock,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 use std::collections::BTreeMap;
@@ -71,6 +74,9 @@ pub struct SessionRow {
     /// Since when `phase` holds.
     pub phase_at: Ms,
     pub active_turn_id: Option<String>,
+    /// Unlike `phase_at` it stays while a request opens and ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_turn_started_at: Option<Ms>,
     pub last_turn: Option<LastTurn>,
     pub open: OpenRequests,
     /// Messages waiting in the queue.
@@ -98,6 +104,9 @@ pub struct LastTurn {
     pub state: TurnState,
     pub end_reason: EndReason,
     pub ended_at: Option<Ms>,
+    /// `TurnError::code` of a turn that failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<ErrorCode>,
 }
 
 /// How many requests of a session are open.
@@ -261,6 +270,10 @@ pub struct Turn {
     pub final_item_id: Option<String>,
     /// The union of the turn's edit items so far.
     pub files: Vec<FileChange>,
+    /// Tool items of the turn that no sub-agent made. It is exact when the turn has ended: a new
+    /// step alone does not send a running turn again.
+    #[serde(default, skip_serializing_if = "is_none_yet")]
+    pub steps: u64,
     /// Value of the session's counter at the turn's last change.
     pub rev: Rev,
 }
@@ -369,8 +382,11 @@ pub struct Opened {
     pub rev: Rev,
     pub session: SessionDetail,
     pub turns: Vec<Turn>,
-    /// In timeline order. A snapshot holds the newest items and every open request.
+    /// In timeline order. Those of a snapshot are the newest ones, without a hole.
     pub items: Vec<Item>,
+    /// All open requests of the session, the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<Request>,
     /// Where older items start. `null` when there are none, and in a delta.
     pub before: Option<String>,
 }

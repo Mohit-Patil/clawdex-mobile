@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::core::model::{
-    EndReason, LastTurn, Request, RequestChanged, RequestState, UserBody, UserIntent, UserOrigin,
+    EndReason, ErrorCode, LastTurn, Request, RequestChanged, RequestState, TurnError, UserBody,
+    UserIntent, UserOrigin,
 };
 
 fn ended(id: &str, state: TurnState, ended_at: Ms) -> Turn {
@@ -44,7 +45,15 @@ fn an_empty_timeline_says_nothing_about_the_session() {
 fn the_last_turn_is_the_newest_one_that_ended_and_ran_here() {
     let mut timeline = timeline();
     timeline.put_turn(ended("t_1", TurnState::Completed, NOW + 1));
-    timeline.put_turn(ended("t_2", TurnState::Failed, NOW + 2));
+    timeline.put_turn(Turn {
+        error: Some(TurnError {
+            code: ErrorCode::QuotaExceeded,
+            message: "The limit is reached.".to_string(),
+            retryable: true,
+            retry_at: None,
+        }),
+        ..ended("t_2", TurnState::Failed, NOW + 2)
+    });
     timeline.put_turn(turn("t_3"));
     let facts = timeline.facts();
     let expected = LastTurn {
@@ -52,9 +61,11 @@ fn the_last_turn_is_the_newest_one_that_ended_and_ran_here() {
         state: TurnState::Failed,
         end_reason: EndReason::EndTurn,
         ended_at: Some(NOW + 2),
+        error_code: Some(ErrorCode::QuotaExceeded),
     };
     assert_eq!(facts.last_turn, Some(expected));
     assert_eq!(facts.active_turn_id.as_deref(), Some("t_3"));
+    assert_eq!(facts.active_turn_started_at, Some(NOW));
 
     // Later turns of another program say that nothing about this one is the last word.
     timeline.put_turn(ended("t_3", TurnState::Completed, NOW + 3));
@@ -64,6 +75,7 @@ fn the_last_turn_is_the_newest_one_that_ended_and_ran_here() {
     });
     let facts = timeline.facts();
     assert_eq!((facts.last_turn, facts.active_turn_id), (None, None));
+    assert_eq!(facts.active_turn_started_at, None);
 }
 
 #[test]

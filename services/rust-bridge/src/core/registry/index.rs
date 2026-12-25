@@ -271,6 +271,7 @@ impl Index {
                 phase: Phase::Idle,
                 phase_at: 0,
                 active_turn_id: None,
+                active_turn_started_at: None,
                 last_turn,
                 open: OpenRequests {
                     approvals: 0,
@@ -376,6 +377,7 @@ impl Held {
             row.lock = session.row.lock;
             row.elsewhere_at = session.row.elsewhere_at;
             row.active_turn_id.clone_from(&facts.active_turn_id);
+            row.active_turn_started_at = facts.active_turn_started_at;
             if !facts.is_empty {
                 row.last_turn.clone_from(&facts.last_turn);
                 row.preview.clone_from(&facts.preview);

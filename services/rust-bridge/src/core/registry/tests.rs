@@ -481,6 +481,7 @@ async fn an_answer_goes_to_the_session_that_asks_or_to_the_agents() {
     let mut put = |request: &Request| {
         timeline.put_item(Item {
             id: request.id.clone(),
+            seq: 0,
             turn_id: None,
             status: ItemStatus::Pending,
             created_at: None,

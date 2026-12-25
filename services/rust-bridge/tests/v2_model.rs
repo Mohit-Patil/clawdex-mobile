@@ -276,7 +276,10 @@ fn unknown_kinds_of_items_events_and_blocks_leave_the_rest_readable() {
     let ItemBody::User { user } = &user.body else {
         panic!("{user:?}");
     };
-    let hi = ShownBlock::Text { text: "Hi".into() };
+    let hi = ShownBlock::Text {
+        text: "Hi".into(),
+        truncated: None,
+    };
     assert_eq!(user.content, [ShownBlock::Unlisted, hi]);
 }
 

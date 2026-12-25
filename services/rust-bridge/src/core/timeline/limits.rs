@@ -4,7 +4,7 @@
 
 use super::{cut, json_len, INLINE_TEXT_BYTES, INPUT_BYTES};
 use crate::core::model::{
-    Item, ItemBody, OptionDesc, OptionValue, Request, SessionDetail, ShownBlock,
+    AnswerValue, Item, ItemBody, OptionDesc, OptionValue, Request, SessionDetail, ShownBlock,
 };
 use serde::Serialize;
 
@@ -21,6 +21,8 @@ const COMMANDS_BYTES: usize = 49_152;
 const COMMAND_TEXT_BYTES: usize = 256;
 /// The text blocks of all messages that wait.
 const QUEUE_BYTES: usize = 32_768;
+/// All open requests of a session: at least one, however long it is.
+const REQUESTS_BYTES: usize = 65_536;
 
 /// What a row shows as the title of a session: one line. Some agents give the whole first message.
 pub fn title(text: &str) -> String {
@@ -65,9 +67,28 @@ fn request(request: &mut Request) {
     if let Some(paths) = &mut request.detail.paths {
         fit(paths, LIST_BYTES);
     }
+    if let Some(options) = &mut request.options {
+        fit(options, LIST_BYTES);
+    }
     if let Some(fields) = &mut request.fields {
         fit(fields, LIST_BYTES);
     }
+    let answers = request.resolution.as_mut();
+    if let Some(answers) = answers.and_then(|resolution| resolution.answers.as_mut()) {
+        let share = LIST_BYTES / answers.len().max(1);
+        for answer in answers.values_mut() {
+            match answer {
+                AnswerValue::Text(text) => shorten(text, share),
+                AnswerValue::Multi(values) => fit(values, share),
+                AnswerValue::Boolean(_) | AnswerValue::Number(_) => {}
+            }
+        }
+    }
+}
+
+/// The oldest ones stay.
+pub fn requests(requests: &mut Vec<Request>) {
+    fit(requests, REQUESTS_BYTES);
 }
 
 pub fn session(session: &mut SessionDetail) {
@@ -104,8 +125,12 @@ fn options(options: &mut [OptionDesc]) {
 
 fn texts(content: &mut [ShownBlock], max: usize) {
     for block in content {
-        if let ShownBlock::Text { text } = block {
-            shorten(text, max);
+        if let ShownBlock::Text { text, truncated } = block {
+            let start = cut::start(text, max).len();
+            if start < text.len() {
+                text.truncate(start);
+                *truncated = Some(true);
+            }
         }
     }
 }

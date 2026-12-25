@@ -148,6 +148,7 @@ impl Ledger {
                 state: end.state,
                 end_reason: end.reason,
                 ended_at: Some(end.at),
+                error_code: end.error.as_ref().map(|error| error.code),
             })
         })
     }

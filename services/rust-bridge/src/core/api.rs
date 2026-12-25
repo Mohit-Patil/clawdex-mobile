@@ -41,7 +41,7 @@ pub type Reply<T> = BoxFuture<'static, Result<T>>;
 /// The list of sessions, what concerns no single one, and the way to each of them. Every function
 /// that returns no `Reply` answers from memory at once.
 pub trait CoreApi: Send + Sync {
-    /// A page of the list, newest first. The error is an unknown cursor (`invalid_params`).
+    /// A page of the list, newest first. The error is an unknown cursor (`cursor_expired`).
     fn list(&self, query: &ListQuery) -> Result<SessionsPage>;
 
     /// The rows that changed and the sessions that went away after `rev`, a value of the list's

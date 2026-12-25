@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::core::model::{
-    Choice, ErrorCode, Location, OptionValue, Part, PlanBody, PlanEntry, PlanEntryStatus,
-    QueueItem, Request, RequestChanged, RequestState, ShownBlock, SlashCommand, SyncMode, UserBody,
-    UserIntent, UserOrigin,
+    AnswerValue, Choice, ErrorCode, Location, OptionValue, Part, PlanBody, PlanEntry,
+    PlanEntryStatus, QueueItem, Request, RequestChanged, RequestState, Resolution, ResolvedBy,
+    ShownBlock, SlashCommand, SyncMode, UserBody, UserIntent, UserOrigin,
 };
 use crate::id::instance;
 
@@ -250,7 +250,7 @@ fn who_comes_back_gets_what_changed_or_everything_when_that_is_too_much() {
 }
 
 #[test]
-fn an_open_request_is_in_every_snapshot() {
+fn every_answer_has_the_open_requests_whatever_its_items_are() {
     let mut timeline = session_of(5);
     timeline.put_item(approval("r_1"));
     timeline.put_item(approval("r_2"));
@@ -265,10 +265,28 @@ fn an_open_request_is_in_every_snapshot() {
     }
     timeline.commit();
 
+    let requests = |opened: &Opened| {
+        let requests = opened.requests.iter();
+        requests
+            .map(|request| request.id.clone())
+            .collect::<Vec<_>>()
+    };
     let opened = timeline.open(None, 3);
-    assert_eq!(ids(&opened.items), ["r_1", "r_2", "i12", "i13", "i14"]);
-    let older = timeline.page_before(&opened.before.unwrap(), 9).unwrap();
-    assert_eq!(ids(&older.items)[..2], ["r_2", "r_3"]);
+    assert_eq!(ids(&opened.items), ["i12", "i13", "i14"]);
+    assert_eq!(requests(&opened), ["r_1", "r_2"]);
+    let same = timeline.open(Some(opened.rev), 3);
+    assert_eq!((same.mode, same.items.len()), (SyncMode::Delta, 0));
+    assert_eq!(requests(&same), ["r_1", "r_2"]);
+
+    // More than a frame can hold: the oldest ones are there, and the frame is not too large.
+    for number in 4..1_000 {
+        timeline.put_item(approval(&format!("r_{number}")));
+    }
+    timeline.commit();
+    let opened = timeline.open(None, 100);
+    assert!(frame(&opened) <= FRAME_BYTES);
+    assert!(opened.requests.len() > 30 && !opened.items.is_empty());
+    assert_eq!(opened.requests[0].id, "r_1");
 }
 
 #[test]
@@ -326,7 +344,7 @@ fn a_cursor_is_good_until_the_items_it_was_made_for_are_gone() {
 
     let refused = |timeline: &Timeline, cursor: &str| {
         let error = timeline.page_before(cursor, 4).unwrap_err();
-        assert_eq!(error.code(), ErrorCode::InvalidParams);
+        assert_eq!(error.code(), ErrorCode::CursorExpired);
     };
     let (start, place) = cursor.rsplit_once('.').unwrap();
     assert_eq!(place, "6");
@@ -389,7 +407,11 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
         .collect();
 
     let mut user = answer("user", &long);
-    let content = vec![ShownBlock::Text { text: long.clone() }; 50];
+    let text = |text: &str| ShownBlock::Text {
+        text: text.to_string(),
+        truncated: None,
+    };
+    let content = vec![text(&long); 50];
     user.body = ItemBody::User {
         user: UserBody {
             message_id: None,
@@ -429,9 +451,31 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
     request.title = long.clone();
     request.detail.command = Some(long.clone());
     request.detail.paths = Some(vec!["src/main.rs".to_string(); 5_000]);
+    let option = request.options.as_ref().unwrap()[0].clone();
+    request.options = Some(vec![option; 5_000]);
+    let mut answered = approval("answered");
+    let ItemBody::Request { request } = &mut answered.body else {
+        unreachable!()
+    };
+    let answers = [
+        ("a", AnswerValue::Text(long.clone())),
+        (
+            "b",
+            AnswerValue::Multi(vec!["An answer".to_string(); 50_000]),
+        ),
+        ("c", AnswerValue::Text("Short".to_string())),
+    ];
+    request.state = RequestState::Answered;
+    request.resolution = Some(Resolution {
+        by: ResolvedBy::Client,
+        client: None,
+        option_id: None,
+        answers: Some(answers.map(|(id, value)| (id.to_string(), value)).into()),
+        action: None,
+    });
 
     timeline.put_turn(turn("t_1"));
-    for item in [user, edit, plan, ask] {
+    for item in [user, edit, plan, ask, answered] {
         let id = item.id.clone();
         timeline.put_item(item);
         if id == "edit" {
@@ -461,7 +505,7 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
             id: format!("q_{n}"),
             turn_id: format!("t_{n}"),
             message_id: None,
-            content: vec![ShownBlock::Text { text: long.clone() }],
+            content: vec![text(&long)],
             created_at: NOW,
         };
         session.queue.items = (0..100).map(message).collect();
@@ -494,6 +538,14 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
             .len(),
         5_000
     );
-    let text = |item: &Item| item.title.clone();
-    assert!(text(timeline.item("edit").unwrap()).ends_with('\u{2026}'));
+    let title = &timeline.item("edit").unwrap().title;
+    assert!(title.ends_with('\u{2026}'));
+    let ItemBody::User { user } = &timeline.item("user").unwrap().body else {
+        unreachable!()
+    };
+    let ShownBlock::Text { text, truncated } = &user.content[0] else {
+        unreachable!()
+    };
+    assert_eq!(*truncated, Some(true));
+    assert!(long.starts_with(text.as_str()) && text.len() > 1_000);
 }

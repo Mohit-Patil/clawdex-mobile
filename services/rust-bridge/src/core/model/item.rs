@@ -1,7 +1,7 @@
 //! Items of the timeline, the content of messages and `item.read` (docs/bridge-protocol.md,
 //! sections 6.5, 6.8 and 8.6).
 
-use super::{Ms, Request, Rev, SessionId};
+use super::{is_none_yet, Ms, Request, Rev, SessionId};
 use serde::{Deserialize, Deserializer, Serialize};
 
 words! { "camelCase";
@@ -39,6 +39,10 @@ words! { "snake_case";
 pub struct Item {
     /// Unique within the session.
     pub id: String,
+    /// Its place in the timeline: a new item has a higher one than all others, and it never
+    /// changes. 0 while the item is in no timeline.
+    #[serde(default, skip_serializing_if = "is_none_yet")]
+    pub seq: u64,
     pub turn_id: Option<String>,
     pub status: ItemStatus,
     /// `null` for history whose time is not known.
@@ -264,7 +268,11 @@ pub enum ContentBlock {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ShownBlock {
     Text {
+        /// At most `Limits.block_text_bytes`.
         text: String,
+        /// True when it was longer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        truncated: Option<bool>,
     },
     File {
         path: String,

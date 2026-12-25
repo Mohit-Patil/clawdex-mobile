@@ -79,6 +79,11 @@ impl SessionId {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AgentId(pub String);
 
+/// For a number that an object only has once it is in a timeline.
+fn is_none_yet(number: &u64) -> bool {
+    *number == 0
+}
+
 /// `{}`, for calls without params or without a result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Empty {}

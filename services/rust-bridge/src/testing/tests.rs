@@ -42,6 +42,7 @@ fn text(text: &str) -> Outgoing {
             id: Some("m1".to_string()),
             content: vec![ShownBlock::Text {
                 text: text.to_string(),
+                truncated: None,
             }],
         },
         delivery: Delivery::Auto,
@@ -69,9 +70,13 @@ async fn answer(core: &FakeCore, call: &Value) -> Result<Value> {
     }
     fn message(id: String, content: Vec<ContentBlock>) -> Message {
         let shown = |block| match block {
-            ContentBlock::Text { text } => ShownBlock::Text { text },
+            ContentBlock::Text { text } => ShownBlock::Text {
+                text,
+                truncated: None,
+            },
             other => ShownBlock::Text {
                 text: format!("{other:?}"),
+                truncated: None,
             },
         };
         Message {

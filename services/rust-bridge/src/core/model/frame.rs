@@ -197,7 +197,7 @@ words! { "snake_case";
     /// appear only in turns.
     ErrorCode {
         MethodNotFound, InvalidParams, HelloRequired, ProtocolUnsupported, NotFound,
-        FolderUntrusted, SessionGone,
+        FolderUntrusted, SessionGone, CursorExpired,
         AgentNotInstalled, AgentUnsupportedVersion, AgentAdapterMissing, AgentDisabled,
         AgentSignedOut, AgentCrashed, AgentUnresponsive, AgentError, QuotaExceeded,
         SessionOpenElsewhere, SessionActiveElsewhere, OptionRejected, OptionUnknown, InvalidAnswer,

@@ -9,8 +9,8 @@ use crate::{
         api::Whole,
         error::{CoreError, Result},
         model::{
-            ErrorCode, HistoryPage, Item, ItemBody, Opened, Part, PartChunk, RequestState, Rev,
-            SyncMode, Turn,
+            ErrorCode, HistoryPage, Item, ItemBody, Opened, Part, PartChunk, Request, RequestState,
+            Rev, SyncMode, Turn,
         },
     },
     id::instance,
@@ -22,15 +22,17 @@ const CHANGED_OBJECTS: usize = 200;
 
 impl Timeline {
     /// `session.open`: what changed after `have` when it is known here and at most 200 turns and
-    /// items did, else the newest items and every open request.
+    /// items did, else the newest items.
     pub fn open(&self, have: Option<Rev>, limit: usize) -> Opened {
         let mut session = self.session.clone();
         limits::session(&mut session);
-        let room = (FRAME_BYTES - ENVELOPE_BYTES).saturating_sub(json_len(&session));
+        let requests = self.open_requests();
+        let taken = ENVELOPE_BYTES + json_len(&session) + json_len(&requests);
+        let room = FRAME_BYTES.saturating_sub(taken);
         let delta = have.and_then(|have| self.changed_after(have, room));
         let (mode, page) = match delta {
             Some(changed) => (SyncMode::Delta, changed),
-            None => (SyncMode::Snapshot, self.newest(limit, room)),
+            None => (SyncMode::Snapshot, self.page(self.items.len(), limit, room)),
         };
         Opened {
             mode,
@@ -38,6 +40,7 @@ impl Timeline {
             session,
             turns: page.turns,
             items: page.items,
+            requests,
             before: page.before,
         }
     }
@@ -59,10 +62,9 @@ impl Timeline {
     pub fn page_before(&self, cursor: &str, limit: usize) -> Result<HistoryPage> {
         let Some(end) = self.place_of(cursor) else {
             return Err(CoreError::new(
-                ErrorCode::InvalidParams,
+                ErrorCode::CursorExpired,
                 "That page is no longer available. Open the chat again.",
-            )
-            .with(|data| data.field = Some("before".to_string())));
+            ));
         };
         Ok(self.page(end, limit, FRAME_BYTES - ENVELOPE_BYTES))
     }
@@ -137,22 +139,15 @@ impl Timeline {
         })
     }
 
-    /// The newest items. Open requests that are older come before them.
-    fn newest(&self, limit: usize, room: usize) -> HistoryPage {
-        let is_open = |item: &&Item| match &item.body {
-            ItemBody::Request { request } => request.state == RequestState::Open,
-            _ => false,
-        };
-        let open: Vec<&Item> = self.items.iter().filter(is_open).collect();
-        let page = self.page(
-            self.items.len(),
-            limit,
-            room.saturating_sub(json_len(&open)),
-        );
-        let older = |item: &&Item| page.items.iter().all(|shown| shown.id != item.id);
-        let mut items: Vec<Item> = open.into_iter().filter(older).cloned().collect();
-        items.extend(page.items.iter().cloned());
-        HistoryPage { items, ..page }
+    fn open_requests(&self) -> Vec<Request> {
+        let requests = self.items.iter().filter_map(|item| match &item.body {
+            ItemBody::Request { request } => Some(request),
+            _ => None,
+        });
+        let open = requests.filter(|request| request.state == RequestState::Open);
+        let mut open = open.cloned().collect();
+        limits::requests(&mut open);
+        open
     }
 
     /// The items directly before the place `end`, as many as fit into `room`, and their turns.

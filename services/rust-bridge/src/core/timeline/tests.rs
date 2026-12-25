@@ -5,7 +5,9 @@ mod facts;
 use super::*;
 use crate::core::{
     hub::OUTPUT_HEAD_BYTES,
-    model::{ChangeKind, Ms, Opened, ToolKind, ToolOutput, TurnOrigin, TurnState},
+    model::{
+        ChangeKind, FileChange, ItemStatus, Ms, Opened, ToolKind, ToolOutput, TurnOrigin, TurnState,
+    },
 };
 use serde_json::Value;
 use std::{fs, path::Path};
@@ -36,6 +38,7 @@ fn turn(id: &str) -> Turn {
         message_id: None,
         final_item_id: None,
         files: Vec::new(),
+        steps: 0,
         rev: 0,
     }
 }
@@ -43,6 +46,7 @@ fn turn(id: &str) -> Turn {
 fn item(id: &str, body: ItemBody, text: &str) -> Item {
     Item {
         id: id.to_string(),
+        seq: 0,
         turn_id: Some("t_1".to_string()),
         status: ItemStatus::Running,
         created_at: Some(NOW),
@@ -362,6 +366,58 @@ fn the_files_of_a_turn_are_those_of_its_edits_that_are_done() {
     step(&mut timeline);
     assert_eq!(timeline.patches("e2")[0].patch.len(), DIFF_BYTES);
     assert_eq!(timeline.patches("e2")[0].change.too_large, Some(true));
+}
+
+#[test]
+fn the_steps_of_a_turn_are_told_with_it_and_again_when_one_comes_after_its_end() {
+    let mut timeline = timeline();
+    let steps = |timeline: &Timeline| timeline.turn("t_1").unwrap().steps;
+    timeline.put_turn(turn("t_1"));
+    timeline.put_item(call("a", ToolKind::Read));
+    assert_eq!(told(&mut timeline), ["t_1", "a"]);
+    assert_eq!(steps(&timeline), 1);
+    timeline.put_item(call("b", ToolKind::Execute));
+    timeline.put_item(Item {
+        parent_item_id: Some("b".to_string()),
+        ..call("of-a-helper", ToolKind::Read)
+    });
+    timeline.put_item(answer("c", "Done."));
+    assert_eq!(told(&mut timeline), ["b", "of-a-helper", "c"]);
+    assert_eq!(steps(&timeline), 1);
+
+    timeline.put_turn(Turn {
+        state: TurnState::Completed,
+        ..turn("t_1")
+    });
+    assert_eq!(told(&mut timeline), ["t_1"]);
+    assert_eq!(steps(&timeline), 2);
+    timeline.append_output("b", "The server still runs.");
+    assert_eq!(told(&mut timeline), ["b@0+22"]);
+    timeline.put_item(call("d", ToolKind::Read));
+    assert_eq!(told(&mut timeline), ["d", "t_1"]);
+    assert_eq!(steps(&timeline), 3);
+}
+
+#[test]
+fn an_item_keeps_its_place_whatever_happens_to_it() {
+    let mut timeline = timeline();
+    let seq = |timeline: &Timeline, id: &str| timeline.item(id).unwrap().seq;
+    for id in ["a", "b", "c"] {
+        timeline.put_item(answer(id, ""));
+    }
+    let places = |timeline: &Timeline| ["a", "b", "c"].map(|id| seq(timeline, id));
+    assert_eq!(places(&timeline), [1, 2, 3]);
+    timeline.put_item(Item {
+        seq: 9,
+        ..answer("a", "changed")
+    });
+    let mut other = Timeline::new(timeline.session().clone(), 1);
+    other.put_item(answer("b", "from the history"));
+    other.put_item(answer("d", ""));
+    timeline.copy_item(&other, "b");
+    timeline.copy_item(&other, "d");
+    assert_eq!(places(&timeline), [1, 2, 3]);
+    assert_eq!(seq(&timeline, "d"), 4);
 }
 
 #[test]

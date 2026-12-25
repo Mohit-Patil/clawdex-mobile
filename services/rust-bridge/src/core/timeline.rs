@@ -11,6 +11,7 @@ mod facts;
 mod limits;
 #[cfg(test)]
 mod tests;
+mod work;
 
 pub use content::FilePatch;
 pub use facts::Facts;
@@ -19,12 +20,11 @@ pub use limits::title;
 use super::{
     hub::{Change, ItemContent},
     model::{
-        DeltaField, FileChange, Item, ItemBody, ItemStatus, Rev, SessionDetail, SessionEvent,
-        SessionEvents, ToolBody, Turn,
+        DeltaField, Item, ItemBody, Rev, SessionDetail, SessionEvent, SessionEvents, ToolBody,
+        Turn, TurnState,
     },
 };
 use content::{show_start, Output, Rest};
-use limits::LIST_BYTES;
 use serde::Serialize;
 use std::{
     collections::{hash_map::Entry, HashMap},
@@ -172,13 +172,14 @@ impl Timeline {
 
     /// Inserts at the end or replaces by id. An equal turn is no change.
     ///
-    /// `commit` sets `rev` and `files`: what the given turn says about them does not count. `files`
-    /// is the union of the edits of the turn that are done.
+    /// `commit` sets `rev`, `files` and `steps`: what the given turn says about them does not count.
+    /// `files` is the union of the edits of the turn that are done.
     pub fn put_turn(&mut self, mut turn: Turn) {
         let at = match self.turn_at.get(&turn.id) {
             Some(&at) => {
                 let held = &mut self.turns[at];
                 turn.rev = held.rev;
+                turn.steps = held.steps;
                 turn.files.clone_from(&held.files);
                 if turn == *held {
                     return;
@@ -200,7 +201,7 @@ impl Timeline {
     /// Inserts at the end or replaces by id. An equal item is no change.
     ///
     /// `text` and `tool.input` may have any length; the item then shows their start. An item that
-    /// was read from here and is put back with the text it showed keeps the whole one. `rev`,
+    /// was read from here and is put back with the text it showed keeps the whole one. `seq`, `rev`,
     /// `text_bytes`, `truncated`, `tool.output` and `tool.files` are set here: what the given item
     /// says about them does not count. Of other texts and lists that are far too long the item keeps
     /// the start.
@@ -209,7 +210,7 @@ impl Timeline {
             Some(&at) => {
                 let held = &mut self.items[at];
                 let new_content = self.rest[at].take_over(&mut item, Some(held));
-                item.rev = held.rev;
+                (item.seq, item.rev) = (held.seq, held.rev);
                 if !new_content && item == *held {
                     return;
                 }
@@ -321,7 +322,7 @@ impl Timeline {
         let rest = from.rest[source].clone();
         let at = match self.item_at.get(item_id) {
             Some(&at) => {
-                item.rev = self.items[at].rev;
+                (item.seq, item.rev) = (self.items[at].seq, self.items[at].rev);
                 if item == self.items[at] && rest == self.rest[at] {
                     return;
                 }
@@ -334,8 +335,9 @@ impl Timeline {
         self.touch(Place::Item(at), How::Whole);
     }
 
-    /// Takes over the turns and items of `with`. The counter goes on, and the clients are told to
-    /// open the session again. This is the only way to put an item between two others.
+    /// Takes over the turns and items of `with`, also their `seq`. The counter goes on, and the
+    /// clients are told to open the session again. This is the only way to put an item between two
+    /// others.
     pub fn replace(&mut self, with: Timeline, reason: &str) {
         self.turns = with.turns;
         self.items = with.items;
@@ -359,7 +361,7 @@ impl Timeline {
     /// the end is sent. When a step does not fit into one frame, the clients are told to open the
     /// session again.
     pub fn commit(&mut self) -> Option<Change> {
-        self.count_files();
+        self.count_work();
         let session = (self.session != self.committed).then(|| {
             let mut session = Box::new(self.session.clone());
             limits::session(&mut session);
@@ -414,8 +416,9 @@ impl Timeline {
         at
     }
 
-    fn push(&mut self, item: Item, rest: Rest) -> usize {
+    fn push(&mut self, mut item: Item, rest: Rest) -> usize {
         let at = self.items.len();
+        item.seq = self.first + at as u64 + 1;
         self.item_at.insert(item.id.clone(), at);
         self.items.push(item);
         self.rest.push(rest);
@@ -461,44 +464,6 @@ impl Timeline {
         self.turn_at = turns.map(|(at, turn)| (turn.id.clone(), at)).collect();
         let items = self.items.iter().enumerate();
         self.item_at = items.map(|(at, item)| (item.id.clone(), at)).collect();
-    }
-
-    /// Sets the `files` of the turns that changed or have an edit that changed.
-    fn count_files(&mut self) {
-        let mut files: HashMap<String, Vec<FileChange>> = HashMap::new();
-        for place in &self.touched {
-            let turn = match *place {
-                Place::Turn(at) => Some(&self.turns[at].id),
-                Place::Item(at)
-                    if tool(&self.items[at]).is_some_and(|tool| tool.files.is_some()) =>
-                {
-                    self.items[at].turn_id.as_ref()
-                }
-                Place::Item(_) => None,
-            };
-            if let Some(turn) = turn {
-                files.entry(turn.clone()).or_default();
-            }
-        }
-        if files.is_empty() {
-            return;
-        }
-        for item in &self.items {
-            let turn = item.turn_id.as_ref().and_then(|id| files.get_mut(id));
-            let edits = tool(item).and_then(|tool| tool.files.as_ref());
-            if let (Some(turn), Some(edits), ItemStatus::Done) = (turn, edits, item.status) {
-                edits.iter().for_each(|edit| add_change(turn, edit));
-            }
-        }
-        for at in 0..self.turns.len() {
-            if let Some(mut files) = files.remove(&self.turns[at].id) {
-                limits::fit(&mut files, LIST_BYTES);
-                if self.turns[at].files != files {
-                    self.turns[at].files = files;
-                    self.touch(Place::Turn(at), How::Whole);
-                }
-            }
-        }
     }
 
     /// The events for these changes. `None` when they take more than `room`.
@@ -592,25 +557,17 @@ impl How {
     }
 }
 
+fn has_ended(turn: &Turn) -> bool {
+    matches!(
+        turn.state,
+        TurnState::Completed | TurnState::Interrupted | TurnState::Failed
+    )
+}
+
 fn tool(item: &Item) -> Option<&ToolBody> {
     match &item.body {
         ItemBody::Tool { tool } => Some(tool),
         _ => None,
-    }
-}
-
-/// The same file can be in several edits: the lines add up, the rest is what the last one says.
-fn add_change(files: &mut Vec<FileChange>, edit: &FileChange) {
-    match files.iter_mut().find(|file| file.path == edit.path) {
-        Some(file) => {
-            *file = FileChange {
-                added: file.added + edit.added,
-                removed: file.removed + edit.removed,
-                no_diff: file.no_diff.and(edit.no_diff),
-                ..edit.clone()
-            }
-        }
-        None => files.push(edit.clone()),
     }
 }
 

@@ -137,8 +137,7 @@ fn a_page_goes_on_behind_the_one_before_whatever_changed_in_between() {
             ..all()
         });
         let error = error.unwrap_err();
-        assert_eq!(error.code(), ErrorCode::InvalidParams, "{cursor}");
-        assert_eq!(error.data.field.as_deref(), Some("cursor"));
+        assert_eq!(error.code(), ErrorCode::CursorExpired, "{cursor}");
     }
 }
 

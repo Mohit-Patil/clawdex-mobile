@@ -33,12 +33,8 @@ fn load(index: &Index, example: &SessionRow) -> Timeline {
     let mut timeline = timeline(index, &example.id);
     let last = example.last_turn.as_ref();
     if let Some(last) = last {
-        timeline.put_turn(Turn {
-            state: last.state,
-            end_reason: Some(last.end_reason),
-            ended_at: last.ended_at,
-            ..turn(&last.id, last.ended_at.unwrap() - 9_000)
-        });
+        let running = turn(&last.id, last.ended_at.unwrap() - 9_000);
+        timeline.put_turn(ended(running, last));
     }
     let turn_id = last.map_or("", |last| &last.id);
     timeline.put_item(item(
@@ -87,7 +83,8 @@ fn begin(index: &Index, timeline: &mut Timeline, step: &[SessionEvent]) {
         }
         SessionEvent::Session { session } => {
             let row = &session.row;
-            Some((row.active_turn_id.as_ref()?, Some(row.phase_at), false))
+            let started_at = row.active_turn_started_at.or(Some(row.phase_at));
+            Some((row.active_turn_id.as_ref()?, started_at, false))
         }
         _ => None,
     });
@@ -121,6 +118,10 @@ fn a_row_follows_from_the_events_of_its_session_as_in_the_examples() {
                 let expected = SessionRow {
                     created_at: None,
                     list_rev: row.list_rev,
+                    // The next set of examples has it.
+                    active_turn_started_at: example
+                        .active_turn_started_at
+                        .or(row.active_turn_started_at),
                     // A request that opened deserves attention: section 6.2 says so.
                     unread: example.unread || example.open.approvals + example.open.questions > 0,
                     ..example

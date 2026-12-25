@@ -158,9 +158,8 @@ fn place_of(cursor: &str) -> Result<(Ms, &str)> {
         .and_then(|(time, id)| Some((time.parse().ok()?, id)));
     place.ok_or_else(|| {
         CoreError::new(
-            ErrorCode::InvalidParams,
+            ErrorCode::CursorExpired,
             "That page is no longer available. Load the list again.",
         )
-        .with(|data| data.field = Some("cursor".to_string()))
     })
 }

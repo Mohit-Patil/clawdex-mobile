@@ -8,8 +8,8 @@ use crate::{
     core::{
         api::ListQuery,
         model::{
-            HelloResult, History, HistoryState, Item, ItemBody, ItemStatus, QueueView, SessionCan,
-            SessionsPage, Turn, TurnOrigin,
+            HelloResult, History, HistoryState, Item, ItemBody, ItemStatus, LastTurn, QueueView,
+            SessionCan, SessionsPage, Turn, TurnError, TurnOrigin,
         },
         registry::listed,
     },
@@ -117,13 +117,32 @@ fn turn(id: &str, started_at: Ms) -> Turn {
         message_id: None,
         final_item_id: None,
         files: Vec::new(),
+        steps: 0,
         rev: 0,
+    }
+}
+
+/// The turn as it is when it has ended like this.
+fn ended(turn: Turn, last: &LastTurn) -> Turn {
+    let error = |code| TurnError {
+        code,
+        message: String::new(),
+        retryable: false,
+        retry_at: None,
+    };
+    Turn {
+        state: last.state,
+        end_reason: Some(last.end_reason),
+        ended_at: last.ended_at,
+        error: last.error_code.map(error),
+        ..turn
     }
 }
 
 fn item(id: &str, turn_id: &str, body: ItemBody, text: &str) -> Item {
     Item {
         id: id.to_string(),
+        seq: 0,
         turn_id: Some(turn_id.to_string()),
         status: ItemStatus::Done,
         created_at: None,
@@ -185,15 +204,7 @@ fn start_with(computer: &Computer, example: &SessionRow) -> Bridge {
         let before = Ledger::open(state.clone(), NOW);
         let running = turn(&last.id, last.ended_at.unwrap() - 9_000);
         before.start(&example.id, &running, None);
-        before.end(
-            &example.id,
-            &Turn {
-                state: last.state,
-                end_reason: Some(last.end_reason),
-                ended_at: last.ended_at,
-                ..running
-            },
-        );
+        before.end(&example.id, &ended(running, last));
     }
     if let Some(seen_at) = example.seen_at {
         let marks = json!({ "sessions": { &example.id.0: { "seenAt": seen_at } } });
