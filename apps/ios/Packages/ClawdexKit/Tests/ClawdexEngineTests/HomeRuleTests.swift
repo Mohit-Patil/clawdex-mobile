@@ -25,7 +25,7 @@ import Testing
 
     @Test func archivedRowsHaveNoStatusAndTheirComputer() throws {
         let model = DemoScene.archived.model()
-        let rows = HomeRules.archived(try #require(model.archived)) { model.computer($0.computer)?.agent("codex") }
+        let rows = HomeRules.archived(try #require(model.archived)) { model.computer($0.ref.computer)?.agent($0.summary.agentID) }
         #expect(!rows.isEmpty && rows.allSatisfy { $0.computerName == "studio-mac" && !$0.isEmphasised && $0.canDelete && $0.slot == .quiet(at: $0.lastActivityAt) })
     }
 

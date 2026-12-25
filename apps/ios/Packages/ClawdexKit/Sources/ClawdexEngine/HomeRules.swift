@@ -40,9 +40,9 @@ public enum HomeRules {
     public static func deletes(on computer: String) -> String { "It is deleted on \(computer) too. This cannot be undone." }
 
     /// The rows of the Archived list: without a status, each with its computer's name.
-    public static func archived(_ rows: [ArchivedRow], agents: (SessionRef) -> Agent?) -> [HomeRow] {
+    public static func archived(_ rows: [ArchivedRow], agent find: (ArchivedRow) -> Agent?) -> [HomeRow] {
         rows.map { row in
-            let agent = agents(row.ref), name = agent?.name ?? row.summary.agentID.rawValue
+            let agent = find(row), name = agent?.name ?? row.summary.agentID.rawValue
             return HomeRow(ref: row.ref, title: row.summary.displayTitle, agentID: row.summary.agentID, agentName: name,
                            badge: agent?.badge ?? AgentBadge(iconKey: row.summary.agentID.rawValue, name: name), project: row.summary.projectName,
                            context: row.summary.preview, contextIsCode: false, slot: .quiet(at: row.summary.lastActivityAt), computerName: row.computerName,
