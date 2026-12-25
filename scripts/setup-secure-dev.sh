@@ -1,47 +1,41 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -L)"
-PACKAGE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -L)"
-ROOT_DIR="${CLAWDEX_WORKSPACE_ROOT:-${INIT_CWD:-$(pwd -L)}}"
-if [[ ! -d "$ROOT_DIR" ]]; then
-  ROOT_DIR="$PACKAGE_ROOT"
-fi
-SECURE_ENV_FILE="$ROOT_DIR/.env.secure"
+# Writes the bridge's settings to .env.secure in the current folder. In an existing file it changes
+# only the settings below and keeps every other line.
+#
+#   --fresh  Starts with an empty file, so the bridge gets a new token as well.
+#
+# These variables say what to write. What is not given stays as it is in the file.
+#   BRIDGE_NETWORK_MODE               local or tailscale (the default): the network of the phone
+#   BRIDGE_HOST_OVERRIDE              address to listen on, instead of this computer's in that network
+#   BRIDGE_PORT_OVERRIDE, BRIDGE_PREVIEW_PORT_OVERRIDE, BRIDGE_AUTH_TOKEN
+#   BRIDGE_ENABLED_ENGINES            agents to limit the bridge to; all of them means no limit
+#   BRIDGE_ACTIVE_ENGINE              agent for new chats
+#   CODEX_CLI_BIN, OPENCODE_CLI_BIN   programs other than codex and opencode
+#   CURSOR_API_KEY, CURSOR_MODEL
+
+# shellcheck source=scripts/setup-common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/setup-common.sh"
 MOBILE_ENV_FILE="$ROOT_DIR/apps/mobile/.env"
 MOBILE_ENV_EXAMPLE="$ROOT_DIR/apps/mobile/.env.example"
-BRIDGE_ACTIVE_ENGINE="${BRIDGE_ACTIVE_ENGINE:-codex}"
-BRIDGE_ENABLED_ENGINES="${BRIDGE_ENABLED_ENGINES:-$BRIDGE_ACTIVE_ENGINE}"
-OPENCODE_CLI_BIN="${OPENCODE_CLI_BIN:-opencode}"
-CURSOR_APP_SERVER_BIN="${CURSOR_APP_SERVER_BIN:-cursor-app-server}"
-CURSOR_API_KEY="${CURSOR_API_KEY:-}"
-CURSOR_MODEL="${CURSOR_MODEL:-}"
-BRIDGE_CONNECT_URL=""
-BRIDGE_PREVIEW_CONNECT_URL=""
 
-upsert_env_key() {
-  local file="$1"
-  local key="$2"
-  local value="$3"
-  local tmp
-  tmp="$(mktemp)"
+FRESH=""
+if [[ "${1:-}" == "--fresh" ]]; then
+  FRESH="true"
+else
+  load_settings
+fi
 
-  awk -v key="$key" -v value="$value" '
-    BEGIN { updated = 0 }
-    $0 ~ ("^" key "=") {
-      print key "=" value
-      updated = 1
-      next
-    }
-    { print }
-    END {
-      if (!updated) {
-        print key "=" value
-      }
-    }
-  ' "$file" > "$tmp"
+fail() {
+  echo "error: $*" >&2
+  exit 1
+}
 
-  mv "$tmp" "$file"
+# What to write, in the form that `bridge-env.js set` reads.
+CHANGES=""
+change() {
+  CHANGES="$CHANGES$1"$'\n'
 }
 
 confirm_prompt() {
@@ -84,47 +78,19 @@ ensure_tailscale_cli() {
   return 0
 }
 
-is_ipv4() {
-  local ip="$1"
-  local part=""
-  local -a octets=()
-
-  [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
-  IFS='.' read -r -a octets <<<"$ip"
-  if [[ "${#octets[@]}" -ne 4 ]]; then
-    return 1
-  fi
-
-  for part in "${octets[@]}"; do
-    if (( part < 0 || part > 255 )); then
-      return 1
-    fi
-  done
-
-  return 0
-}
-
-is_non_loopback_ipv4() {
-  local ip="$1"
-  if ! is_ipv4 "$ip"; then
-    return 1
-  fi
-  [[ "$ip" != 127.* ]]
-}
-
 resolve_tailscale_ipv4() {
   local ip
-  ip="$(tailscale ip -4 2>/dev/null | head -n1 | tr -d '[:space:]' || true)"
+  ip="$(current_tailscale_ip)"
 
   if [[ -n "$ip" ]]; then
     printf '%s' "$ip"
     return 0
   fi
 
-  echo "No active Tailscale IPv4 found."
+  echo "No active Tailscale IPv4 found." >&2
   if confirm_prompt "Run 'tailscale up' now?"; then
-    tailscale up || true
-    ip="$(tailscale ip -4 2>/dev/null | head -n1 | tr -d '[:space:]' || true)"
+    tailscale up >&2 || true
+    ip="$(current_tailscale_ip)"
   fi
 
   if [[ -z "$ip" ]]; then
@@ -135,62 +101,16 @@ resolve_tailscale_ipv4() {
   printf '%s' "$ip"
 }
 
-current_local_ipv4() {
-  local candidate=""
-  local iface=""
-
-  if [[ "$(uname -s)" == "Darwin" ]] && command -v ipconfig >/dev/null 2>&1; then
-    for iface in en0 en1; do
-      candidate="$(ipconfig getifaddr "$iface" 2>/dev/null | tr -d '[:space:]' || true)"
-      if is_non_loopback_ipv4 "$candidate"; then
-        printf '%s' "$candidate"
-        return 0
-      fi
-    done
-  fi
-
-  if command -v hostname >/dev/null 2>&1; then
-    while IFS= read -r candidate; do
-      candidate="$(printf '%s' "$candidate" | tr -d '[:space:]')"
-      if is_non_loopback_ipv4 "$candidate"; then
-        printf '%s' "$candidate"
-        return 0
-      fi
-    done < <(hostname -I 2>/dev/null | tr ' ' '\n' || true)
-  fi
-
-  if command -v ip >/dev/null 2>&1; then
-    candidate="$(ip route get 1.1.1.1 2>/dev/null | awk '{ for (i=1; i<=NF; i++) if ($i=="src") { print $(i+1); exit } }')"
-    candidate="$(printf '%s' "$candidate" | tr -d '[:space:]')"
-    if is_non_loopback_ipv4 "$candidate"; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  fi
-
-  if command -v ifconfig >/dev/null 2>&1; then
-    while IFS= read -r candidate; do
-      candidate="$(printf '%s' "$candidate" | tr -d '[:space:]')"
-      if is_non_loopback_ipv4 "$candidate"; then
-        printf '%s' "$candidate"
-        return 0
-      fi
-    done < <(ifconfig 2>/dev/null | awk '/inet /{print $2}' || true)
-  fi
-
-  return 1
-}
-
 resolve_local_ipv4() {
   local ip=""
-  ip="$(current_local_ipv4 || true)"
+  ip="$(current_lan_ip)"
 
   if [[ -n "$ip" ]]; then
     printf '%s' "$ip"
     return 0
   fi
 
-  echo "No active local/LAN IPv4 found automatically."
+  echo "No active local/LAN IPv4 found automatically." >&2
   if ! confirm_prompt "Enter bridge host IP manually?"; then
     echo "error: unable to resolve LAN IPv4. Connect to LAN and retry." >&2
     return 1
@@ -206,174 +126,158 @@ resolve_local_ipv4() {
   printf '%s' "$ip"
 }
 
-has_local_mobile_workspace() {
-  [[ -f "$MOBILE_ENV_EXAMPLE" ]]
+# ---- Network
+
+NETWORK_MODE="${BRIDGE_NETWORK_MODE:-$(setting BRIDGE_NETWORK_MODE)}"
+NETWORK_MODE="${NETWORK_MODE:-tailscale}"
+HOST="${BRIDGE_HOST_OVERRIDE:-}"
+case "$NETWORK_MODE" in
+  tailscale)
+    if [[ -z "$HOST" ]]; then
+      ensure_tailscale_cli
+      HOST="$(resolve_tailscale_ipv4)"
+    fi
+    ;;
+  local)
+    if [[ -z "$HOST" ]]; then
+      HOST="$(resolve_local_ipv4)"
+    fi
+    ;;
+  *)
+    fail "BRIDGE_NETWORK_MODE must be 'tailscale' or 'local'."
+    ;;
+esac
+
+is_port() {
+  [[ "$1" =~ ^[0-9]{1,5}$ ]] && ((10#$1 > 0 && 10#$1 < 65536))
 }
 
-if ! command -v openssl >/dev/null 2>&1; then
-  echo "error: openssl not found. Install OpenSSL first." >&2
-  exit 1
+# The ports so far. The bridge uses the same defaults.
+OLD_PORT="$(setting BRIDGE_PORT)"
+is_port "$OLD_PORT" || OLD_PORT=8787
+OLD_PREVIEW_PORT="$(setting BRIDGE_PREVIEW_PORT)"
+is_port "$OLD_PREVIEW_PORT" || OLD_PREVIEW_PORT=$((10#$OLD_PORT + 1))
+
+PORT="${BRIDGE_PORT_OVERRIDE:-$OLD_PORT}"
+if ! is_port "$PORT"; then
+  fail "BRIDGE_PORT must be a number from 1 to 65535, not '$PORT'."
 fi
-
-if has_local_mobile_workspace; then
-  mkdir -p "$(dirname "$MOBILE_ENV_FILE")"
-  if [[ ! -f "$MOBILE_ENV_FILE" ]]; then
-    cp "$MOBILE_ENV_EXAMPLE" "$MOBILE_ENV_FILE"
-  fi
-fi
-
-BRIDGE_HOST="${BRIDGE_HOST_OVERRIDE:-}"
-HOST_SOURCE=""
-BRIDGE_NETWORK_MODE="${BRIDGE_NETWORK_MODE:-tailscale}"
-
-case "$BRIDGE_NETWORK_MODE" in
-  tailscale|local)
-    ;;
-  *)
-    echo "error: BRIDGE_NETWORK_MODE must be 'tailscale' or 'local'." >&2
-    exit 1
-    ;;
-esac
-
-case "$BRIDGE_ACTIVE_ENGINE" in
-  codex|opencode|cursor)
-    ;;
-  *)
-    echo "error: BRIDGE_ACTIVE_ENGINE must be 'codex', 'opencode', or 'cursor'." >&2
-    exit 1
-    ;;
-esac
-
-validate_enabled_engines() {
-  local raw="$1"
-  local normalized=""
-  local part=""
-  local seen=","
-  local -a parts=()
-  local -a parsed=()
-
-  IFS=',' read -r -a parts <<<"$raw"
-  for part in "${parts[@]}"; do
-    normalized="$(printf '%s' "$part" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-    if [[ -z "$normalized" ]]; then
-      continue
-    fi
-    case "$normalized" in
-      codex|opencode|cursor)
-        ;;
-      *)
-        return 1
-        ;;
-    esac
-    if [[ "$seen" == *",$normalized,"* ]]; then
-      continue
-    fi
-    parsed+=("$normalized")
-    seen="${seen}${normalized},"
-  done
-
-  if (( ${#parsed[@]} == 0 )); then
-    return 1
-  fi
-
-  BRIDGE_ENABLED_ENGINES="$(IFS=,; printf '%s' "${parsed[*]}")"
-  return 0
-}
-
-if ! validate_enabled_engines "$BRIDGE_ENABLED_ENGINES"; then
-  echo "error: BRIDGE_ENABLED_ENGINES must contain one or more of 'codex', 'opencode', and 'cursor'." >&2
-  exit 1
-fi
-
-case ",$BRIDGE_ENABLED_ENGINES," in
-  *,"$BRIDGE_ACTIVE_ENGINE",*)
-    ;;
-  *)
-    BRIDGE_ACTIVE_ENGINE="${BRIDGE_ENABLED_ENGINES%%,*}"
-    ;;
-esac
-
-if [[ -n "$BRIDGE_HOST" ]]; then
-  HOST_SOURCE="override"
+if [[ "$PORT" != "$OLD_PORT" ]]; then
+  PREVIEW_PORT="${BRIDGE_PREVIEW_PORT_OVERRIDE:-$((10#$PORT + 1))}"
 else
-  if [[ "$BRIDGE_NETWORK_MODE" == "tailscale" ]]; then
-    ensure_tailscale_cli
-    BRIDGE_HOST="$(resolve_tailscale_ipv4)"
-    HOST_SOURCE="tailscale"
+  PREVIEW_PORT="${BRIDGE_PREVIEW_PORT_OVERRIDE:-$OLD_PREVIEW_PORT}"
+fi
+if ! is_port "$PREVIEW_PORT" || [[ "$PREVIEW_PORT" == "$PORT" ]]; then
+  fail "BRIDGE_PREVIEW_PORT must be another number from 1 to 65535, not '$PREVIEW_PORT'."
+fi
+
+# Writes an address for the phone, except when nothing that it depends on has changed: somebody can
+# have set another one by hand, the one of a proxy for example.
+change_address() {
+  local key="$1" port="$2" old_port="$3"
+  if [[ "$HOST $port" == "$(setting BRIDGE_HOST) $old_port" ]]; then
+    key="$key?"
+  fi
+  change "$key=http://$HOST:$port"
+}
+
+change "BRIDGE_NETWORK_MODE=$NETWORK_MODE"
+change "BRIDGE_HOST=$HOST"
+change "BRIDGE_PORT=$PORT"
+change "BRIDGE_PREVIEW_PORT=$PREVIEW_PORT"
+if [[ "$HOST" != "0.0.0.0" && "$HOST" != *:* ]]; then
+  change_address BRIDGE_CONNECT_URL "$PORT" "$OLD_PORT"
+  change_address BRIDGE_PREVIEW_CONNECT_URL "$PREVIEW_PORT" "$OLD_PREVIEW_PORT"
+fi
+
+TOKEN="${BRIDGE_AUTH_TOKEN:-$(setting BRIDGE_AUTH_TOKEN)}"
+if [[ -z "$TOKEN" ]]; then
+  TOKEN="$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')"
+fi
+change "BRIDGE_AUTH_TOKEN=$TOKEN"
+change "BRIDGE_ALLOW_QUERY_TOKEN_AUTH?=true"
+
+# ---- Agents
+
+# Without BRIDGE_ENABLED_ENGINES every agent is on, also one that a later version brings.
+ENABLED="$(agent_names "$(setting BRIDGE_ENABLED_ENGINES)")"
+
+is_enabled() {
+  [[ -z "$ENABLED" ]] || grep -qxF "$1" <<<"$ENABLED"
+}
+
+if [[ -n "${BRIDGE_ENABLED_ENGINES:-}" ]]; then
+  WANTED="$(agent_names "$BRIDGE_ENABLED_ENGINES")"
+  while read -r name; do
+    # The file can also name agents that somebody has added to agents.json.
+    if ! is_built_in_agent "$name" && { [[ -z "$name" ]] || ! grep -qxF "$name" <<<"$ENABLED"; }; then
+      fail "unknown agent '$name' in BRIDGE_ENABLED_ENGINES. Use codex, opencode, claude and cursor."
+    fi
+  done <<<"$WANTED"
+  ENABLED="$WANTED"
+  if is_enabled codex && is_enabled opencode && is_enabled claude && is_enabled cursor; then
+    ENABLED=""
+    change "-BRIDGE_ENABLED_ENGINES"
   else
-    BRIDGE_HOST="$(resolve_local_ipv4)"
-    HOST_SOURCE="local"
+    change "BRIDGE_ENABLED_ENGINES=$(paste -sd, - <<<"$ENABLED")"
   fi
 fi
 
-BRIDGE_PORT="${BRIDGE_PORT_OVERRIDE:-8787}"
-BRIDGE_PREVIEW_PORT="${BRIDGE_PREVIEW_PORT_OVERRIDE:-$((BRIDGE_PORT + 1))}"
-if [[ "$BRIDGE_PREVIEW_PORT" == "$BRIDGE_PORT" ]]; then
-  echo "error: BRIDGE_PREVIEW_PORT must differ from BRIDGE_PORT." >&2
-  exit 1
+if [[ -n "${BRIDGE_ACTIVE_ENGINE:-}" ]] && ! is_built_in_agent "$BRIDGE_ACTIVE_ENGINE"; then
+  fail "BRIDGE_ACTIVE_ENGINE must be codex, opencode, claude or cursor."
+fi
+ACTIVE="${BRIDGE_ACTIVE_ENGINE:-$(agent_names "$(setting BRIDGE_ACTIVE_ENGINE)")}"
+if [[ -n "$ACTIVE" ]] && is_enabled "$ACTIVE"; then
+  change "BRIDGE_ACTIVE_ENGINE=$ACTIVE"
+else
+  change "-BRIDGE_ACTIVE_ENGINE"
 fi
 
-BRIDGE_CONNECT_URL="http://$BRIDGE_HOST:$BRIDGE_PORT"
-BRIDGE_PREVIEW_CONNECT_URL="http://$BRIDGE_HOST:$BRIDGE_PREVIEW_PORT"
+# The bridge looks for `codex` and `opencode` by itself, so only another program is worth a line.
+for name in codex opencode; do
+  key="$(tr '[:lower:]' '[:upper:]' <<<"$name")_CLI_BIN"
+  program="${!key:-$(setting "$key")}"
+  if [[ -z "$program" || "$program" == "$name" ]]; then
+    change "-$key"
+  else
+    change "$key=$program"
+  fi
+done
+for key in CURSOR_API_KEY CURSOR_MODEL; do
+  if [[ -n "${!key:-}" ]]; then
+    change "$key=${!key}"
+  fi
+done
+change "-CURSOR_APP_SERVER_BIN"
 
-EXISTING_TOKEN=""
-if [[ -f "$SECURE_ENV_FILE" ]]; then
-  EXISTING_TOKEN="$(awk -F= '/^BRIDGE_AUTH_TOKEN=/{print substr($0, index($0, "=")+1)}' "$SECURE_ENV_FILE" | head -n1)"
+WORKDIR="$(setting BRIDGE_WORKDIR)"
+if [[ "$WORKDIR" != /* || ! -d "$WORKDIR" ]]; then
+  WORKDIR="$ROOT_DIR"
 fi
+change "BRIDGE_WORKDIR=$WORKDIR"
 
-BRIDGE_TOKEN="${BRIDGE_AUTH_TOKEN:-$EXISTING_TOKEN}"
-if [[ -z "$BRIDGE_TOKEN" ]]; then
-  BRIDGE_TOKEN="$(openssl rand -hex 24)"
-fi
+# ---- Write
 
-cat > "$SECURE_ENV_FILE" <<EOT
-BRIDGE_NETWORK_MODE=$BRIDGE_NETWORK_MODE
-BRIDGE_HOST=$BRIDGE_HOST
-BRIDGE_PORT=$BRIDGE_PORT
-BRIDGE_PREVIEW_PORT=$BRIDGE_PREVIEW_PORT
-BRIDGE_CONNECT_URL=$BRIDGE_CONNECT_URL
-BRIDGE_PREVIEW_CONNECT_URL=$BRIDGE_PREVIEW_CONNECT_URL
-BRIDGE_AUTH_TOKEN=$BRIDGE_TOKEN
-BRIDGE_ALLOW_QUERY_TOKEN_AUTH=true
-BRIDGE_ACTIVE_ENGINE=$BRIDGE_ACTIVE_ENGINE
-BRIDGE_ENABLED_ENGINES=$BRIDGE_ENABLED_ENGINES
-CODEX_CLI_BIN=codex
-OPENCODE_CLI_BIN=$OPENCODE_CLI_BIN
-CURSOR_APP_SERVER_BIN=$CURSOR_APP_SERVER_BIN
-CURSOR_API_KEY=$CURSOR_API_KEY
-CURSOR_MODEL=$CURSOR_MODEL
-BRIDGE_WORKDIR=$ROOT_DIR
-EOT
-
-chmod 600 "$SECURE_ENV_FILE"
-
-if has_local_mobile_workspace; then
-  upsert_env_key "$MOBILE_ENV_FILE" "EXPO_PUBLIC_HOST_BRIDGE_TOKEN" "$BRIDGE_TOKEN"
-  # Backward compatibility for older app builds that still read MAC_BRIDGE token key.
-  upsert_env_key "$MOBILE_ENV_FILE" "EXPO_PUBLIC_MAC_BRIDGE_TOKEN" "$BRIDGE_TOKEN"
-  upsert_env_key "$MOBILE_ENV_FILE" "EXPO_PUBLIC_ALLOW_QUERY_TOKEN_AUTH" "true"
-  upsert_env_key "$MOBILE_ENV_FILE" "EXPO_PUBLIC_ALLOW_INSECURE_REMOTE_BRIDGE" "true"
-  chmod 600 "$MOBILE_ENV_FILE"
-fi
+printf '%s' "$CHANGES" | node "$SCRIPT_DIR/bridge-env.js" set "$SECURE_ENV_FILE" ${FRESH:+--fresh}
 
 echo "Secure dev setup complete."
 echo ""
-echo "Bridge network mode: $BRIDGE_NETWORK_MODE"
-echo "Bridge host: $BRIDGE_HOST ($HOST_SOURCE)"
-echo "Bridge port: $BRIDGE_PORT"
-echo "Bridge connect URL: $BRIDGE_CONNECT_URL"
-echo "Harnesses: $BRIDGE_ENABLED_ENGINES"
+echo "Bridge network mode: $NETWORK_MODE"
+echo "Bridge host: $HOST"
+echo "Bridge port: $PORT"
+echo "Agents: $(paste -sd, - <<<"${ENABLED:-all}")"
 echo "Token source: $SECURE_ENV_FILE"
-if has_local_mobile_workspace; then
+
+if [[ -f "$MOBILE_ENV_EXAMPLE" ]]; then
+  if [[ ! -f "$MOBILE_ENV_FILE" ]]; then
+    cp "$MOBILE_ENV_EXAMPLE" "$MOBILE_ENV_FILE"
+  fi
+  # Older app builds read the token from EXPO_PUBLIC_MAC_BRIDGE_TOKEN.
+  node "$SCRIPT_DIR/bridge-env.js" set "$MOBILE_ENV_FILE" <<EOT
+EXPO_PUBLIC_HOST_BRIDGE_TOKEN=$TOKEN
+EXPO_PUBLIC_MAC_BRIDGE_TOKEN=$TOKEN
+EXPO_PUBLIC_ALLOW_QUERY_TOKEN_AUTH=true
+EXPO_PUBLIC_ALLOW_INSECURE_REMOTE_BRIDGE=true
+EOT
   echo "Mobile env updated: $MOBILE_ENV_FILE"
-else
-  echo "Local mobile env: skipped (installed mobile app flow)"
-fi
-echo ""
-echo "Next steps:"
-echo "  1) npm run secure:bridge"
-if has_local_mobile_workspace; then
-  echo "  2) npm run mobile"
-else
-  echo "  2) Open the installed mobile app and pair with the QR"
 fi

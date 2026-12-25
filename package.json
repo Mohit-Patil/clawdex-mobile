@@ -40,6 +40,8 @@
     "scripts/bridge-env.js",
     "scripts/bridge-self-update.js",
     "scripts/npm.js",
+    "scripts/setup-common.sh",
+    "scripts/setup-menu.sh",
     "scripts/setup-secure-dev.sh",
     "scripts/setup-wizard.sh",
     "scripts/start-bridge-secure.js",
