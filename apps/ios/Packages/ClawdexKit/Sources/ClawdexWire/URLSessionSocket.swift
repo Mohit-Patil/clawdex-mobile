@@ -44,6 +44,7 @@ extension URLSessionSocketFactory {
         case 401: BridgeError(.unauthorized)
         case 403: BridgeError(.bridgeHasNoToken)
         case 404: BridgeError(.notFound)
+        case 500...599: BridgeError(.offline, message: "The computer answered with status \(status).", retryable: true) // something in front of a bridge that is away
         default: BridgeError(.other, message: "The computer answered with status \(status).", retryable: true)
         }
     }

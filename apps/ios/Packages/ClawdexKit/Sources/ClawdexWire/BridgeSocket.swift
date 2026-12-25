@@ -20,7 +20,7 @@ public protocol BridgeSocket: Sendable {
 public protocol BridgeSocketFactory: Sendable {
     /// Opens a socket with `Authorization: Bearer <token>`. The token never goes into the URL.
     /// Throws `BridgeError`: `.unauthorized` for HTTP 401, `.bridgeHasNoToken` for 403, `.notFound` for 404, `.offline`
-    /// when nothing answers, `.timeout` after 10 s, `.other` for any other answer. After `.notFound` and `.other` the link
+    /// when nothing answers or for any 5xx, `.timeout` after 10 s, `.other` for any other answer. After `.notFound` and `.other` the link
     /// asks the health address what answered (`Handshake.failure`). When the system does not report the status of a
     /// refused upgrade, the factory asks the files address without a path, with the same token: 401, 403 and 404 mean
     /// the same there, and 400 says the token is good.

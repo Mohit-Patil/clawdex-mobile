@@ -87,6 +87,15 @@ struct WireLinkTests {
         // The bridge is there: nothing a person has to do, so the connection tries again.
         let passing = await bed.refusal()
         #expect(passing?.linkFailure == nil && passing?.retryable == true)
+        // A proxy answers for a bridge that is away: that passes, with a page or without.
+        for body in ["", "<html>502 Bad Gateway</html>"] {
+            bed.http.onRequest { _ in WireResponse(status: 502, body: Data(body.utf8)) }
+            let away = await bed.refusal()
+            #expect(away?.retryable == true && away?.linkFailure?.needsPerson != true)
+        }
+        #expect(Handshake.failure(socket: .other, health: Data("<html>".utf8), status: 503) == .unreachable)
+        bed.http.onRequest { _ in WireResponse(status: 404, body: Data("<html>".utf8)) }
+        #expect(await bed.refusal()?.linkFailure == .notABridge)
         // The computer went away between the two questions.
         bed.http.onRequest { _ in throw BridgeError(.offline) }
         #expect(await bed.refusal()?.linkFailure == .unreachable)

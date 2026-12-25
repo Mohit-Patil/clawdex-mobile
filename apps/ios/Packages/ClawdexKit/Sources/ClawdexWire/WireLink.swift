@@ -102,17 +102,19 @@ public enum WireMethods {
 /// Classifies a refused socket or hello (contract 3.3).
 public enum Handshake {
     /// What a refused socket means. `health` is the body of the health address, read after the refusal (nil: it did
-    /// not answer). Rule (contract, section 3.3), first match wins: 401 -> `.unauthorized`; 403 -> `.bridgeHasNoToken`;
-    /// nothing answered -> `.unreachable`; the attempt timed out -> `.timedOut`; then by the health answer: no JSON
+    /// not answer), `status` the HTTP status that answered last. Rule (contract, section 3.3), first match wins: 401 -> `.unauthorized`; 403 -> `.bridgeHasNoToken`;
+    /// nothing answered -> `.unreachable`; the attempt timed out -> `.timedOut`; any 5xx, with a page or without -> `.unreachable`
+    /// (something in front of the bridge answers while the bridge is away, which passes); then by the health answer: no JSON
     /// with `"status":"ok"` -> `.notABridge`; JSON without `protocols` -> `.bridgeTooOld`; JSON with `protocols` (a
     /// bridge is there, the refusal was something in between) -> `.closedByBridge`, which the connection retries.
-    public static func failure(socket: BridgeError.Code, health: Data?) -> LinkFailure {
+    public static func failure(socket: BridgeError.Code, health: Data?, status: Int? = nil) -> LinkFailure {
         switch socket {
         case .unauthorized: return .unauthorized
         case .bridgeHasNoToken: return .bridgeHasNoToken
         case .offline: return .unreachable
         case .timeout: return .timedOut
         default:
+            if let status, (500...599).contains(status) { return .unreachable }
             guard let health, let root = try? JSONSerialization.jsonObject(with: health) as? [String: Any], root["status"] as? String == "ok" else {
                 return .notABridge
             }
@@ -165,7 +167,7 @@ public struct WireLinkFactory: BridgeLinkFactory {
             // The computer went away between the two questions. That passes, unlike "not a bridge".
             return error as? BridgeError ?? BridgeError(.offline, retryable: true)
         }
-        switch Handshake.failure(socket: refusal.code, health: health.status == 200 ? health.body : nil) {
+        switch Handshake.failure(socket: refusal.code, health: health.status == 200 ? health.body : nil, status: health.status) {
         case .bridgeTooOld: return BridgeError(.bridgeTooOld)
         case .notABridge: return BridgeError(.notABridge)
         default: return BridgeError(.other, message: refusal.message, retryable: true)
