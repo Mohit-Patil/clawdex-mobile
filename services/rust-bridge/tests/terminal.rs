@@ -98,7 +98,8 @@ async fn a_command_runs_in_the_root_or_in_a_folder() {
 async fn a_command_that_fails_has_a_result() {
     let computer = Computer::new();
     let result = computer.exec("cat 'two words' missing").await.unwrap();
-    assert_eq!((result.code, result.stdout.as_str()), (Some(1), ""));
+    // 1 on most systems, 2 on Ubuntu 26.04.
+    assert!(result.code.is_some_and(|code| code > 0) && result.stdout.is_empty());
     assert!(result.stderr.contains("two words") && result.stderr.contains("missing"));
     let error = computer.exec("no-such-program").await.unwrap_err();
     assert_eq!(error.code(), ErrorCode::PathNotFound);

@@ -234,6 +234,7 @@ mod tests {
         fn new() -> Self {
             let folder = tempfile::tempdir().unwrap();
             let home = folder.path().join("home");
+            fs::create_dir(&home).unwrap();
             let env = Env::new([("HOME", &home), ("USERPROFILE", &home)]).unwrap();
             let state = StateDir::at(folder.path().join("state")).unwrap();
             let computer = Self {

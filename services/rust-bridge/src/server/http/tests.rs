@@ -240,7 +240,11 @@ async fn what_is_too_large_or_outside_is_refused_as_the_examples_show() {
         .unwrap();
     assert_eq!(answer, "HTTP/1.1 413 Payload Too Large\r\n");
 
-    let shown = example("http.file.outside_root");
+    let mut shown = example("http.file.outside_root");
+    if cfg!(windows) {
+        // The path of the example names no drive.
+        shown["request"]["path"] = json!("/v2/files?path=C%3A%5CWindows%5Cwin.ini");
+    }
     let (status, body) = status_and_body(bridge.server.request_of(&shown)).await;
     assert_eq!(status, 403);
     assert_eq!(body["error"]["code"], "path_outside_root");
