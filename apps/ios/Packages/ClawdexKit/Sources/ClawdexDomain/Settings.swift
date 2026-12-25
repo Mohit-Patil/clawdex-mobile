@@ -25,8 +25,8 @@ public struct AppSettings: Sendable, Codable, Equatable {
     public var version = 1
     public var appearance = Appearance.system
     public var codeSize = CodeSize.followsSystem
-    /// What new sessions started on this phone begin with. Nil (the default): the phone names no mode, so each agent
-    /// starts the way it is set up on the computer. `.ask`, `.auto` or `.full`: the agent's mode of that tier is named
+    /// What new sessions started on this phone begin with. Nil (the default): each agent starts the way the computer
+    /// says (`SessionControls.startMode`). `.ask`, `.auto` or `.full`: the agent's mode of that tier is preselected
     /// (`SessionControls.initialMode`). Set in Settings, or by the one question on the Import screen.
     public var newSessionAccess: AccessTier?
     public var confirmAlwaysWithDeviceAuth = false
@@ -47,8 +47,14 @@ public struct AppSettings: Sendable, Codable, Equatable {
     /// The computer New session starts on, when it is still paired.
     public var lastComputer: ComputerID?
     public var lastAgent: AgentID?
+    /// The options the person last chose for an agent on a computer, by `optionsKey`: option id to value. New session
+    /// shows them as chosen. The mode is never kept here: it comes from `newSessionAccess`.
+    public var lastOptions: [String: [String: OptionValue]] = [:]
 
     public init() {}
+
+    /// The key of `lastOptions`.
+    public static func optionsKey(_ computer: ComputerID, _ agent: AgentID) -> String { "\(computer.rawValue)/\(agent.rawValue)" }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -72,6 +78,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
         pinnedFolders = value(.pinnedFolders, [])
         lastComputer = try? c.decodeIfPresent(ComputerID.self, forKey: .lastComputer)
         lastAgent = try? c.decodeIfPresent(AgentID.self, forKey: .lastAgent)
+        lastOptions = value(.lastOptions, [:])
     }
 }
 
@@ -92,6 +99,17 @@ public struct SavedPrompt: Sendable, Codable, Equatable, Identifiable {
         SavedPrompt(id: "seed-3", title: "Explain this codebase", text: "Give me a concise tour of this codebase: the entry points, the main modules, how they fit together, and where the core business logic lives."),
         SavedPrompt(id: "seed-4", title: "Write a commit message", text: "Write a clear conventional-commit message for the currently staged changes. Keep the subject under 72 characters and summarize the why in the body."),
     ]
+}
+
+/// What a scanned code or an opened link turned out to be.
+public enum PairingScan: Sendable, Hashable {
+    case offer(PairingOffer)
+    /// The code a bridge prints when it has no address a phone can use: the pairing key alone. The by-hand form opens
+    /// with the key filled in and asks for the address.
+    case keyOnly(token: String)
+
+    /// The offer, when the code carried an address.
+    public var offer: PairingOffer? { if case .offer(let offer) = self { offer } else { nil } }
 }
 
 /// What a QR code, a link or the by-hand form asks to pair with. Nothing connects until the person confirms it.

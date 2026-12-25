@@ -27,6 +27,9 @@ public enum PushRules {
 public enum RequestRules {
     /// Seconds a card's buttons ignore taps after it arrives, so a tap aimed at the composer cannot approve.
     public static let tapGuard = 0.4
+    /// A request card takes at most this share of the thread's height between the top bar and the keyboard or the
+    /// bottom edge. What is taller scrolls inside the card, so the thread never disappears behind it.
+    public static let cardShare = 0.7
 
     /// Order: allow once, allow always, other, reject once, reject always. Within a kind the agent's order is kept.
     public static func ordered(_ options: [RequestOption]) -> [RequestOption] {
@@ -64,7 +67,7 @@ public enum RequestRules {
         }
     }
 
-    /// The headline of a card.
+    /// The headline of a card. Every approval names the computer it acts on.
     public static func title(_ request: Request, agentName: String, computerName: String) -> String {
         switch request.body {
         case .question(let fields): return fields.first?.title ?? request.title
@@ -74,10 +77,10 @@ public enum RequestRules {
         case .approval(let detail, _):
             switch detail.toolKind {
             case .execute: return "\(agentName) wants to run this on \(computerName)"
-            case .edit: return "\(agentName) wants to edit \(Wording.count(max(1, detail.paths.count), "file"))"
-            case .read, .search: return detail.paths.count == 1 ? "\(agentName) wants to read a file" : "\(agentName) wants to read files"
-            case .fetch: return "\(agentName) wants to open a web address"
-            case .think, .agent, .mcp, .other: return "\(agentName) wants to use a tool"
+            case .edit: return "\(agentName) wants to edit \(Wording.count(max(1, detail.paths.count), "file")) on \(computerName)"
+            case .read, .search: return "\(agentName) wants to read \(detail.paths.count == 1 ? "a file" : "files") on \(computerName)"
+            case .fetch: return "\(agentName) wants to open a web address from \(computerName)"
+            case .think, .agent, .mcp, .other: return "\(agentName) wants to use a tool on \(computerName)"
             }
         }
     }
@@ -122,6 +125,30 @@ public enum RequestRules {
             return (line.isEmpty ? "Approved" : "Approved: \(line)", true)
         case false?: return ("Rejected", false)
         case nil: return (option?.name ?? "Answered", nil)
+        }
+    }
+
+    /// The last button of a question card, and the line under it. Rule by `Request.declineEndsTurn`: true -> "Decline"
+    /// with "Ends the run"; false -> "Skip" (the agent goes on without the answer); unknown -> "Skip" with "May end the
+    /// run". Both send `RequestChoice.decline`.
+    public static func decline(_ request: Request) -> (label: String, caption: String?) {
+        switch request.declineEndsTurn {
+        case true?: ("Decline", "Ends the run")
+        case false?: ("Skip", nil)
+        case nil: ("Skip", "May end the run")
+        }
+    }
+
+    /// What goes to the computer for a question. Rule: only fields that hold a value: a blank text and an empty list
+    /// are left out. So an answer typed into a choice's "other" field is sent under that field's id alone, an option
+    /// with a remark under both ids, and a field the person skipped not at all.
+    public static func payload(_ answers: [String: AnswerValue]) -> [String: AnswerValue] {
+        answers.filter { _, value in
+            switch value {
+            case .text(let text): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .list(let values): !values.isEmpty
+            case .number, .flag: true
+            }
         }
     }
 

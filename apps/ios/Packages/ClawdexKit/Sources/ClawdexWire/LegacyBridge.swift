@@ -5,14 +5,20 @@ import Foundation
 /// Methods, on the old socket `GET /rpc`: `bridge/runtime/read`, `bridge/update/start`, `bridge/restart/start`.
 public struct LegacyUpdater: LegacyBridgeUpdater {
     private let sockets: any BridgeSocketFactory
+    private let http: any WireHTTP
+    private let clock: WireClock
 
-    public init(sockets: any BridgeSocketFactory) {
+    /// `http` reads the health address while the bridge restarts.
+    public init(sockets: any BridgeSocketFactory, http: any WireHTTP = URLSessionHTTP(), clock: WireClock = WireClock()) {
         self.sockets = sockets
+        self.http = http
+        self.clock = clock
     }
 
-    /// Asks an old bridge to update itself and reports each step. The steps are in the work order, piece 1, rule 12.
+    /// Asks an old bridge to update itself and reports each step, ending in `.done`, `.failed` or `.manual`. The
+    /// steps are in the design document (12.4 A bridge older than the app).
     public func update(_ endpoint: Endpoint, token: String) -> AsyncStream<BridgeUpdateStep> {
-        // Seam body, written by the wire piece.
+        // Seam body, written by the old bridge piece.
         AsyncStream { continuation in
             continuation.yield(.failed("Updating from the phone is not built yet."))
             continuation.finish()

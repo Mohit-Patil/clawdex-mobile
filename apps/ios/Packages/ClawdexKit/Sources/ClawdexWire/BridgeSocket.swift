@@ -7,8 +7,11 @@ public protocol BridgeSocket: Sendable {
     /// On Linux a frame over about 16 KB can arrive in pieces: the link joins pieces until they parse as one JSON value.
     func frames() -> AsyncThrowingStream<String, any Error>
     func send(_ text: String) async throws
-    /// Sends a WebSocket ping and returns when the pong arrives. The link calls it every 20 s and drops a socket
-    /// that does not answer within 10 s. (The bridge's own pings are answered by the system and never seen here.)
+    /// Sends a WebSocket ping and returns when the pong arrives. The link calls it every 20 s and drops a socket that
+    /// does not answer within 10 s.
+    /// The bridge's own pings are answered by the system and never seen here.
+    /// The real socket resumes its waiting caller once: the system calls the pong handler a second time when the socket
+    /// is cancelled while a ping is out.
     func ping() async throws
     func close() async
 }
@@ -16,9 +19,11 @@ public protocol BridgeSocket: Sendable {
 /// Opens a socket to a bridge. Tests pass a scripted one.
 public protocol BridgeSocketFactory: Sendable {
     /// Opens a socket with `Authorization: Bearer <token>`. The token never goes into the URL.
-    /// Throws `BridgeError`: `.unauthorized` for HTTP 401, `.bridgeHasNoToken` for 403, `.notFound` for 404 (the link then
-    /// asks the health address what answered), `.offline` when nothing answers, `.timeout` after 10 s, `.notABridge` for
-    /// any other answer.
+    /// Throws `BridgeError`: `.unauthorized` for HTTP 401, `.bridgeHasNoToken` for 403, `.notFound` for 404, `.offline`
+    /// when nothing answers, `.timeout` after 10 s, `.other` for any other answer. After `.notFound` and `.other` the link
+    /// asks the health address what answered (`Handshake.failure`). When the system does not report the status of a
+    /// refused upgrade, the factory asks the files address without a path, with the same token: 401, 403 and 404 mean
+    /// the same there, and 400 says the token is good.
     func connect(to url: URL, token: String) async throws -> any BridgeSocket
 }
 
@@ -64,7 +69,8 @@ public enum WireURL {
     public static let healthPath = "/health"
 
     /// The socket URL for a paired address. Rule: `http` becomes `ws`, `https` becomes `wss`, `ws` and `wss` stay;
-    /// the path is replaced by `path`; query and fragment are dropped. Nil for any other scheme or a missing host.
+    /// `path` follows the address's own path, if it has one; query and fragment are dropped. Nil for any other scheme
+    /// or a missing host.
     public static func socket(for base: URL, path: String = socketPath) -> URL? {
         url(for: base, path: path, schemes: ["http": "ws", "ws": "ws", "https": "wss", "wss": "wss"])
     }
@@ -91,7 +97,9 @@ public enum WireURL {
         guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false), let host = parts.host, !host.isEmpty,
               let scheme = parts.scheme?.lowercased(), let mapped = schemes[scheme] else { return nil }
         parts.scheme = mapped
-        parts.path = path.hasPrefix("/") ? path : "/" + path
+        var prefix = parts.path
+        while prefix.hasSuffix("/") { prefix.removeLast() }
+        parts.path = prefix + (path.hasPrefix("/") ? path : "/" + path)
         parts.query = nil
         parts.fragment = nil
         return parts.url

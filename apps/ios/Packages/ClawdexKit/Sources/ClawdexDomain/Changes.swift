@@ -44,17 +44,41 @@ public struct ChangedFile: Hashable, Sendable, Codable, Identifiable {
 public struct ChangeSet: Sendable, Codable, Equatable {
     public var cwd: String
     public var branch: String?
+    /// At most 500, the first ones by path. `path` starts at `topLevel`, also when `cwd` is a folder below it.
     public var files: [ChangedFile]
-    /// Commits not yet pushed, and commits not yet pulled.
+    /// All changed files, also those that `files` leaves out.
+    public var total: Int
+    /// The top folder of the repository.
+    public var topLevel: String
+    /// Commits not yet pushed, and commits not yet pulled. Both 0 without an upstream.
     public var ahead: Int
     public var behind: Int
-    public init(cwd: String, branch: String? = nil, files: [ChangedFile] = [], ahead: Int = 0, behind: Int = 0) {
+    /// The branch this one follows, for example `origin/main`. Nil: none yet; Push then publishes the branch.
+    public var upstream: String?
+    /// The repository has at least one remote.
+    public var hasRemote: Bool
+    /// No branch is checked out: `branch` is then the commit's short hash.
+    public var isDetached: Bool
+    public init(cwd: String, branch: String? = nil, files: [ChangedFile] = [], ahead: Int = 0, behind: Int = 0, upstream: String? = nil,
+                hasRemote: Bool = true, isDetached: Bool = false, total: Int? = nil, topLevel: String? = nil) {
         self.cwd = cwd
         self.branch = branch
         self.files = files
         self.ahead = ahead
         self.behind = behind
+        self.upstream = upstream
+        self.hasRemote = hasRemote
+        self.isDetached = isDetached
+        self.total = max(total ?? files.count, files.count)
+        self.topLevel = topLevel ?? cwd
     }
+    /// The computer has more changed files than it named. Changes then says "Showing 500 of 1,240 files." and the commit
+    /// sheet names `total` as long as everything is checked.
+    public var isTruncated: Bool { total > files.count }
+    /// Push is offered. Rule: a branch is checked out, there is a remote, and there is something to push or no upstream yet.
+    public var canPush: Bool { !isDetached && hasRemote && (ahead > 0 || upstream == nil) }
+    /// Pull is offered. Rule: a branch is checked out, it follows an upstream, and that one has commits this one lacks.
+    public var canPull: Bool { !isDetached && upstream != nil && behind > 0 }
     public var additions: Int { files.reduce(0) { $0 + $1.additions } }
     public var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
 }
@@ -92,10 +116,13 @@ public struct FolderListing: Sendable, Codable, Equatable {
     /// Nil at the top the phone may go.
     public var parent: String?
     public var entries: [FolderEntry]
-    public init(path: String, parent: String? = nil, entries: [FolderEntry] = []) {
+    /// The folder holds more than the computer named (1,000 entries).
+    public var isTruncated: Bool
+    public init(path: String, parent: String? = nil, entries: [FolderEntry] = [], isTruncated: Bool = false) {
         self.path = path
         self.parent = parent
         self.entries = entries
+        self.isTruncated = isTruncated
     }
 }
 

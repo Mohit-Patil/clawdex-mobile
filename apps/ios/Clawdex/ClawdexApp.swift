@@ -17,12 +17,28 @@ struct ClawdexApp: App {
                 // A pairing link only fills the pairing card. Nothing connects until the person confirms.
                 .onOpenURL { url in model.open(url) }
                 .reviewPrompt(due: model.reviewDue) { model.reviewAsked() }
-                .onChange(of: phase) { _, new in
-                    Task {
-                        if new == .active { await model.becameActive() }
-                        if new == .background { await model.enteredBackground() }
-                    }
-                }
+                // One entry for every phase, so a quick trip to the background and back runs in order.
+                .onChange(of: phase) { _, new in model.phaseChanged(new == .active ? .active : new == .background ? .background : .inactive) }
+        }
+        .commands { AppCommands(model: model) }
+    }
+}
+
+/// The shortcuts that work in every arrangement, declared once for the window. Send and Stop stay on their buttons.
+/// UI spec: 8 Keyboard.
+struct AppCommands: Commands {
+    let model: AppModel
+
+    @CommandsBuilder var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Session") { model.router.present(.newSession(computer: nil, cwd: nil, text: nil)) }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!model.router.sheets.isEmpty)
+        }
+        CommandMenu("Go") {
+            Button("Sessions") { model.select(.sessions) }.keyboardShortcut("1", modifiers: .command)
+            Button("Computers") { model.select(.computers) }.keyboardShortcut("2", modifiers: .command)
+            Button("Settings") { model.select(.settings) }.keyboardShortcut(",", modifiers: .command)
         }
     }
 }

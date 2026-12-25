@@ -1,6 +1,7 @@
 /// Accessibility identifiers the UI tests look for. The UI test target repeats these strings; change both together.
 enum AccessID {
     static let homeList = "home.list"
+    static let homeFilter = "home.filter"
     static let dockSessions = "dock.sessions"
     static let dockComputers = "dock.computers"
     static let dockSettings = "dock.settings"
@@ -15,7 +16,7 @@ enum AccessID {
     static let firstRun = "firstRun"
     static let importScreen = "import"
     static let pairingCard = "pairing.card"
-    // One landmark per screen: the UI tests wait for it before they take the screenshot (work order, section 7).
+    // One landmark per screen: the UI tests wait for it before they take the picture (UI spec, section 10).
     static let archivedList = "archived.list"
     static let commitSheet = "commit.sheet"
     static let branchesSheet = "branches.sheet"
@@ -30,6 +31,7 @@ enum AccessID {
     static let bridgeUpdateSheet = "bridgeUpdate.sheet"
     static let settingsList = "settings.list"
     static let promptsList = "prompts.list"
+    static let promptEditor = "prompts.editor"
     static let tipJarList = "tipJar.list"
     /// A choice button of a request card: `request.choice.<option id>`.
     static func choice(_ optionID: String) -> String { "request.choice.\(optionID)" }

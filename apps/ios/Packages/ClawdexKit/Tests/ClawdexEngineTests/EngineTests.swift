@@ -28,18 +28,19 @@ struct StatusSlotTests {
     @Test func order() {
         var summary = base
         summary.phase = .needsApproval
-        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true, savedAt: nil) == .approve)
-        #expect(StatusSlot.resolve(summary, waitingOnPhone: 1, isOnline: false, savedAt: nil) == .queued)
-        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: false, savedAt: Date(timeIntervalSince1970: 5)) == .stale(at: Date(timeIntervalSince1970: 5)))
+        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true) == .approve)
+        #expect(StatusSlot.resolve(summary, waitingOnPhone: 1, isOnline: false) == .queued)
+        // What cannot be checked shows the row's own age, never a status that may be out of date.
+        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: false) == .stale(at: base.lastActivityAt))
         summary.phase = .idle
-        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true, savedAt: nil) == .quiet(at: base.lastActivityAt))
+        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true) == .quiet(at: base.lastActivityAt))
         summary.unread = true
-        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true, savedAt: nil) == .done)
+        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true) == .done)
         summary.phase = .failed
-        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true, savedAt: nil) == .failed)
+        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true) == .failed)
         summary.phase = .working
         summary.phaseSince = Date(timeIntervalSince1970: 900)
-        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true, savedAt: nil) == .running(since: Date(timeIntervalSince1970: 900)))
+        #expect(StatusSlot.resolve(summary, waitingOnPhone: 0, isOnline: true) == .running(since: Date(timeIntervalSince1970: 900)))
     }
 }
 
@@ -105,7 +106,11 @@ struct WordingTests {
         #expect(Wording.age(of: now.addingTimeInterval(-2 * 86_400), now: now, calendar: calendar) == "Mon")
         #expect(Wording.age(of: now.addingTimeInterval(-9 * 86_400), now: now, calendar: calendar) == "5 Jan")
         #expect(Wording.age(of: now.addingTimeInterval(-40 * 86_400), now: now, calendar: calendar) == "5 Dec 2025")
-        #expect(Wording.clock(now.addingTimeInterval(-300), calendar: calendar) == "9:36")
+        #expect(Wording.clock(now.addingTimeInterval(-300), now: now, calendar: calendar) == "9:36")
+        #expect(Wording.clock(now.addingTimeInterval(-300), now: now, calendar: calendar, twelveHour: true) == "9:36 AM")
+        // A time that is not today names its day, as `age` does.
+        #expect(Wording.clock(now.addingTimeInterval(-2 * 86_400 - 300), now: now, calendar: calendar) == "Mon 9:36")
+        #expect(Wording.clock(now.addingTimeInterval(-9 * 86_400 - 300), now: now, calendar: calendar) == "5 Jan 9:36")
     }
 
     @Test func tokensAndFailedRuns() {
@@ -122,6 +127,19 @@ struct WordingTests {
     @Test func foldAndChanges() {
         #expect(Wording.fold(.running, seconds: 134, steps: 9) == ("Running", "2m 14s · 9 steps"))
         #expect(Wording.fold(.stopped, seconds: 40, steps: 1) == ("You stopped it after", "40s · 1 step"))
+        // A run the phone holds no times for has no number to show.
+        #expect(Wording.fold(.finished, seconds: nil, steps: 3) == ("Ran", "3 steps"))
+        #expect(Wording.fold(.stopped, seconds: nil, steps: 0) == ("You stopped it", ""))
+        #expect(Wording.hiddenSteps(112) == "112 earlier steps" && Wording.hiddenSteps(1) == "1 earlier step" && Wording.hiddenSteps(0) == "Earlier in this run")
+        #expect(Wording.stops(runs: 2, requests: 1, queued: 3, computer: "studio-mac") == "2 runs on studio-mac will stop. 1 request and 3 queued messages are dropped.")
+        #expect(Wording.stops(runs: 0, requests: 0, queued: 0, computer: "studio-mac") == nil)
+        #expect(Wording.stopsUncounted(computer: "studio-mac") == "Runs on studio-mac stop while the bridge updates.")
+        let files = [ChangedFile(path: "a.ts"), ChangedFile(path: "b.ts")]
+        #expect(Wording.cutFiles(ChangeSet(cwd: "/x", files: files)) == nil)
+        #expect(Wording.cutFiles(ChangeSet(cwd: "/x", files: files, total: 1240)) == "Showing 2 of 1,240 files.")
+        // The computer's own words about a time-out are kept; an unknown choice of a card is not a setting.
+        #expect(Wording.failure(BridgeError(.timeout, message: "Git took too long.")).detail == "Git took too long.")
+        #expect(Wording.failure(BridgeError(.optionUnknown)).text == "This choice is no longer offered.")
         #expect(Wording.changes(additions: 71, deletions: 2, files: 3) == "+71 \u{2212}2 in 3 files")
     }
 }
@@ -180,6 +198,17 @@ struct ConnectionMachineTests {
         #expect(machine.state == .idle)
     }
 
+    @Test func returnAfterStopReconnects() {
+        // The app went to the background (`.stop`) and came back (`.retryNow`): the computer connects again.
+        var machine = ConnectionMachine(endpointCount: 1)
+        _ = machine.handle(.start, now: now)
+        _ = machine.handle(.opened, now: now)
+        _ = machine.handle(.stop, now: now)
+        #expect(machine.handle(.retryNow, now: now) == [.open(endpoint: 0)])
+        #expect(machine.state == .connecting(attempt: 1))
+        #expect(machine.handle(.retryNow, now: now) == []) // a second return while connecting changes nothing
+    }
+
     @Test func troubleIsShownLateAndRecoveryAtOnce() {
         var delay = TroubleDelay()
         #expect(delay.update(.connecting(attempt: 1), now: now) == .connecting(attempt: 1))
@@ -208,6 +237,9 @@ struct RuleTests {
         #expect(ComposerRules.button(hasDraft: true, turnRunning: true, isOnline: true, canSend: true, canStop: true) == .send)
         #expect(ComposerRules.button(hasDraft: true, turnRunning: false, isOnline: false, canSend: true, canStop: true) == .queue)
         #expect(ComposerRules.button(hasDraft: true, turnRunning: false, isOnline: true, canSend: false, canStop: true) == .disabled)
+        // Send becomes Stop in the same place. A tap that lands within the guard after a send stops nothing.
+        #expect(ComposerRules.button(hasDraft: false, turnRunning: true, isOnline: true, canSend: true, canStop: true, sinceSend: 0.3) == .disabled)
+        #expect(ComposerRules.button(hasDraft: false, turnRunning: true, isOnline: true, canSend: true, canStop: true, sinceSend: ComposerRules.stopGuard) == .stop)
         #expect(ComposerRules.accessory(hasDraft: true, turnRunning: true, canStop: true, voiceOffered: true, isOnline: true, largeText: false) == .stop)
         #expect(ComposerRules.accessory(hasDraft: false, turnRunning: false, canStop: true, voiceOffered: true, isOnline: true, largeText: true) == .none)
         #expect(ComposerRules.accessory(hasDraft: false, turnRunning: false, canStop: true, voiceOffered: true, isOnline: true, largeText: false) == .mic)
@@ -225,7 +257,7 @@ struct RuleTests {
         #expect(RequestRules.title(request, agentName: "Codex", computerName: "studio-mac") == "Codex wants to run this on studio-mac")
         #expect(RequestRules.subject(request) == "npm test")
         let edit = Request(id: "e", agentID: "codex", title: "Edit 2 files", body: .approval(ApprovalDetail(toolKind: .edit, paths: ["a.ts", "b.ts"]), options: options), createdAt: t0)
-        #expect(RequestRules.title(edit, agentName: "Codex", computerName: "studio-mac") == "Codex wants to edit 2 files")
+        #expect(RequestRules.title(edit, agentName: "Codex", computerName: "studio-mac") == "Codex wants to edit 2 files on studio-mac")
         #expect(RequestRules.subject(edit) == "a.ts\nb.ts")
         #expect(!RequestRules.acceptsTaps(arrivedAt: t0, now: Date(timeIntervalSince1970: 0.3)))
         #expect(RequestRules.acceptsTaps(arrivedAt: t0, now: Date(timeIntervalSince1970: 0.5)))
@@ -301,10 +333,13 @@ struct RuleTests {
         #expect(Outbox.ready(entries, online: ["c1"]).map(\.id) == ["1"]) // an entry the bridge holds does not block the next one
         #expect(Outbox.ready(entries, online: ["c1", "c2"]).map(\.id) == ["3", "1"])
         #expect(Outbox.afterFailure(BridgeError(.offline)) == .waiting)
+        #expect(Outbox.afterFailure(BridgeError(.timeout)) == .waiting)
         #expect(Outbox.afterFailure(BridgeError(.shuttingDown)) == .waiting)
+        // Everything else stops and is shown: nothing is sent again without a tap, so nothing can loop.
+        #expect(Outbox.afterFailure(BridgeError(.other, message: "Disk is full.", retryable: true)) == .failed(FailureCopy(text: "Disk is full.", action: .retry)))
         #expect(Outbox.afterFailure(BridgeError(.tooLarge)) == .failed(FailureCopy(text: "This is too large to send.")))
         #expect(Outbox.afterFailure(BridgeError(.sessionOpenElsewhere), computer: "studio-mac")
-            == .failed(FailureCopy(text: "This session is open in another program on studio-mac.", action: .tryAgainOrCopy)))
+            == .failed(FailureCopy(text: "This session is open in another program on studio-mac.", action: .tryAgainOrCopy, detail: "Close it there, wait a minute, then try again.")))
         #expect(Outbox.refusal(adding: [OutboxAttachment(id: "a", kind: .image, name: "big.png", bytes: 21 * 1024 * 1024)], to: []) == "big.png is larger than 20 MB.")
     }
 
@@ -313,18 +348,52 @@ struct RuleTests {
         #expect(Outbox.afterReceipt(SendReceipt(outcome: .started, turn: "t1")) == nil)
         #expect(Outbox.afterReceipt(SendReceipt(outcome: .steered, turn: "t1")) == nil)
         #expect(Outbox.afterReceipt(SendReceipt(outcome: .queued, turn: "t2", queueItem: "q1")) == .queuedOnBridge)
+        // Only a repeat can be answered "removed": another device took the message out of the queue.
+        #expect(Outbox.afterReceipt(SendReceipt(outcome: .removed, turn: "t3", duplicate: true)) == .failed(FailureCopy(text: "Removed from the queue on another device.", action: .retry)))
         let held = [
             OutboxEntry(id: "m1", computer: "c1", session: "s1", text: "a", createdAt: t, state: .queuedOnBridge),
             OutboxEntry(id: "m2", computer: "c1", session: "s1", text: "b", createdAt: t, state: .queuedOnBridge),
             OutboxEntry(id: "m3", computer: "c2", session: "s1", text: "c", createdAt: t, state: .queuedOnBridge),
         ]
-        // A turn that carries the message's id settles it; so does an empty queue on the bridge.
-        #expect(Outbox.settled(held, computer: "c1", session: "s1", started: ["m1"], queuedOnBridge: 1) == ["m1"])
-        #expect(Outbox.settled(held, computer: "c1", session: "s1", started: [], queuedOnBridge: 0) == ["m1", "m2"])
-        // A new bridge process has lost its queue: the person is told and sends again with the same id.
+        // A turn or a user item that carries the message's id settles it. A message still in the queue stays.
+        #expect(Outbox.afterSessionState(held[0], started: ["m1"], queued: ["m1"]) == nil)
+        #expect(Outbox.afterSessionState(held[0], started: [], queued: ["m1"]) == .queuedOnBridge)
+        // The bridge shows it neither as run nor as queued: the phone does not guess, it asks with a repeat of the send.
+        #expect(Outbox.afterSessionState(held[0], started: [], queued: []) == .waiting)
+        // A new bridge process has lost its queue. The message may have run before: nothing is sent until the session says.
         let after = Outbox.afterBridgeRestart(held, computer: "c1")
-        #expect(after.map(\.state) == [.failed(FailureCopy(text: "The bridge restarted before this message was sent.", action: .retry)),
-                                        .failed(FailureCopy(text: "The bridge restarted before this message was sent.", action: .retry)), .queuedOnBridge])
+        #expect(after.map(\.state) == [.unconfirmed, .unconfirmed, .queuedOnBridge])
+        #expect(Outbox.ready(after, online: ["c1"]).isEmpty && Outbox.row(for: after[0]).delivery == .waitingOnPhone)
+        #expect(Outbox.afterSessionState(after[0], started: ["m1"], queued: []) == nil)
+        #expect(Outbox.afterSessionState(after[0], started: [], queued: []) == .failed(FailureCopy(text: "Not sent. The bridge restarted first.", action: .retry)))
+        // Entries the bridge never held are not touched by a session's state.
+        let waiting = OutboxEntry(id: "m4", computer: "c1", session: "s1", text: "d", createdAt: t)
+        #expect(Outbox.afterSessionState(waiting, started: [], queued: []) == .waiting)
+        #expect(Outbox.afterSessionState(OutboxEntry(id: "m5", computer: "c1", session: "s1", text: "e", createdAt: t, state: .sending), started: ["m5"], queued: []) == .sending)
+    }
+
+    @Test func aMessageTheBridgeForgotIsNotSentAgainByItself() {
+        let t = Date(timeIntervalSince1970: 0)
+        var entry = OutboxEntry(id: "m1", computer: "c1", session: "s1", text: "a", createdAt: t)
+        let life = BridgeLimits().messageIDLifetime
+        #expect(life == 86_400)
+        #expect(!Outbox.isStale(entry, now: t.addingTimeInterval(life + 60), lifetime: life)) // never tried: it cannot run twice
+        entry.tried = true
+        #expect(!Outbox.isStale(entry, now: t.addingTimeInterval(life - 60), lifetime: life))
+        #expect(Outbox.isStale(entry, now: t.addingTimeInterval(life + 60), lifetime: life))
+    }
+
+    @Test @MainActor func aRenewedMessageIsANewOne() {
+        let t = Date(timeIntervalSince1970: 0)
+        let store = OutboxStore()
+        var entry = OutboxEntry(id: "m1", computer: "c1", session: "s1", text: "a", createdAt: t, state: .failed(FailureCopy(text: "x", action: .retry)))
+        entry.tried = true
+        store.add(entry)
+        store.renew("m1", as: "m9", now: t.addingTimeInterval(500))
+        #expect(store.entries.map(\.id) == ["m9"] && store.entries[0].tried == false && store.entries[0].createdAt == t.addingTimeInterval(500))
+        #expect(store.entries[0].state == .failed(FailureCopy(text: "x", action: .retry))) // it still waits for the person's tap
+        store.retry("m9")
+        #expect(store.entries[0].state == .waiting)
     }
 
     @Test func theErrorCatalogueCoversEveryCode() {
@@ -351,10 +420,14 @@ struct RuleTests {
 
     @Test func pairingLines() {
         let offer = PairingOffer(url: URL(string: "http://100.101.102.103:8787")!, token: "k", source: .qr)
-        let lines = PairingRules.lines(for: .unauthorized, offer: offer, computerName: "studio-mac")
+        let lines = PairingRules.lines(for: .unauthorized, address: offer.url, computerName: "studio-mac")
         #expect(lines.map(\.result) == [.passed, .passed, .passed, .failed("The pairing key is wrong or was replaced. Run clawdex init again and scan the new code."), .notReached])
         #expect(lines[1].title == "Found studio-mac at 100.101.102.103")
-        #expect(PairingRules.lines(for: .phoneOffline, offer: offer, computerName: "x").first?.result != .passed)
+        #expect(PairingRules.lines(for: .phoneOffline, address: offer.url, computerName: "x").first?.result != .passed)
+        // iOS reports a denied local network as no answer, so a local address names the switch and offers Settings.
+        let local = PairingRules.lines(for: .unreachable, address: URL(string: "http://192.168.1.40:8787")!, computerName: "x")
+        #expect(local[1].offersSettings && local[1].result == .failed("No answer from 192.168.1.40:8787. Is the computer awake, and on the same network or Tailscale? If you chose Don't Allow when iOS asked about the local network, allow Clawdex under Settings > Privacy & Security > Local Network."))
+        #expect(!PairingRules.lines(for: .unreachable, address: offer.url, computerName: "x")[1].offersSettings) // a Tailscale address
     }
 
     @Test func storagePaths() {
@@ -376,7 +449,7 @@ struct FeedStateTests {
         #expect(state.apply(.turn(Turn(id: "t1", state: .running))) == .structure)
         #expect(state.apply(.turn(Turn(id: "t1", state: .completed))) == .structure)
         #expect(state.turns.map(\.state) == [.completed])
-        #expect(TimelineDeriver.rows(state).map(\.id) == ["u:i1", "p:i2"])
+        #expect(TimelineDeriver.rows(state).map(\.id) == ["u:i1", "p:i2:0"])
         #expect(state.apply(.position(Cursor(["rev": "7"]))) == .none)
         #expect(state.cursor == Cursor(["rev": "7"]))
         #expect(state.apply(.lost) == .reopen(withCursor: true))
@@ -430,7 +503,7 @@ struct FeedStateTests {
         #expect(state.items.map(\.id) == ["i1", "i2", "i3"] && state.earlier == "p1")
         state.prepend(FeedPage(items: [Item(id: "i0", text: "z", content: .assistant), first], earlier: nil))
         #expect(state.items.map(\.id) == ["i0", "i1", "i2", "i3"] && state.earlier == nil)
-        #expect(TimelineDeriver.rows(state).first?.id == "p:i0")
+        #expect(TimelineDeriver.rows(state).first?.id == "p:i0:0")
     }
 
     @Test func aMessageKeepsOneRowFromPhoneToTimeline() {
@@ -529,6 +602,9 @@ struct LegacyImportTests {
         #expect(plan.report.needsAccessChoice)
         #expect(plan.drafts == [DraftStore.newSessionKey: "hello", DraftStore.key(SessionRef(computer: "c1", session: "thread-9")): "later"])
         #expect(plan.prompts == SavedPrompt.seeds)
+        // A bridge behind a proxy: the path is a prefix and comes over.
+        let proxied = LegacyImport.profiles(fromJSON: #"{"profiles":[{"id":"b1","name":"p","bridgeUrl":"https://host.example/clawdex/","bridgeToken":"t"}]}"#)
+        #expect(proxied.profiles.first?.url.absoluteString == "https://host.example/clawdex")
     }
 
     @Test func pinsComeOver() {
@@ -560,9 +636,21 @@ struct LegacyImportTests {
         router.replace(old, with: new)
         #expect(router.sessionsPath == [.session(new), .changes(new, .uncommitted, path: "a.swift")])
         #expect(router.sheet == .options(new) && router.selectedSession == new)
+        router.present(.stepDetail(old, "i1")) // a second sheet goes on top; the first one stays under it
+        router.present(.stepDetail(old, "i1"))
+        router.replace(old, with: new)
+        #expect(router.sheets == [.options(new), .stepDetail(new, "i1")] && router.sheet(at: 1) == .stepDetail(new, "i1"))
+        router.present(.plan(other))
+        router.closeSheets(from: 1) // level 1 went away: everything from there up closes
+        #expect(router.sheets == [.options(new)] && router.sheet(at: 1) == nil)
+        router.dismissSheet()
+        router.dismissSheet()
+        #expect(router.sheets.isEmpty && router.dockVisible == false) // a thread is open
         router.present(.plan(other))
         router.replace(old, with: new) // nothing names the old address any more
         #expect(router.sheet == .plan(other) && router.sessionsPath.first == .session(new))
+        router.open(other)
+        #expect(router.sheets.isEmpty)
     }
 
     @Test func aComputerShowsItsSavedIndexBeforeAnyLink() async throws {
@@ -655,7 +743,10 @@ struct LegacyImportTests {
         #expect(entry.attachments.map(\.bytes) == [3, 0] && entry.createdAt == DemoFixtures.now)
         #expect(try await files.read(Storage.outboxFile("a1")) == Data([1, 2, 3])) // the bytes were on disk first
         let message = Outbox.message(for: entry)
-        #expect(message.clientMessageID == "demo-id" && message.attachments.map(\.upload) == [UploadID("a1"), nil])
+        #expect(message.clientMessageID == "demo-id" && message.attachments.map(\.upload) == [nil, nil]) // nothing is uploaded yet
+        var uploaded = entry
+        uploaded.attachments[0].upload = "u_a1" // what the computer answered
+        #expect(Outbox.message(for: uploaded).attachments.map(\.upload) == ["u_a1", nil])
         #expect(message.attachments.map(\.path) == [nil, "src/a.ts"])
 
         // The outbox is full: the message stays in the composer and the sentence comes back.
@@ -761,6 +852,18 @@ struct LegacyImportTests {
         #expect(ref == SessionRef(computer: "c1", session: "codex:real"))
         #expect(store.sessions.first?.id == "codex:real")
         #expect(model.feed(ref)?.rows.map(\.id) == ["m:m1"])
+        #expect(model.home.sections.flatMap(\.rows).map(\.ref) == [ref]) // the store told the model
+    }
+
+    @Test func aCopiedSessionJoinsTheIndexWithoutAFeed() {
+        let model = AppModel(env: DemoFixtures.environment())
+        let store = model.makeStore(Computer(id: "c1", name: "mac", endpoints: [], pairedAt: DemoFixtures.now))
+        model.computers = [store]
+        let summary = SessionSummary(id: "codex:copy", agentID: "codex", title: "Fix the test (copy)", cwd: "/x", lastActivityAt: DemoFixtures.now)
+        let ref = store.adopt(SessionCopied(summary: summary))
+        #expect(ref == SessionRef(computer: "c1", session: "codex:copy"))
+        #expect(store.sessions.map(\.id) == ["codex:copy"])
+        #expect(store.adopt(SessionCopied(summary: summary, duplicate: true)) == ref && store.sessions.count == 1)
         #expect(model.home.sections.flatMap(\.rows).map(\.ref) == [ref]) // the store told the model
     }
 

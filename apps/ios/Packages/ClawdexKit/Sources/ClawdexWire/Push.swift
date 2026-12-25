@@ -12,7 +12,7 @@ public enum PushPayload {
     public static let rejectAction = "reject"
 
     /// Accepted shapes, new first:
-    ///   6.0 bridge: `{"v":2,"kind":"approval"|"question"|"finished"|"failed","bridgeId","sessionId","requestId"?,"allowOptionId"?,"rejectOptionId"?}`
+    ///   6.0 bridge: `{"v":2,"kind":"approval"|"planReview"|"question"|"finished"|"failed","bridgeId","sessionId","requestId"?,"allowOptionId"?,"rejectOptionId"?}`
     ///   5.x bridge: `{"type":"approval_requested"|"turn_completed","threadId","approvalId"?}`
     /// The object is looked for under `userInfo["body"]` and then at the top level. Returns nil when neither shape is there.
     /// `actionID` is the identifier of the action the person tapped: `allowAction` and `rejectAction` become `.allow` and

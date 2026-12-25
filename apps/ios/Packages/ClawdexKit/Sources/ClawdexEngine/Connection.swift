@@ -3,6 +3,10 @@ import Foundation
 
 /// The retry schedule.
 public enum Backoff {
+    /// How long a link that was still open when the app came back to the front has to answer `SetPresence`. A bridge
+    /// that went silent while the app was away still reports every send as done; only an answer proves the link.
+    public static let returnAnswerSeconds = 3.0
+
     /// Seconds to wait before retry number `attempt` (1 is the first retry): 1, 2, 5, then 10 for every later one
     /// (the contract's schedule).
     /// `jitter` is a random number in -1...1 and moves the delay by up to 20%, so many phones do not retry together.
@@ -24,10 +28,11 @@ public enum ConnectionEvent: Sendable, Equatable {
     /// The retry timer fired.
     case retryDue
     /// The person tapped Retry, the app came to the front, or the phone got a network path back.
+    /// It connects from every state that is not connected or connecting, also from `idle`.
     case retryNow
     /// The phone lost every network path.
     case phoneOffline
-    /// The app has been in the background for 30 s, or the computer was forgotten.
+    /// The app left the front, or the computer was forgotten.
     case stop
 }
 
@@ -95,6 +100,8 @@ public struct ConnectionMachine: Sendable, Equatable {
             return []
         case (.retryNow, .waiting), (.retryNow, .blocked):
             return [.cancelSchedule] + open()
+        case (.retryNow, .idle):
+            return open()
         case (.retryNow, _):
             return []
         case (.phoneOffline, .idle), (.phoneOffline, .blocked):

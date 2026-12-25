@@ -6,7 +6,8 @@ public enum NetworkKind: String, Sendable, Codable { case tailscale, local, othe
 /// One address of a computer's bridge. The token for it lives in the Keychain under `SecretKey.token(computer, endpoint)`.
 public struct Endpoint: Hashable, Sendable, Codable, Identifiable {
     public var id: String
-    /// Base URL as paired: `http`, `https`, `ws` or `wss`, host, optional port, no path.
+    /// Base URL as paired: `http`, `https`, `ws` or `wss`, host, optional port. A path, if there is one, is a prefix
+    /// of every address the app asks (`WireURL`).
     public var url: URL
     public var network: NetworkKind
     public var lastConnectedAt: Date?
@@ -72,11 +73,16 @@ public struct BridgeLimits: Sendable, Codable, Equatable {
     public var fileBytes: Int
     /// Largest page of items.
     public var pageItems: Int
-    public init(requestBytes: Int = 1_048_576, uploadBytes: Int = 26_214_400, fileBytes: Int = 67_108_864, pageItems: Int = 100) {
+    /// Seconds the bridge remembers the id of a message or of a new session. A send that is older is never repeated
+    /// without asking the person: the bridge would run it a second time.
+    public var messageIDLifetime: Double
+    public init(requestBytes: Int = 1_048_576, uploadBytes: Int = 26_214_400, fileBytes: Int = 67_108_864, pageItems: Int = 100,
+                messageIDLifetime: Double = 86_400) {
         self.requestBytes = requestBytes
         self.uploadBytes = uploadBytes
         self.fileBytes = fileBytes
         self.pageItems = pageItems
+        self.messageIDLifetime = messageIDLifetime
     }
 }
 

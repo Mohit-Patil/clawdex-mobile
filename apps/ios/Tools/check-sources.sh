@@ -39,7 +39,19 @@ forbid 'Write "@State private var x = value". @State is a macro in Xcode 27, and
 forbid 'Write String(describing: error). debugDescription needs iOS 26.4 on coding errors.' \
   'error\.debugDescription' "${sources[@]}"
 forbid 'Apple frameworks without a SwiftUI form belong in Clawdex/Platform.' \
-  '^ *import (UIKit|AVFoundation|AVFAudio|ImageIO|PhotosUI|Security|StoreKit|UserNotifications|VisionKit)' \
+  '^ *import (UIKit|AVFoundation|AVFAudio|ImageIO|LocalAuthentication|Network|PhotosUI|Security|StoreKit|UserNotifications|VisionKit)' \
   "${outside_platform[@]}"
+forbid 'Call model.router.present(...). Every sheet goes through Router.sheets; the one .sheet is in Clawdex/App/RootView.swift.' \
+  '\.(sheet|fullScreenCover)\(' $(find Clawdex -name '*.swift' ! -path Clawdex/App/RootView.swift)
+forbid 'Leave the bar empty instead (see DockBar): this takes the keyboard inset away from the list above it.' \
+  'ignoresSafeArea\(\.keyboard' "${sources[@]}"
+forbid 'Write the method without nonisolated: UIKit aborts when a notification delegate method finishes off the main thread.' \
+  'nonisolated[^)]*func userNotificationCenter' "${sources[@]}"
+forbid 'Call BridgeSocket.ping(). sendPing is used in URLSessionSocket.swift alone, which resumes its caller once: the system calls the handler twice when the socket is cancelled.' \
+  'sendPing' $(find "${sources[@]}" -name '*.swift' ! -path Packages/ClawdexKit/Sources/ClawdexWire/URLSessionSocket.swift)
+forbid 'Scene tests set the text size with -UIPreferredContentSizeCategoryName, and a platform branch is #if canImport(...) alone.' \
+  'ClawdexTextSize|StubGaps|LINUX_TYPECHECK' "${sources[@]}"
+forbid 'Point to docs/plans/2026-12-25-ios-native-app-design.md or docs/ios-ui-spec.md: a comment must lead to a file in this repository.' \
+  '[Ww]ork order|work-order' "${sources[@]}"
 
 exit $broken

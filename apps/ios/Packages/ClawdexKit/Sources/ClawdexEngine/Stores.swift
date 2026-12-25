@@ -108,7 +108,10 @@ public struct ChangesFileState: Sendable, Equatable, Identifiable {
     }
     public var id: String { file.path }
     public var file: ChangedFile
-    public var body: Body
+    public var body: Body { didSet { if body != oldValue { colour() } } }
+    /// The coloured parts of every line, by hunk and line of a loaded body (`UnifiedDiff.tokens`). Made once when the patch
+    /// arrives. Empty for a file with more than `ChangesRules.foldAbove` changed lines: it is drawn plain.
+    public private(set) var tokens: [[[CodeToken]]] = []
     public var isFolded: Bool
     public var isViewed: Bool
     /// "Generated", "Binary", "Renamed", "Large".
@@ -121,6 +124,11 @@ public struct ChangesFileState: Sendable, Equatable, Identifiable {
         self.isFolded = isFolded
         self.isViewed = isViewed
         self.tag = tag
+        colour()
+    }
+    private mutating func colour() {
+        guard case .loaded(let hunks) = body, file.additions + file.deletions <= ChangesRules.foldAbove else { tokens = []; return }
+        tokens = hunks.map { UnifiedDiff.tokens($0, path: file.path) }
     }
 }
 
@@ -142,6 +150,12 @@ public enum ChangesRules {
         if file.isGenerated { return "Generated" }
         if file.change == .rename { return "Renamed" }
         return file.additions + file.deletions > foldAbove ? "Large" : nil
+    }
+
+    /// What "Ask about this line" puts into the session's draft: a mention of the place and the line as a quote.
+    /// `"@src/lib/dates.ts:42\n> const OFFSET = /(Z|[+-]\\d{2}:?\\d{2})$/\n"`. Without a line number the mention names the file.
+    public static func quote(path: String, line: Int?, text: String) -> String {
+        "@\(path)\(line.map { ":\($0)" } ?? "")\n> \(text.trimmingCharacters(in: .whitespaces))\n"
     }
 
     /// "12 files · +486 −173 · atlas-api"
@@ -186,7 +200,8 @@ public enum ChangesRules {
     public func loadFile(_ path: String) async { await perform(.loadFile(path)) }
     /// Commits the checked files. Steps: make Git's staging match `paths` (stage every path in it that is not staged,
     /// unstage every staged path that is not in it), commit with `message`, then push when `push` is true. Stops at the
-    /// first step Git refuses.
+    /// first step Git refuses. A list that was cut (`ChangeSet.isTruncated`) with every named file checked: stage all, so
+    /// the files it does not name are in the commit too.
     public func commit(message: String, paths: [String], push: Bool) async { await perform(.commit(message: message, paths: paths, push: push)) }
     /// Pushes the commits that wait.
     public func push() async { await perform(.push) }

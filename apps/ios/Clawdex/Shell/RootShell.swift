@@ -25,50 +25,59 @@ struct RootShell: View {
         ZStack {
             if let window {
                 let layout = ShellLayout.resolve(width: window.width, height: window.height)
-                Group {
-                    switch layout {
-                    case .phone: PhoneShell()
-                    case .twoPane(let sidebar): PaneShell(sidebar: sidebar, inspector: nil)
-                    case .threePane(let sidebar, let inspector): PaneShell(sidebar: sidebar, inspector: inspector)
-                    }
+                // One branch for both pane arrangements: crossing 1100 points changes two widths and not the view's
+                // identity, so the conversation keeps its place, its draft and the keyboard when the device turns.
+                ZStack {
+                    if let panes = layout.panes { PaneShell(sidebar: panes.sidebar, inspector: panes.inspector) } else { PhoneShell() }
                 }
                 .environment(\.shellLayout, layout)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            // Measures the whole window. It ignores every safe area, so the keyboard never changes the arrangement.
-            cx.bgScreen.ignoresSafeArea().onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }
+            // Measured first, then stretched under every safe area. In the other order the size shrinks with the
+            // keyboard, and an iPad on its side would fall back to the phone arrangement while someone types.
+            cx.bgScreen.onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }.ignoresSafeArea()
         }
     }
 }
 
-/// One column. Each tab keeps its own stack; root screens carry the dock, so a pushed screen has none.
-/// The system's tab bar is hidden: `TabView` is here to keep the other tabs alive but out of sight of VoiceOver and shortcuts.
+/// One tab's navigation stack. The system's tab bar stays hidden: the dock and the sidebar's foot bar switch tabs.
+/// `TabView` is here to keep the other tabs alive but out of sight of VoiceOver and shortcuts.
+struct TabStack<Root: View>: View {
+    @Binding var path: [Route]
+    @ViewBuilder var root: Root
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            root.navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+        .toolbarVisibility(.hidden, for: .tabBar)
+    }
+}
+
+/// One column. Each tab keeps its own stack. The dock is under the root screens and under every screen of the
+/// Computers and Settings tabs; a thread, Changes and the archive are full screen.
 struct PhoneShell: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var router = model.router
         TabView(selection: $router.tab) {
-            Tab(value: RootTab.sessions) { stack($router.sessionsPath) { HomeScreen() } }
-            Tab(value: RootTab.computers) { stack($router.computersPath) { ComputersScreen() } }
-            Tab(value: RootTab.settings) { stack($router.settingsPath) { SettingsScreen() } }
+            Tab(value: RootTab.sessions) { TabStack(path: $router.sessionsPath) { HomeScreen() } }
+            Tab(value: RootTab.computers) { TabStack(path: $router.computersPath) { ComputersScreen() } }
+            Tab(value: RootTab.settings) { TabStack(path: $router.settingsPath) { SettingsScreen() } }
         }
-    }
-
-    private func stack<Root: View>(_ path: Binding<[Route]>, @ViewBuilder root: () -> Root) -> some View {
-        NavigationStack(path: path) {
-            root().navigationDestination(for: Route.self) { RouteView(route: $0) }
-        }
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .sensoryFeedback(.selection, trigger: router.tab)
     }
 }
 
-/// Floating panes: sidebar, conversation and, with enough width, the Changes inspector.
+/// Floating panes: the sidebar, the main pane and, with enough width, the Changes inspector. The main pane holds the
+/// three tabs: the conversation, Computers and Settings. So no pane needs a sheet of its own, and every sheet goes
+/// through `Router.sheets`. The sidebar's header and foot bar do what the dock does on a phone.
 struct PaneShell: View {
     let sidebar: Double
-    /// Nil: two panes; Changes opens as a sheet.
+    /// Nil: two panes; Changes is pushed over the conversation.
     let inspector: Double?
     @Environment(AppModel.self) private var model
     @Environment(\.cx) private var cx
@@ -82,12 +91,10 @@ struct PaneShell: View {
                     .background(cx.bgSheet)
                     .clipShape(.rect(cornerRadius: Radius.pane))
             }
-            NavigationStack {
-                if let ref = router.selectedSession, let feed = model.feed(ref) {
-                    ThreadScreen(feed: feed)
-                } else {
-                    EmptyState(title: "No session open", message: "Pick a session from the list, or start a new one.") {}
-                }
+            TabView(selection: $router.tab) {
+                Tab(value: RootTab.sessions) { conversation }
+                Tab(value: RootTab.computers) { TabStack(path: $router.computersPath) { ComputersScreen() } }
+                Tab(value: RootTab.settings) { TabStack(path: $router.settingsPath) { SettingsScreen() } }
             }
             .frame(maxWidth: .infinity)
             if let inspector, case .changes(let ref, let scope, let path)? = router.changes {
@@ -98,21 +105,25 @@ struct PaneShell: View {
             }
         }
         .padding(ShellLayout.paneGap)
-        .sheet(isPresented: Binding(get: { inspector == nil && router.changes != nil }, set: { if !$0 { router.closeChanges() } })) {
-            if case .changes(let ref, let scope, let path)? = router.changes {
-                NavigationStack { ChangesScreen(store: model.changes(ref, scope: scope), focus: path) }.environment(model)
-            }
-        }
-        .sheet(isPresented: Binding(get: { router.tab != .sessions }, set: { if !$0 { router.tab = .sessions } })) {
-            Group {
-                if router.tab == .computers {
-                    NavigationStack(path: $router.computersPath) { ComputersScreen().navigationDestination(for: Route.self) { RouteView(route: $0) } }
+    }
+
+    /// The selected session. Without an inspector, Changes is pushed over it.
+    private var conversation: some View {
+        let router = model.router
+        let pushed = Binding<[Route]>(get: { inspector == nil ? router.changes.map { [$0] } ?? [] : [] },
+                                      set: { if $0.isEmpty { router.closeChanges() } })
+        return NavigationStack(path: pushed) {
+            ZStack {
+                if let ref = router.selectedSession, let feed = model.feed(ref) {
+                    // The id makes a new screen per session: its own first load and its own place in the list.
+                    ThreadScreen(feed: feed).id(feed.ref)
                 } else {
-                    NavigationStack(path: $router.settingsPath) { SettingsScreen().navigationDestination(for: Route.self) { RouteView(route: $0) } }
+                    EmptyState(title: "No session open", message: "Pick a session from the list, or start a new one.") {}
                 }
             }
-            .environment(model)
+            .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 }
 
@@ -124,14 +135,15 @@ struct RouteView: View {
     var body: some View {
         switch route {
         case .session(let ref):
-            if let feed = model.feed(ref) { ThreadScreen(feed: feed) } else { EmptyState(title: "This session is gone", message: "It no longer exists on the computer.") {} }
+            if let feed = model.feed(ref) { ThreadScreen(feed: feed).id(feed.ref) } else { EmptyState(title: "This session is gone", message: "It no longer exists on the computer.") {} }
         case .changes(let ref, let scope, let path): ChangesScreen(store: model.changes(ref, scope: scope), focus: path)
-        case .computer(let id):
-            if let store = model.computer(id) { ComputerDetailScreen(store: store) } else { EmptyState(title: "This computer was removed", message: "Pair it again from Computers.") {} }
-        case .prompts: PromptsScreen(insertInto: nil)
         case .archived: ArchivedScreen()
-        case .tipJar: TipJarScreen()
-        case .licences: LicencesScreen()
+        // The screens of the Computers and Settings tabs keep the dock.
+        case .computer(let id):
+            if let store = model.computer(id) { ComputerDetailScreen(store: store).dockBar() } else { EmptyState(title: "This computer was removed", message: "Pair it again from Computers.") {} }
+        case .prompts: PromptsScreen(insertInto: nil).dockBar()
+        case .tipJar: TipJarScreen().dockBar()
+        case .licences: LicencesScreen().dockBar()
         }
     }
 }
@@ -156,6 +168,7 @@ struct SheetHost: View {
         case .image(let computer, let path): if let store = model.computer(computer) { ImageViewer(store: store, path: path) }
         case .preview(let computer): if let store = model.computer(computer) { PreviewSheet(store: store) }
         case .prompts(let ref): NavigationStack { PromptsScreen(insertInto: ref) }
+        case .promptEditor(let id): PromptEditorSheet(id: id)
         case .agentProblem(let computer, let agent): if let store = model.computer(computer) { AgentProblemSheet(store: store, agent: agent) }
         case .allowNotifications: AllowNotificationsSheet()
         }

@@ -54,7 +54,11 @@ struct StatusLabel: View {
             case .done: Label("Done", systemImage: "checkmark.circle.fill")
             case .failed: Label("Failed", systemImage: "exclamationmark.circle.fill")
             case .queued: Label("Queued", systemImage: "clock")
-            case .quiet(let at), .stale(let at):
+            case .quiet(let at):
+                Text(Wording.age(of: at, now: model.env.now(), calendar: model.env.calendar)).fontWeight(.regular).monospacedDigit()
+            case .stale(let at):
+                // A saved row: the sign for "not checked" and the row's own age, never a status that may be out of date.
+                Image(systemName: "wifi.slash").accessibilityLabel("Saved copy")
                 Text(Wording.age(of: at, now: model.env.now(), calendar: model.env.calendar)).fontWeight(.regular).monospacedDigit()
             }
         }
@@ -62,6 +66,9 @@ struct StatusLabel: View {
         .font(CxFont.labelStrong)
         .imageScale(.small)
         .foregroundStyle(tint)
+        // A status is one word and a glyph: it never breaks, whatever the text size.
+        .lineLimit(1)
+        .fixedSize()
     }
 
     private var tint: Color {
@@ -248,22 +255,59 @@ struct SectionHeader: View {
     }
 }
 
-/// The title of a root screen: the C mark and the name, at the leading edge, without glass behind it.
-/// The item has an id because the Linux stub offers `sharedBackgroundVisibility` only on items with one.
-struct RootTitle: ToolbarContent {
-    let title: String
-    var sample = false
+extension View {
+    /// The surface of a card that floats over a screen: `bgCard` and a hairline, so it has an edge in light mode too.
+    func cxCard(radius: CGFloat = Radius.ask) -> some View { modifier(CardSurface(radius: radius)) }
+    /// The background of a list or a form that fills a screen: the screen's own colour, not the system's grouped grey.
+    func cxScreenList() -> some View { modifier(ScreenList()) }
+}
+
+private struct CardSurface: ViewModifier {
+    let radius: CGFloat
     @Environment(\.cx) private var cx
 
-    var body: some ToolbarContent {
-        ToolbarItem(id: "rootTitle", placement: .topBarLeading) {
-            HStack(spacing: Space.x10) {
-                ClawdexMark().fill(cx.textPrimary).frame(width: 25, height: 25).accessibilityHidden(true)
-                Text(title).font(CxFont.screenTitle).foregroundStyle(cx.textPrimary).accessibilityAddTraits(.isHeader)
-                if sample { Pill(text: "Sample") }
-            }
+    func body(content: Content) -> some View {
+        content
+            .background(cx.bgCard, in: .rect(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(cx.border, lineWidth: 0.5))
+    }
+}
+
+private struct ScreenList: ViewModifier {
+    @Environment(\.cx) private var cx
+
+    func body(content: Content) -> some View {
+        content.scrollContentBackground(.hidden).background(cx.bgScreen)
+    }
+}
+
+/// The header of a root screen: the C mark and the name at the leading edge, the screen's buttons at the trailing
+/// edge, no glass behind it. It is a bar of the screen's own content: a leading item of the navigation bar is too
+/// narrow for the name and draws the mark alone.
+struct RootHeader<Buttons: View>: View {
+    let title: String
+    var sample = false
+    @ViewBuilder var buttons: Buttons
+    @Environment(\.cx) private var cx
+
+    var body: some View {
+        HStack(spacing: Space.x10) {
+            ClawdexMark().fill(cx.textPrimary).frame(width: 25, height: 25).accessibilityHidden(true)
+            Text(title).font(CxFont.screenTitle).foregroundStyle(cx.textPrimary).lineLimit(1).accessibilityAddTraits(.isHeader)
+            if sample { Pill(text: "Sample") }
+            Spacer(minLength: Space.x8)
+            buttons
         }
-        .sharedBackgroundVisibility(.hidden)
+        .padding(.horizontal, Space.page)
+        .frame(minHeight: 44)
+    }
+}
+
+extension View {
+    /// Puts the root header over a root screen and hides the navigation bar there. Pushed screens keep the system's bar.
+    func rootHeader<Buttons: View>(_ title: String, sample: Bool = false, @ViewBuilder buttons: () -> Buttons = { EmptyView() }) -> some View {
+        safeAreaBar(edge: .top) { RootHeader(title: title, sample: sample, buttons: buttons) }
+            .toolbarVisibility(.hidden, for: .navigationBar)
     }
 }
 

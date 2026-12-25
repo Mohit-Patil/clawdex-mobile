@@ -93,7 +93,7 @@ public enum DemoFixtures {
             SlashCommand(name: "review", detail: "Review the current changes"),
             SlashCommand(name: "compact", detail: "Summarise the conversation so far"),
             SlashCommand(name: "init", detail: "Write an AGENTS.md for this project", hint: "[focus]"),
-        ])
+        ], startMode: mode)
     }
 
     /// The head of an open session: the agent's settings, what is possible, and how full the context is.

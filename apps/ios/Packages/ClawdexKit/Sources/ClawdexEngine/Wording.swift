@@ -27,10 +27,16 @@ public enum Wording {
         return sameYear ? "\(parts.day ?? 1) \(month)" : "\(parts.day ?? 1) \(month) \(parts.year ?? 0)"
     }
 
-    /// Clock time as `9:36`, 24-hour, for "saved at" lines. Rule: hours are not padded, minutes are.
-    public static func clock(_ date: Date, calendar: Calendar = .current) -> String {
+    /// Clock time for "saved at" lines and message times: `9:36`, or `9:36 PM` when `twelveHour`. Rule: hours are not
+    /// padded, minutes are. A time that is not on the day of `now` leads with its day, worded as `age` words days:
+    /// `Mon 9:36` within six days, then `14 Jan 9:36`, and `14 Jan 2025 9:36` when the year differs.
+    public static func clock(_ date: Date, now: Date, calendar: Calendar = .current, twelveHour: Bool = false) -> String {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
-        return "\(parts.hour ?? 0):\(String(parts.minute ?? 0).leftPadded(to: 2))"
+        let hour = parts.hour ?? 0
+        let minute = String(parts.minute ?? 0).leftPadded(to: 2)
+        let time = twelveHour ? "\(hour % 12 == 0 ? 12 : hour % 12):\(minute) \(hour < 12 ? "AM" : "PM")" : "\(hour):\(minute)"
+        if calendar.isDate(date, inSameDayAs: now) { return time }
+        return "\(age(of: date, now: max(now, date.addingTimeInterval(86_400)), calendar: calendar)) \(time)"
     }
 
     /// A token count for the context line: `870`, `41K`, `272K`, `1.2M`. Rule: under 1,000 as it is; under a million in
@@ -50,19 +56,56 @@ public enum Wording {
         return parts.joined(separator: " ")
     }
 
+    /// How VoiceOver reads a path: the name first, then the folder. "useCheckout.test.ts, in src/checkout";
+    /// a file at the top of the project is its name alone.
+    public static func spokenPath(_ path: String) -> String {
+        let parts = path.split(separator: "/")
+        guard parts.count > 1, let name = parts.last else { return path }
+        return "\(name), in \(parts.dropLast().joined(separator: "/"))"
+    }
+
     /// `1 step`, `9 steps`; `1 file`, `3 files`.
     public static func count(_ value: Int, _ singular: String) -> String { "\(value) \(singular)\(value == 1 ? "" : "s")" }
 
-    /// The fold header: a strong lead and the rest. "Running" + "2m 14s · 9 steps".
-    public static func fold(_ state: FoldState, seconds: Double, steps: Int) -> (lead: String, rest: String) {
+    /// The fold header: a strong lead and the rest. "Running" + "2m 14s · 9 steps". Without a duration (`seconds` nil:
+    /// history the bridge did not time) the lead needs no number: "Ran" + "9 steps", "Stopped", "You stopped it".
+    public static func fold(_ state: FoldState, seconds: Double?, steps: Int) -> (lead: String, rest: String) {
         let lead = switch state {
         case .running: "Running"
         case .waiting: "Waiting for you"
-        case .finished: "Ran for"
-        case .failed: "Stopped after"
-        case .stopped: "You stopped it after"
+        case .finished: seconds == nil ? "Ran" : "Ran for"
+        case .failed: seconds == nil ? "Stopped" : "Stopped after"
+        case .stopped: seconds == nil ? "You stopped it" : "You stopped it after"
         }
-        return (lead, steps > 0 ? "\(duration(seconds)) · \(count(steps, "step"))" : duration(seconds))
+        let parts = [seconds.map(duration), steps > 0 ? count(steps, "step") : nil].compactMap { $0 }
+        return (lead, parts.joined(separator: " · "))
+    }
+
+    /// The row that stands for the steps a running fold does not show: "112 earlier steps", "1 earlier step";
+    /// "Earlier in this run" when only text is hidden.
+    public static func hiddenSteps(_ count: Int) -> String {
+        count > 0 ? "\(count) earlier \(count == 1 ? "step" : "steps")" : "Earlier in this run"
+    }
+
+    /// What stops on a computer when its bridge is updated or restarted, or when one of its agents is restarted or
+    /// signed out. Nil when nothing is at stake. "2 runs on studio-mac will stop. 1 request and 3 queued messages are
+    /// dropped."
+    public static func stops(runs: Int, requests: Int, queued: Int, computer: String) -> String? {
+        var parts: [String] = []
+        if runs > 0 { parts.append("\(count(runs, "run")) on \(computer) will stop.") }
+        var dropped: [String] = []
+        if requests > 0 { dropped.append(count(requests, "request")) }
+        if queued > 0 { dropped.append(count(queued, "queued message")) }
+        if !dropped.isEmpty { parts.append("\(dropped.joined(separator: " and ").capitalizedFirst) \(requests + queued == 1 ? "is" : "are") dropped.") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// The same for a bridge that is too old for this app: nobody can count what runs there, so the update sheet always says it.
+    public static func stopsUncounted(computer: String) -> String { "Runs on \(computer) stop while the bridge updates." }
+
+    /// "Showing 500 of 1,240 files." Nil when all are shown.
+    public static func cutFiles(_ changes: ChangeSet) -> String? {
+        changes.isTruncated ? "Showing \(changes.files.count) of \(changes.total.formatted(.number.locale(Locale(identifier: "en_US")))) files." : nil
     }
 
     /// `+71 −2 in 3 files`. The minus is U+2212.
@@ -84,7 +127,7 @@ public enum Wording {
     }
 
     /// The error catalogue: what the screen says for a failed call or a failed run, and the one next action.
-    /// Rule: the sentence is fixed per code; for `.other`, `.invalid`, `.agentError` and `.providerError` the bridge's own
+    /// Rule: the sentence is fixed per code; for `.other`, `.invalid`, `.timeout`, `.agentError` and `.providerError` the bridge's own
     /// message is shown under it as detail (`FailureCopy.detail`). `agent` and `computer` are display names.
     public static func failure(_ error: BridgeError, agent: String = "The agent", computer: String = "the computer") -> FailureCopy {
         let detail = error.message.isEmpty ? nil : error.message
@@ -93,7 +136,7 @@ public enum Wording {
         }
         switch error.code {
         case .offline: return copy("\(computer.capitalizedFirst) cannot be reached.", .retry)
-        case .timeout: return copy("\(computer.capitalizedFirst) did not answer in time.", .retry)
+        case .timeout: return copy("\(computer.capitalizedFirst) did not answer in time.", .retry, detail: detail)
         case .unauthorized: return copy("\(computer.capitalizedFirst) no longer accepts this phone.", .pairAgain)
         case .bridgeTooOld: return copy("The bridge on \(computer) is older than this app needs.", .updateBridge)
         case .appTooOld: return copy("The bridge on \(computer) is newer than this app.", .updateApp)
@@ -106,9 +149,16 @@ public enum Wording {
         case .tooLarge: return copy("This is too large to send.")
         case .internalError: return copy("The bridge ran into a problem.", .retry, detail: detail)
         case .shuttingDown: return copy("The bridge on \(computer) is restarting.", .retry)
+        case .folderUntrusted:
+            let files = error.untrusted?.files.joined(separator: ", ") ?? ""
+            return copy("This folder has its own settings for \(agent)\(files.isEmpty ? "" : " (\(files))"). They can start programs on \(computer).", .trustFolder,
+                        detail: "Trust them only if you know this project.")
+        case .cursorExpired: return copy("The list changed on \(computer).", .retry)
         case .sessionGone: return copy("This session no longer exists on \(computer).", .closeSession)
-        case .sessionOpenElsewhere: return copy("This session is open in another program on \(computer).", .tryAgainOrCopy)
+        case .sessionOpenElsewhere:
+            return copy("This session is open in another program on \(computer).", .tryAgainOrCopy, detail: "Close it there, wait a minute, then try again.")
         case .sessionActiveElsewhere: return copy("This session was just used on \(computer). Sending from here too can mix up its history.", .sendAnyway)
+        case .turnRunning: return copy("A run is in progress. Wait for it to end, or stop it.")
         case .agentNotInstalled: return copy("\(agent) is not installed on \(computer).", fix(error, else: .openComputer))
         case .agentUnsupportedVersion: return copy("\(agent) on \(computer) is too old for Clawdex.", fix(error, else: .openComputer))
         case .agentAdapterMissing: return copy("\(agent) needs a helper that is not installed on \(computer).", fix(error, else: .openComputer))
@@ -119,7 +169,7 @@ public enum Wording {
         case .agentError: return copy("\(agent) reported a problem.", .tryAgain, detail: detail)
         case .quotaExceeded: return copy("\(agent) hit a usage limit.", .tryAgain, detail: detail)
         case .optionRejected: return copy("\(agent) did not accept this setting.")
-        case .optionUnknown: return copy("This setting no longer exists.")
+        case .optionUnknown: return copy("This choice is no longer offered.")
         case .invalidAnswer: return copy("\(agent) did not accept this answer.", detail: detail)
         case .cwdInvalid: return copy("This folder cannot be used.", .chooseFolder)
         case .pathOutsideRoot: return copy("This folder is outside what the bridge allows.", .chooseFolder)
@@ -158,7 +208,7 @@ public enum Wording {
         case .notABridge: return FailureCopy(text: "No Clawdex bridge answers at \(computer)'s address.", action: .openComputer, detail: nil)
         case .unauthorized: return FailureCopy(text: "\(computer) no longer accepts this phone.", action: .pairAgain, detail: nil)
         case .bridgeHasNoToken: return FailureCopy(text: "The bridge on \(computer) runs without a pairing key.", action: .copyCommand("clawdex init"), detail: nil)
-        case .bridgeTooOld: return FailureCopy(text: "\(computer) needs a bridge update.", action: .updateBridge, detail: nil)
+        case .bridgeTooOld: return FailureCopy(text: "\(computer) needs a bridge update.", action: .updateBridge, detail: "Until then, answer requests on the computer.")
         case .appTooOld: return FailureCopy(text: "Update Clawdex to use \(computer).", action: .updateApp, detail: nil)
         }
     }
@@ -171,6 +221,12 @@ public enum FailureAction: Sendable, Codable, Equatable {
     case tryAgainOrCopy
     /// After a confirmation: send with `force`.
     case sendAnyway
+    /// Creates a session whose mode the phone could not show when the message was written (`AppModel.startHeld`).
+    case start
+    /// Opens this app's page in the Settings app.
+    case openSettings
+    /// After `.folderUntrusted`: records the trust on the computer (`TrustFolder`) and repeats what was refused.
+    case trustFolder
     /// Shows the command in mono with a Copy button.
     case copyCommand(String)
 
@@ -189,6 +245,9 @@ public enum FailureAction: Sendable, Codable, Equatable {
         case .chooseFolder: "Choose folder"
         case .copyDetails: "Copy details"
         case .sendAnyway: "Send anyway"
+        case .start: "Start"
+        case .openSettings: "Open Settings"
+        case .trustFolder: "Trust folder"
         case .copyCommand: "Copy command"
         }
     }

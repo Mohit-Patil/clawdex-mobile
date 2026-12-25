@@ -23,17 +23,17 @@ enum ThreadScenes {
                 feed.load = .saved(at: F.ago(300))
                 feed.rows.append(TimelineRow(id: "m:demo-out-1", .user(UserRow(text: "Also cover the case where the offset has no colon.", at: F.ago(20), delivery: .waitingOnPhone, outboxID: "demo-out-1"))))
             }
-        case .threadLong: open(F.dates, in: model) { long($0) }
+        case .threadLong: open(F.dates, in: model) { long($0, in: model) }
         case .threadElsewhere:
             // A session that was started in a terminal and is still open there: the send was refused.
-            let refusal = FailureCopy(text: "This session is open in another program on studio-mac.", action: .tryAgainOrCopy)
+            let refusal = Wording.failure(BridgeError(.sessionOpenElsewhere), computer: "studio-mac")
             model.outbox.entries = [OutboxEntry(id: "demo-out-2", computer: F.studio, session: F.readme.session, text: "Where is the checksum verified?", createdAt: F.ago(15), state: .failed(refusal))]
             open(F.readme, in: model) { feed in
                 feed.state.summary.lock = .elsewhere
                 feed.state.head = F.head(can: SessionAbilities(fork: true, release: false), usage: nil)
                 feed.rows = [
                     TimelineRow(id: "u:i1", .user(UserRow(text: "How are uploads stored?", at: F.ago(5 * 3600)))),
-                    TimelineRow(id: "p:i2", .prose(ProseRow(item: "i2", text: "Uploads go to object storage first, then a row is written to `uploads` with the key and the checksum."))),
+                    ] + prose("i2", "Uploads go to object storage first, then a row is written to `uploads` with the key and the checksum.") + [
                     TimelineRow(id: "foot:t1", .footer(FooterRow(turn: "t1", copyText: "Uploads go to object storage first.", endedAt: F.ago(5 * 3600 - 40), seconds: 40))),
                     TimelineRow(id: "m:demo-out-2", .user(UserRow(text: "Where is the checksum verified?", at: F.ago(15), delivery: .failed, outboxID: "demo-out-2", failure: refusal))),
                 ]
@@ -45,26 +45,39 @@ enum ThreadScenes {
             // scroll probe (ClawdexUITests/ScrollProbeTests) and for looking at streaming on a simulator.
             open(F.checkout, in: model) { feed in
                 running(feed, in: model)
-                feed.live["i8"] = LiveText(streaming + " " + (1...12).map { "Paragraph \($0) of the part that was there before the stream began." }.joined(separator: "\n\n"))
+                feed.live["i9"] = LiveText(streaming + " " + (1...12).map { "Paragraph \($0) of the part that was there before the stream began." }.joined(separator: "\n\n"))
+                follow(feed)
             }
             model.demoScript = { [weak model] in
                 for index in 1... {
                     do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-                    guard let live = model?.feed(F.checkout)?.liveText(for: "i8") else { return }
-                    live.append(index % 25 == 0 ? "\n\nNext paragraph, word \(index). " : "word\(index) ")
+                    guard let live = model?.feed(F.checkout)?.liveText(for: "i9") else { return }
+                    if live.append(index % 25 == 0 ? "\n\nNext paragraph, word \(index). " : "word\(index) "), let feed = model?.feed(F.checkout) { follow(feed) }
                 }
             }
         default: break
         }
     }
 
-    /// Opens a session's thread and lets `fill` set its rows.
-    @MainActor static func open(_ ref: SessionRef, in model: AppModel, fill: (SessionFeed) -> Void) {
+    /// Lets `fill` set the rows of a session's thread and, with `show`, opens the thread.
+    @MainActor static func open(_ ref: SessionRef, in model: AppModel, show: Bool = true, fill: (SessionFeed) -> Void) {
         guard let feed = model.feed(ref) else { return }
         feed.load = .live
         feed.rowsAreScripted = true
         fill(feed)
-        model.router.open(ref)
+        if show { model.router.open(ref) }
+    }
+
+    /// The rows of the text that streams, for the blocks it has now.
+    @MainActor static func follow(_ feed: SessionFeed) {
+        guard let live = feed.live["i9"] else { return }
+        feed.rows.removeAll { $0.id.hasPrefix("p:i9:") }
+        feed.rows += ProseRow.rows("i9", ProseBlocks(live.markdown, isStreaming: true))
+    }
+
+    /// The rows of a text an agent wrote, as the deriver makes them.
+    static func prose(_ item: ItemID, _ text: String, isStreaming: Bool = false, isTruncated: Bool = false) -> [TimelineRow] {
+        ProseRow.rows(item, ProseBlocks(StreamingMarkdown(text), isStreaming: isStreaming), isTruncated: isTruncated)
     }
 
     static let checkoutPlan = Plan(entries: [
@@ -80,13 +93,13 @@ enum ThreadScenes {
         feed.state.turns = [Turn(id: "t1", state: .running, startedAt: F.ago(134), files: [FileChange(path: "src/checkout/useCheckout.test.ts", additions: 9, deletions: 3)])]
         feed.state.items = [Item(id: "plan1", turnID: "t1", at: F.ago(120), title: "Plan", content: .plan(checkoutPlan))]
         model.computers[0].git[F.storefront] = ChangeSet(cwd: F.storefront, branch: "fix/flaky-checkout", files: [ChangedFile(path: "src/checkout/useCheckout.test.ts", additions: 9, deletions: 3)])
-        feed.live["i8"] = LiveText(streaming)
+        feed.live["i9"] = LiveText(streaming)
+        // Six steps: i2 to i5, i7 and i8. The thought i6 is no step and has no row, because thoughts are not shown by default.
         feed.rows = [
             TimelineRow(id: "u:i1", .user(UserRow(text: "The checkout test fails about one run in five on CI. Find out why and make it deterministic.", at: F.ago(140)))),
-            TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .running, startedAt: F.ago(134), steps: 9, isExpanded: true))),
+            TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .running, startedAt: F.ago(134), steps: 6, isExpanded: true))),
             TimelineRow(id: "s:i2", .step(StepRow(items: ["i2", "i3", "i4"], kind: .read, verb: "Read 4 files and searched twice"))),
             TimelineRow(id: "s:i5", .step(StepRow(items: ["i5"], kind: .execute, verb: "Ran", target: "npx vitest run checkout", result: .failed("exit 1")))),
-            TimelineRow(id: "s:i6", .step(StepRow(items: ["i6"], kind: .think, verb: "Thought", opensDetail: false))),
             TimelineRow(id: "s:i7", .step(StepRow(items: ["i7"], kind: .edit, verb: "Edited", target: "useCheckout.test.ts", result: .counts(additions: 9, deletions: 3), diffPreview: [
                 DiffPreviewLine(kind: .context, text: "describe('checkout total', () => {"),
                 DiffPreviewLine(kind: .removed, text: "  const now = Date.now()"),
@@ -94,12 +107,12 @@ enum ThreadScenes {
                 DiffPreviewLine(kind: .added, text: "  afterEach(() => vi.useRealTimers())"),
                 DiffPreviewLine(kind: .context, text: "  it('applies the launch discount', async () => {"),
             ], path: "src/checkout/useCheckout.test.ts"))),
-            TimelineRow(id: "s:i9", .step(StepRow(items: ["i9"], kind: .execute, verb: "Ran", target: "npx vitest run checkout --repeat 20", result: .passed))),
-            TimelineRow(id: "p:i8", .prose(ProseRow(item: "i8", text: streaming, isStreaming: true))),
-        ]
+            TimelineRow(id: "s:i8", .step(StepRow(items: ["i8"], kind: .execute, verb: "Ran", target: "npx vitest run checkout --repeat 20", result: .passed))),
+            ] + prose("i9", streaming, isStreaming: true)
     }
 
-    /// A run with two messages waiting on the bridge, a sub-agent at work and a retry notice.
+    /// A long run: 120 steps in 38 minutes, of which the fold shows the newest eight rows under "112 earlier steps";
+    /// a sub-agent at work, a retry notice and two messages waiting on the bridge.
     @MainActor static func queued(_ feed: SessionFeed, in model: AppModel) {
         let waiting = [
             QueueItem(id: "q1", text: "When that passes, run the whole suite once.", createdAt: F.ago(40)),
@@ -107,14 +120,20 @@ enum ThreadScenes {
         ]
         feed.state.summary.queued = 2
         feed.state.head = F.head(queue: waiting)
-        feed.state.turns = [Turn(id: "t1", state: .running, startedAt: F.ago(134))]
+        feed.state.turns = [Turn(id: "t1", state: .running, startedAt: F.ago(2292))]
         feed.rows = [
-            TimelineRow(id: "u:i1", .user(UserRow(text: "The checkout test fails about one run in five on CI. Find out why and make it deterministic.", at: F.ago(140)))),
-            TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .running, startedAt: F.ago(134), steps: 6, isExpanded: true))),
-            TimelineRow(id: "s:i2", .step(StepRow(items: ["i2", "i3", "i4"], kind: .read, verb: "Read 4 files and searched twice"))),
-            TimelineRow(id: "sub:i5", .subagent(SubagentRow(item: "i5", title: "Look for other tests that read the clock", status: .running, lastLine: "Searched for Date.now in src", steps: 3))),
-            TimelineRow(id: "n:i6", .notice(text: "The provider is busy. Trying again (2).", level: .warning, retryAt: F.now.addingTimeInterval(6))),
-            TimelineRow(id: "working", .working(label: "Waiting to retry")),
+            TimelineRow(id: "u:i1", .user(UserRow(text: "The checkout test fails about one run in five on CI. Find out why and make it deterministic.", at: F.ago(2300)))),
+            TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .running, startedAt: F.ago(2292), steps: 120, isExpanded: true))),
+            TimelineRow(id: "more:t1", .hiddenSteps(turn: "t1", count: 112)),
+            TimelineRow(id: "s:i113", .step(StepRow(items: ["i113"], kind: .read, verb: "Read", target: "src/checkout/total.ts"))),
+            TimelineRow(id: "s:i114", .step(StepRow(items: ["i114"], kind: .edit, verb: "Edited", target: "total.ts", result: .counts(additions: 4, deletions: 1), path: "src/checkout/total.ts"))),
+            TimelineRow(id: "s:i115", .step(StepRow(items: ["i115"], kind: .execute, verb: "Ran", target: "npx vitest run checkout", result: .failed("exit 1")))),
+            TimelineRow(id: "s:i116", .step(StepRow(items: ["i116"], kind: .search, verb: "Searched", target: "Date.now"))),
+            TimelineRow(id: "s:i117", .step(StepRow(items: ["i117"], kind: .edit, verb: "Edited", target: "useCheckout.test.ts", result: .counts(additions: 9, deletions: 3), path: "src/checkout/useCheckout.test.ts"))),
+            TimelineRow(id: "s:i118", .step(StepRow(items: ["i118"], kind: .execute, verb: "Ran", target: "npx vitest run checkout", result: .passed))),
+            TimelineRow(id: "s:i119", .step(StepRow(items: ["i119"], kind: .execute, verb: "Ran", target: "npx vitest run checkout --repeat 20", result: .passed))),
+            TimelineRow(id: "sub:i120", .subagent(SubagentRow(item: "i120", title: "Look for other tests that read the clock", status: .running, lastLine: "Searched for Date.now in src", steps: 3))),
+            TimelineRow(id: "n:i121", .notice(text: "The provider is busy. Trying again (2).", level: .warning, retryAt: F.now.addingTimeInterval(6))),
             TimelineRow(id: "q:q1", .user(UserRow(text: waiting[0].text, at: waiting[0].createdAt, delivery: .queuedOnBridge, queueID: "q1"))),
             TimelineRow(id: "q:q2", .user(UserRow(text: waiting[1].text, at: waiting[1].createdAt, delivery: .queuedOnBridge, queueID: "q2"))),
         ]
@@ -157,7 +176,7 @@ enum ThreadScenes {
         feed.rows = [
             TimelineRow(id: "u:i1", .user(UserRow(text: "Dates like 2026-01-14T09:41:00+0530 fail to parse. Make the parser accept offsets with and without a colon.", at: F.ago(910)))),
             TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .finished, startedAt: F.ago(902), endedAt: F.ago(720), steps: 11, isExpanded: false))),
-            TimelineRow(id: "p:i12", .prose(ProseRow(item: "i12", text: answer))),
+            ] + prose("i12", answer) + [
             TimelineRow(id: "files:t1", .files(FilesRow(turn: "t1", files: dateFiles, branch: "fix/date-offsets", canCommit: true))),
             TimelineRow(id: "foot:t1", .footer(FooterRow(turn: "t1", copyText: answer, endedAt: F.ago(720), seconds: 182))),
         ]
@@ -179,6 +198,7 @@ enum ThreadScenes {
             TimelineRow(id: "s:i5", .step(StepRow(items: ["i5"], kind: .edit, verb: "Edited", target: "Package.swift", result: .counts(additions: 2, deletions: 0), path: "Package.swift"))),
             TimelineRow(id: "s:i6", .step(StepRow(items: ["i6"], kind: .execute, verb: "Ran", target: "swift test", result: .cutOff))),
             TimelineRow(id: "err:t1", .error(ErrorRow(
+                turn: "t1",
                 title: "Claude Code is signed out on studio-mac.",
                 explanation: "The run stopped while swift test was running. The 2 files it changed are still changed.",
                 detail: error.message,
@@ -186,7 +206,12 @@ enum ThreadScenes {
         ]
     }
 
-    @MainActor static func long(_ feed: SessionFeed) {
+    /// A long thread that holds every kind of row the other thread scenes do not: the row for earlier messages, a
+    /// table, a fold opened by a tap with a thought in it, a steer, a closed request, a row of an unknown kind and an
+    /// answer that was cut.
+    @MainActor static func long(_ feed: SessionFeed, in model: AppModel) {
+        model.settings.value.showReasoning = true
+        feed.folds.open["fold:t2"] = true
         feed.state.summary.title = "Make date parsing tolerant of offsets, of missing seconds and of the lower-case forms that the mobile clients send"
         feed.state.summary.unread = false
         feed.state.head = F.head(can: SessionAbilities(steer: true, fork: true), usage: ContextUsage(used: 251_000, size: 272_000))
@@ -212,14 +237,21 @@ enum ThreadScenes {
         ```
         """
         feed.rows = [
-            TimelineRow(id: "earlier", .earlier(isLoading: false)),
+            TimelineRow(id: "earlier", .earlier(isLoading: false, failed: false)),
             TimelineRow(id: "u:i1", .user(UserRow(text: "Before you change anything, list what each client sends. Then make the parser accept all of it. Keep the old behaviour for dates without an offset, and tell me if any caller depends on the helpers you remove.", at: F.ago(1200)))),
             TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .finished, startedAt: F.ago(1190), endedAt: F.ago(1100), steps: 14, isExpanded: false))),
-            TimelineRow(id: "p:i9", .prose(ProseRow(item: "i9", text: table))),
+            ] + prose("i9", table) + [
             TimelineRow(id: "foot:t1", .footer(FooterRow(turn: "t1", copyText: table, endedAt: F.ago(1100), seconds: 90))),
             TimelineRow(id: "u:i10", .user(UserRow(text: "Good. Go ahead.", at: F.ago(1000)))),
-            TimelineRow(id: "fold:t2", .fold(FoldRow(turn: "t2", state: .finished, startedAt: F.ago(995), endedAt: F.ago(813), steps: 11, isExpanded: false))),
-            TimelineRow(id: "p:i20", .prose(ProseRow(item: "i20", text: answer))),
+            TimelineRow(id: "fold:t2", .fold(FoldRow(turn: "t2", state: .finished, startedAt: F.ago(995), endedAt: F.ago(813), steps: 5, isExpanded: true))),
+            TimelineRow(id: "s:i11", .step(StepRow(items: ["i11", "i12"], kind: .read, verb: "Read 2 files"))),
+            TimelineRow(id: "s:i13", .step(StepRow(items: ["i13"], kind: .think, verb: "Thought", opensDetail: true))),
+            TimelineRow(id: "s:i14", .step(StepRow(items: ["i14"], kind: .edit, verb: "Edited", target: "dates.ts", result: .counts(additions: 18, deletions: 2), path: "src/lib/dates.ts"))),
+            TimelineRow(id: "u:i15", .user(UserRow(text: "Also accept a lower-case z.", at: F.ago(930), isSteer: true))),
+            TimelineRow(id: "req:r-test", .request(text: "Approved: npm test -- dates", allowed: true)),
+            TimelineRow(id: "s:i17", .step(StepRow(items: ["i17"], kind: .execute, verb: "Ran", target: "npm test -- dates", result: .passed))),
+            TimelineRow(id: "x:i18", .unknown(title: "Checkpoint", text: "Saved the state of the folder before the last edit.")),
+            ] + prose("i20", answer, isTruncated: true) + [
             TimelineRow(id: "foot:t2", .footer(FooterRow(turn: "t2", copyText: answer, endedAt: F.ago(813), seconds: 182))),
         ]
     }

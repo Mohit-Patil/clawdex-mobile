@@ -35,7 +35,7 @@ enum RequestScenes {
     @MainActor static func apply(_ scene: DemoScene, to model: AppModel) {
         switch scene {
         case .approvalCommand:
-            waiting(F.rateLimit, in: model, requests: [F.commandRequest], steps: 7, since: 62, user: "Add rate limiting to the upload API: 30 uploads a minute per account.")
+            waiting(F.rateLimit, in: model, requests: [F.commandRequest], since: 62, user: "Add rate limiting to the upload API: 30 uploads a minute per account.")
         case .approvalEdit:
             let options = [RequestOption(id: "once", name: "Allow once", kind: .allowOnce), RequestOption(id: "always", name: "Always allow", kind: .allowAlways),
                            RequestOption(id: "reject", name: "Reject", kind: .rejectOnce)]
@@ -43,7 +43,7 @@ enum RequestScenes {
                                 body: .approval(ApprovalDetail(toolKind: .edit, paths: ["src/lib/dates.ts"]), options: options), createdAt: F.ago(30))
             let second = Request(id: "r-edit-2", sessionID: F.schema.session, agentID: F.opencode, turnID: "t1", aboutItem: "i7", title: "Edit src/lib/dates.test.ts",
                                  body: .approval(ApprovalDetail(toolKind: .edit, paths: ["src/lib/dates.test.ts"]), options: options), createdAt: F.ago(29))
-            waiting(F.schema, in: model, requests: [first, second], steps: 4, since: 30, user: "Make the parser accept offsets without a colon.") { feed in
+            waiting(F.schema, in: model, requests: [first, second], since: 30, user: "Make the parser accept offsets without a colon.") { feed in
                 // The card reads the files and the patch of an edit from the step the request is about.
                 feed.state.items = [
                     Item(id: "i6", turnID: "t1", status: .pending, at: F.ago(30), title: "Edit src/lib/dates.ts",
@@ -60,18 +60,20 @@ enum RequestScenes {
                                       RequestOption(id: "start-auto", name: "Yes, and accept edits without asking", kind: .allowAlways),
                                       RequestOption(id: "keep", name: "No, keep planning", kind: .rejectOnce),
                                   ]), createdAt: F.ago(15))
-            waiting(F.rateLimit, in: model, requests: [request], steps: 3, since: 15, user: "Plan rate limiting for the upload API. Do not change code yet.") { feed in
+            waiting(F.rateLimit, in: model, requests: [request], since: 15, user: "Plan rate limiting for the upload API. Do not change code yet.") { feed in
                 // The card reads the plan's text from the item the request is about.
                 feed.state.items = [Item(id: "plan1", turnID: "t1", status: .pending, at: F.ago(15), title: "Plan", text: plan, content: .plan(Plan(markdown: plan)))]
             }
         case .question:
-            waiting(F.schema, in: model, requests: [F.storageQuestion, F.migrateQuestion], steps: 5, since: 240, user: "Move the settings to the new schema.",
+            waiting(F.schema, in: model, requests: [F.storageQuestion, F.migrateQuestion], since: 240, user: "Move the settings to the new schema.",
                     lead: "The new schema needs a cache for resolved values. Before I write it I need two decisions from you.")
         default: break
         }
     }
 
-    @MainActor static func waiting(_ ref: SessionRef, in model: AppModel, requests: [Request], steps: Int, since: Double, user: String, lead: String? = nil,
+    /// A run that waits for the person. Three steps ran (i2 to i4); the step a request is about is pending, so it is
+    /// neither a row nor counted.
+    @MainActor static func waiting(_ ref: SessionRef, in model: AppModel, requests: [Request], since: Double, user: String, lead: String? = nil,
                                    more: (SessionFeed) -> Void = { _ in }) {
         let store = model.computers[0]
         store.openRequests = store.openRequests.filter { $0.sessionID != ref.session } + requests
@@ -81,11 +83,11 @@ enum RequestScenes {
             for request in requests { feed.arrivedAt[request.id] = F.ago(since) }
             var rows = [
                 TimelineRow(id: "u:i1", .user(UserRow(text: user, at: F.ago(since + 70)))),
-                TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .waiting, startedAt: F.ago(since + 62), steps: steps, isExpanded: true))),
+                TimelineRow(id: "fold:t1", .fold(FoldRow(turn: "t1", state: .waiting, startedAt: F.ago(since + 62), steps: 3, isExpanded: true))),
                 TimelineRow(id: "s:i2", .step(StepRow(items: ["i2", "i3"], kind: .read, verb: "Read 6 files and searched once"))),
                 TimelineRow(id: "s:i4", .step(StepRow(items: ["i4"], kind: .execute, verb: "Ran", target: "npm test -- uploads", result: .passed))),
             ]
-            if let lead { rows.append(TimelineRow(id: "p:i5", .prose(ProseRow(item: "i5", text: lead)))) }
+            if let lead { rows += ThreadScenes.prose("i5", lead) }
             feed.rows = rows
             more(feed)
         }

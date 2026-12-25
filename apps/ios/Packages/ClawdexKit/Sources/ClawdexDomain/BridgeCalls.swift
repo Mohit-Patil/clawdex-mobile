@@ -18,22 +18,28 @@ public struct OpenSession: BridgeCall {
 }
 
 /// A session as `OpenSession` answers it: the newest page, or only what changed since the cursor the phone sent.
+/// The answer is a cut: the events that follow continue exactly from it.
 public struct FeedOpening: Sendable, Equatable {
     public var cursor: Cursor
-    /// True: replace what the phone holds for this session with `turns` and `items`. False: insert or replace by id;
-    /// everything else the phone holds is still valid.
+    /// True: replace what the phone holds for this session with `turns` and `items`, unless `head.history` is not
+    /// `.ready` (`FeedState.apply`). False: insert or replace by id; everything else the phone holds is still valid.
     public var replaces: Bool
     public var summary: SessionSummary
     public var head: SessionHead
     public var turns: [Turn]
-    /// In timeline order. When `replaces`: the newest items, plus every request item that is still open.
+    /// In timeline order, without a hole between them. When `replaces`: the newest items. Else: the items that changed
+    /// since the cursor; some can lie before everything the phone holds, and `FeedState` drops those.
     public var items: [Item]
-    /// Continues towards older items through `LoadEarlier.page`. Nil: there are none (or `replaces` is false).
+    /// Every open request of the session, oldest first. A request can be older than the items of the page; its card
+    /// is shown all the same.
+    public var requests: [Request]
+    /// Continues towards older items through `LoadEarlier.page`. Nil: there are none. Meaningless when `replaces` is
+    /// false: the phone keeps the one it holds.
     public var earlier: String?
     public init(cursor: Cursor = Cursor(), replaces: Bool = true, summary: SessionSummary, head: SessionHead = SessionHead(), turns: [Turn] = [],
-                items: [Item] = [], earlier: String? = nil) {
+                items: [Item] = [], requests: [Request] = [], earlier: String? = nil) {
         self.cursor = cursor; self.replaces = replaces; self.summary = summary; self.head = head; self.turns = turns
-        self.items = items; self.earlier = earlier
+        self.items = items; self.requests = requests; self.earlier = earlier
     }
 }
 
@@ -44,7 +50,9 @@ public struct LeaveSession: BridgeCall {
     public init(session: SessionID) { self.session = session }
 }
 
-/// Older items, in timeline order. They go in front of what the phone holds.
+/// Older items, in timeline order, directly before the items the cursor came with. They go in front of what the phone
+/// holds. The answer is not a cut: it never replaces a turn or an item the phone already holds. Throws `.cursorExpired`
+/// for a cursor of another bridge instance or of a timeline that was reset: the feed then opens the session again.
 public struct LoadEarlier: BridgeCall {
     public typealias Reply = FeedPage
     public var session: SessionID
@@ -63,6 +71,7 @@ public struct FeedPage: Sendable, Equatable {
 
 /// A page of the session index, newest first. `query` matches title, folder and preview without regard to case.
 /// `refresh` also asks the agents for their lists; what that finds arrives as `LinkEvent.sessions`.
+/// Throws `.cursorExpired` for a page of another bridge instance: the store starts again without a page.
 public struct LoadSessions: BridgeCall {
     public typealias Reply = SessionPage
     public var page: String?
@@ -85,7 +94,8 @@ public struct SessionPage: Sendable, Equatable {
 
 /// A message on its way to an agent.
 public struct OutgoingMessage: Sendable, Codable, Equatable {
-    /// A UUID made when the person taps send. Reused on every retry: the bridge answers a repeat with the first outcome.
+    /// A UUID made when the person taps send. Reused on every retry: the bridge sends a repeat nowhere and answers
+    /// with what became of the message, for `BridgeLimits.messageIDLifetime`.
     public var clientMessageID: String
     public var text: String
     /// Mentions carry a path; files and images from the phone carry the id of a finished upload.
@@ -96,13 +106,16 @@ public struct OutgoingMessage: Sendable, Codable, Equatable {
 }
 
 /// Creates a session and, with `first`, sends its first message in the same step. A repeat with the same
-/// `clientSessionID` returns the same session and starts nothing new. The link is then subscribed to the session.
+/// `clientSessionID` returns the same session and starts nothing new. The link is then subscribed to the session, and
+/// the reply is a cut like `OpenSession`'s. Throws `.optionRejected` when the agent did not apply an option: nothing
+/// was created then.
 public struct CreateSession: BridgeCall {
     public typealias Reply = SessionCreated
     public var clientSessionID: String
     public var agent: AgentID
     public var cwd: String
-    /// Option id to value, applied at creation. Without a mode the bridge's default for the agent applies.
+    /// Option id to value, applied at creation. The mode New session showed is among them (`SessionControls.initialMode`);
+    /// without a mode the computer decides.
     public var options: [String: OptionValue]
     public var first: OutgoingMessage?
     public init(clientSessionID: String, agent: AgentID, cwd: String, options: [String: OptionValue] = [:], first: OutgoingMessage? = nil) {
@@ -110,7 +123,15 @@ public struct CreateSession: BridgeCall {
     }
 }
 
-/// What `CreateSession` and `ForkSession` answer.
+/// What `ForkSession` answers: the copy's row of the index.
+public struct SessionCopied: Sendable, Equatable {
+    public var summary: SessionSummary
+    /// True when this `clientSessionID` was seen before.
+    public var duplicate: Bool
+    public init(summary: SessionSummary, duplicate: Bool = false) { self.summary = summary; self.duplicate = duplicate }
+}
+
+/// What `CreateSession` answers.
 public struct SessionCreated: Sendable, Equatable {
     /// The new session's state, as `OpenSession` would return it.
     public var opening: FeedOpening
@@ -122,16 +143,18 @@ public struct SessionCreated: Sendable, Equatable {
     }
 }
 
-/// Creates a new session with the same history. Offered when another program holds the session ("Continue in a copy").
+/// Creates a new session with the same history. Offered when another program holds the session ("Continue in a copy");
+/// it works while that program holds it. A repeat with the same `clientSessionID` returns the same copy.
+/// The link is not subscribed to the copy: the feed opens it.
 public struct ForkSession: BridgeCall {
-    public typealias Reply = SessionCreated
+    public typealias Reply = SessionCopied
     public var session: SessionID
     public var clientSessionID: String
     public init(session: SessionID, clientSessionID: String) { self.session = session; self.clientSessionID = clientSessionID }
 }
 
 /// `.auto`: start a turn when the session is idle, else queue. `.queue`: always queue. `.steer`: join the running turn
-/// if the agent can take it now, else become the first queued message.
+/// if the agent can take it now, else become the first queued message (or start a turn when none runs any more).
 public enum SendIntent: String, Sendable, Codable { case auto, queue, steer }
 
 /// Sends a message. The bridge owns the turn and the queue. The reply comes when the message is recorded, not when the
@@ -152,21 +175,24 @@ public struct SendMessage: BridgeCall {
 /// What the bridge did with a message. The outbox acts on it (`Outbox.afterReceipt`).
 public struct SendReceipt: Sendable, Equatable {
     /// `started`: a turn began. `queued`: it waits in the bridge's queue. `steered`: it went into the running turn.
-    public enum Outcome: String, Sendable { case started, queued, steered }
+    /// `removed`: only with `duplicate`: the message was taken out of the queue (on another device) and never ran.
+    public enum Outcome: String, Sendable { case started, queued, steered, removed }
     public var outcome: Outcome
     /// The turn it started, will start, or joined.
     public var turn: TurnID
     public var item: ItemID?
     public var queueItem: QueueItemID?
-    /// True when the bridge had already seen this `clientMessageID`.
+    /// True when the bridge had already seen this `clientMessageID`. Nothing was sent to the agent again, and
+    /// `outcome` is what became of the message since, not the first answer.
     public var duplicate: Bool
     public init(outcome: Outcome, turn: TurnID, item: ItemID? = nil, queueItem: QueueItemID? = nil, duplicate: Bool = false) {
         self.outcome = outcome; self.turn = turn; self.item = item; self.queueItem = queueItem; self.duplicate = duplicate
     }
 }
 
-/// Stops the running turn. Safe to repeat. The turn shows as stopping until the agent confirms; the bridge ends it
-/// itself after 10 s. The queue is then held.
+/// Stops the running turn, or work that outlived its turn (a background command, a sub-agent). Safe to repeat. The
+/// turn shows as stopping until the agent confirms; the bridge ends it itself after 10 s. The queue is then held,
+/// unless a message was sent after the stop. Stop is offered whenever `SessionAbilities.stop` is true.
 public struct StopTurn: BridgeCall {
     public typealias Reply = StopReceipt
     public var session: SessionID
@@ -210,10 +236,18 @@ public enum QueueEdit: Sendable, Equatable {
 
 /// Changes the bridge's queue. The queue after the change arrives as `FeedEvent.session`.
 public struct EditQueue: BridgeCall {
-    public typealias Reply = NoReply
+    public typealias Reply = QueueReceipt
     public var session: SessionID
     public var edit: QueueEdit
     public init(session: SessionID, edit: QueueEdit) { self.session = session; self.edit = edit }
+}
+
+/// What `EditQueue` answers.
+public struct QueueReceipt: Sendable, Equatable {
+    /// For `.remove`: true when this call took the message out; false when it was not in the queue any more (it had
+    /// started, or another device removed it). Edit puts the text back into the composer only when it is true.
+    public var removed: Bool
+    public init(removed: Bool = false) { self.removed = removed }
 }
 
 /// A change to a session that needs no open feed: rename, archive, or one of the agent's settings.
@@ -240,25 +274,40 @@ public struct DeleteSession: BridgeCall {
     public init(session: SessionID) { self.session = session }
 }
 
-/// Gives the agent's session back, so that a terminal on the computer can continue it at once. Refused while a turn runs.
+/// Gives the agent's session back, so that a terminal on the computer can continue it at once. Offered only when
+/// `SessionAbilities.release` is true. Refused while a turn runs: the bridge's sentence is shown.
 public struct ReleaseSession: BridgeCall {
     public typealias Reply = NoReply
     public var session: SessionID
     public init(session: SessionID) { self.session = session }
 }
 
-/// The person has seen the session up to now. Clears `unread` on all their devices.
+/// The person has seen the session up to now. Clears `unread` on all their devices. The feed sends it while its
+/// session is on screen and the app is in front: once when it comes on screen, then after each run that ends and each
+/// request that opens, at most once every 2 s.
 public struct MarkSeen: BridgeCall {
     public typealias Reply = NoReply
     public var session: SessionID
     public init(session: SessionID) { self.session = session }
 }
 
-/// The settings and commands an agent offers for a new session in a folder, before the session exists.
-/// An open session has its own in `SessionHead`.
+/// The settings and commands an agent offers for a new session in a folder, before the session exists, and the mode
+/// such a session gets (`SessionControls.startMode`). It creates nothing. An open session has its own in `SessionHead`.
+/// Throws `.folderUntrusted` for a folder whose own agent settings nobody has trusted yet.
 public struct LoadControls: BridgeCall {
     public typealias Reply = SessionControls
     public var agent: AgentID
+    public var cwd: String
+    public init(agent: AgentID, cwd: String) { self.agent = agent; self.cwd = cwd }
+}
+
+/// Records that the person trusts a folder's own settings for an agent, after a call failed with `.folderUntrusted`.
+/// The decision holds for that agent and the folder's project root, on every device, until it is revoked on the
+/// computer. The caller repeats the call that was refused.
+public struct TrustFolder: BridgeCall {
+    public typealias Reply = NoReply
+    public var agent: AgentID
+    /// The folder of the refused call.
     public var cwd: String
     public init(agent: AgentID, cwd: String) { self.agent = agent; self.cwd = cwd }
 }
@@ -314,7 +363,7 @@ public enum AgentAction: Sendable, Equatable {
     /// Starts a sign-in that can be finished from the phone. The reply carries the request with the link and the code.
     case signIn(methodID: String)
     case signOut
-    /// Stops the agent's process and starts it again. Its running turns fail.
+    /// Stops the agent's process and starts it again. Its running turns end as stopped, in every session, so the app asks first.
     case restart
 }
 
@@ -342,9 +391,10 @@ public struct LoadBridgeStatus: BridgeCall {
 /// Update the bridge, or restart it.
 public enum BridgeAction: String, Sendable { case update, restart }
 
-/// Starts the bridge's self-update or a restart. Progress arrives as `LinkEvent.bridge`; the link then closes and comes back.
+/// Starts the bridge's self-update or a restart. The answer says only that it started. Progress and the new status
+/// arrive as `LinkEvent.bridge` and with `LoadBridgeStatus`; the link then closes and comes back.
 public struct ChangeBridge: BridgeCall {
-    public typealias Reply = BridgeStatus
+    public typealias Reply = NoReply
     public var action: BridgeAction
     public init(action: BridgeAction) { self.action = action }
 }
@@ -365,7 +415,8 @@ public struct ListFolder: BridgeCall {
     public init(path: String? = nil) { self.path = path }
 }
 
-/// File paths under `cwd` whose name matches `query`, relative to `cwd`, for `@` mentions. An empty query returns the first entries.
+/// Paths under `cwd` whose name matches `query`, relative to `cwd`, for `@` mentions. An empty query returns the first entries.
+/// A folder can be mentioned too: its path ends in `/`, and the message carries that path as it is.
 public struct SearchFiles: BridgeCall {
     public typealias Reply = [String]
     public var cwd: String
@@ -455,12 +506,19 @@ public struct BranchList: Sendable, Equatable {
     public var current: String?
     /// Local branches first, then remote ones the folder has no local branch for.
     public var branches: [String]
-    public init(current: String? = nil, branches: [String] = []) { self.current = current; self.branches = branches }
+    /// The computer has more branches than one answer holds.
+    public var isTruncated: Bool
+    public init(current: String? = nil, branches: [String] = [], isTruncated: Bool = false) {
+        self.current = current
+        self.branches = branches
+        self.isTruncated = isTruncated
+    }
 }
 
 // MARK: Uploads, files, push, voice, preview
 
-/// Sends a file to the computer. A repeat with the same `id` stores nothing new. Throws `.tooLarge` above the bridge's limit
+/// Sends a file to the computer. `id` is the phone's (a UUID); the reply is the computer's own id of the upload, and only that
+/// one is valid in a message or in `Transcribe`. A repeat with the same `id` stores nothing new and answers the same. Throws `.tooLarge` above the bridge's limit
 /// and `.insecureAddress` when iOS refuses plain HTTP to this address.
 public struct UploadFile: BridgeCall {
     public typealias Reply = UploadID
@@ -480,7 +538,8 @@ public struct FetchFile: BridgeCall {
     public init(path: String) { self.path = path }
 }
 
-/// Registers this device for notifications, or replaces its registration. A nil token removes it.
+/// Registers this device for notifications, or replaces its registration. A nil token removes it. The bridge drops
+/// every other registration with the same token, also the one the earlier app left, so nothing arrives twice.
 public struct RegisterPush: BridgeCall {
     public typealias Reply = NoReply
     /// The same id the link's handshake carries.
@@ -532,7 +591,7 @@ public enum BridgeCalls {
     public static let all: [any BridgeCall.Type] = [
         OpenSession.self, LeaveSession.self, LoadEarlier.self, LoadSessions.self, CreateSession.self, ForkSession.self, SendMessage.self,
         StopTurn.self, AnswerRequest.self, EditQueue.self, ChangeSession.self, DeleteSession.self, ReleaseSession.self, MarkSeen.self,
-        LoadControls.self, LoadBody.self, SetPresence.self, ChangeAgent.self, LoadBridgeStatus.self, ChangeBridge.self, ListProjects.self,
+        LoadControls.self, TrustFolder.self, LoadBody.self, SetPresence.self, ChangeAgent.self, LoadBridgeStatus.self, ChangeBridge.self, ListProjects.self,
         ListFolder.self, SearchFiles.self, LoadChanges.self, LoadFileDiff.self, RunGit.self, CloneRepository.self, ListBranches.self, UploadFile.self,
         FetchFile.self, RegisterPush.self, Transcribe.self, FindPreviews.self, OpenPreview.self, ClosePreview.self,
     ]

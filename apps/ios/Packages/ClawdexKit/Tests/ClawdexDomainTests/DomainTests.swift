@@ -50,18 +50,20 @@ struct ModelRuleTests {
     }
 
     @Test func theModeNewSessionPreselects() {
-        let all = controls([.ask, .auto, .full])
-        let chosen = all.initialMode(phoneChoice: .ask, bridgeDefault: "m2") // the person's own choice wins, and is named
-        #expect(chosen?.choice.value == "m0" && chosen?.send == true)
-        let held = all.initialMode(phoneChoice: nil, bridgeDefault: "m2") // then what the computer holds: shown, not named
-        #expect(held?.choice.value == "m2" && held?.send == false)
-        let own = all.initialMode(phoneChoice: nil, bridgeDefault: "gone") // then the agent's own default (the current value)
-        #expect(own?.choice.value == "m0" && own?.send == false)
-        #expect(controls([.ask, .auto]).initialMode(phoneChoice: .full, bridgeDefault: nil)?.choice.value == "m1") // the next stricter tier
-        let untiered = controls([nil]).initialMode(phoneChoice: .full, bridgeDefault: nil) // no such tier: the agent's own, not named
-        #expect(untiered?.choice.value == "m0" && untiered?.send == false)
-        #expect(SessionControls().initialMode(phoneChoice: .ask, bridgeDefault: nil) == nil) // no mode option at all
-        #expect(all.options[0].current?.value == "m0")
+        var all = controls([.ask, .auto, .full])
+        all.startMode = "m2"
+        #expect(all.initialMode(phoneChoice: .ask)?.value == "m0") // the person's own setting wins
+        #expect(all.initialMode(phoneChoice: nil)?.value == "m2") // then what the computer says a new session gets
+        all.startMode = "gone"
+        #expect(all.initialMode(phoneChoice: nil) == nil) // a mode that is not among the choices is never shown
+        all.startMode = nil
+        #expect(all.initialMode(phoneChoice: nil) == nil) // nobody knows: New session says that the agent chooses
+        #expect(controls([.ask, .auto]).initialMode(phoneChoice: .full)?.value == "m1") // the next stricter tier
+        var untiered = controls([nil])
+        untiered.startMode = "m0"
+        #expect(untiered.initialMode(phoneChoice: .full)?.value == "m0") // no such tier: what the computer says
+        #expect(SessionControls().initialMode(phoneChoice: .ask) == nil) // no mode option at all
+        #expect(all.options[0].current?.value == "m0") // the option's own value is not what a new session gets
     }
 
     @Test func settingsDecodeToleratesMissingAndUnknownKeys() throws {
@@ -104,7 +106,7 @@ struct ModelRuleTests {
     }
 
     @Test func everyCallIsListed() {
-        #expect(BridgeCalls.all.count == 35)
-        #expect(Set(BridgeCalls.all.map { String(describing: $0) }).count == 35)
+        #expect(BridgeCalls.all.count == 36)
+        #expect(Set(BridgeCalls.all.map { String(describing: $0) }).count == 36)
     }
 }

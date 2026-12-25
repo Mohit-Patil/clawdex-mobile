@@ -25,8 +25,8 @@ let package = Package(
         .target(name: "ClawdexKit", dependencies: ["ClawdexDomain", "ClawdexText", "ClawdexWire", "ClawdexEngine", "ClawdexDemo"]),
         .testTarget(name: "ClawdexDomainTests", dependencies: ["ClawdexDomain"]),
         .testTarget(name: "ClawdexTextTests", dependencies: ["ClawdexText"]),
-        // Fixtures/ holds the contract's fixture files. Tests read them by path (`Fixtures.frame`); they are not resources.
-        .testTarget(name: "ClawdexWireTests", dependencies: ["ClawdexWire", "ClawdexDomain"], exclude: ["Fixtures"]),
+        // The wire tests read the contract's fixture files from `contracts/v2` at the repository root (`Fixtures.frame`).
+        .testTarget(name: "ClawdexWireTests", dependencies: ["ClawdexWire", "ClawdexDomain"]),
         .testTarget(name: "ClawdexEngineTests", dependencies: ["ClawdexEngine", "ClawdexDomain", "ClawdexText", "ClawdexDemo"]),
         .testTarget(name: "ClawdexDemoTests", dependencies: ["ClawdexDemo", "ClawdexDomain", "ClawdexEngine"]),
         // Named in the Xcode scheme. Keep the name. Tests that need every module: the engine against the wire module.

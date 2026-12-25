@@ -75,9 +75,13 @@ public struct SlashCommand: Hashable, Sendable, Codable, Identifiable {
 public struct SessionControls: Sendable, Codable, Equatable {
     public var options: [SessionOption]
     public var commands: [SlashCommand]
-    public init(options: [SessionOption] = [], commands: [SlashCommand] = []) {
+    /// Only from `LoadControls`: the value of the mode option a new session in that folder gets when the phone names
+    /// none. Nil: nobody knows before the session exists; New session then says that the agent chooses.
+    public var startMode: String?
+    public init(options: [SessionOption] = [], commands: [SlashCommand] = [], startMode: String? = nil) {
         self.options = options
         self.commands = commands
+        self.startMode = startMode
     }
 
     /// The first option of a category.
@@ -98,17 +102,15 @@ public struct SessionControls: Sendable, Codable, Equatable {
         return nil
     }
 
-    /// The mode New session shows as chosen, and whether the phone has to name it when it creates the session.
-    /// Rule, first match wins:
-    /// 1. the person chose a tier on this phone (`phoneChoice`) and `mode(for:)` finds a mode: that mode, named (`send` true);
-    /// 2. the bridge holds a default for this agent (`bridgeDefault`) and it is one of the choices: that one, not named
-    ///    (the bridge applies it by itself);
-    /// 3. the mode option's current value, which is the agent's own default: not named;
-    /// 4. nil: the agent has no mode option.
-    /// The phone therefore never names a mode the person did not choose, and never picks full access by itself.
-    public func initialMode(phoneChoice: AccessTier?, bridgeDefault: String?) -> (choice: OptionChoice, send: Bool)? {
-        if let phoneChoice, let match = mode(for: phoneChoice) { return (match, true) }
-        if let bridgeDefault, let match = option(.mode)?.choices.first(where: { $0.value == bridgeDefault }) { return (match, false) }
-        return option(.mode)?.current.map { ($0, false) }
+    /// The mode New session shows as chosen before the person picks one. Whatever it shows is sent when the session
+    /// is created, so a session starts in the mode the person saw or is not created at all. Rule, first match wins:
+    /// 1. `phoneChoice`: the tier the person set for new sessions on this phone, when `mode(for:)` finds a mode;
+    /// 2. `startMode`: what the computer says a new session in this folder gets, when it is one of the choices;
+    /// 3. nil: nobody knows. New session says "<Agent> chooses the mode when the session starts" and sends no mode.
+    /// The phone never picks full access by itself: only the person's own setting or the computer's answer can name
+    /// it, and it is shown tinted before Send. A mode picked for one session is not remembered for the next.
+    public func initialMode(phoneChoice: AccessTier?) -> OptionChoice? {
+        if let phoneChoice, let match = mode(for: phoneChoice) { return match }
+        return option(.mode)?.choices.first { $0.value == startMode }
     }
 }

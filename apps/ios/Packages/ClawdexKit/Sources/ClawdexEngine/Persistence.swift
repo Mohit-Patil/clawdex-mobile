@@ -16,7 +16,7 @@ public enum Storage {
     // Application Support/Clawdex: what the person would miss. Backed up.
     public static let settings = StoredFile(.support, "settings.json") // AppSettings, cap 16 KiB
     public static let computers = StoredFile(.support, "computers.json") // [Computer], at most 8, cap 64 KiB; no tokens
-    public static let drafts = StoredFile(.support, "drafts.json") // [String: Draft] by "computer/session" or "new", 200 entries, 32 KiB each
+    public static let drafts = StoredFile(.support, "drafts.json") // [String: String] by "computer/session" or "new", 200 entries, 32 KiB each
     public static let outbox = StoredFile(.support, "outbox.json") // [OutboxEntry], at most 50, cap 1 MiB
     public static let prompts = StoredFile(.support, "prompts.json") // [SavedPrompt], at most 200, cap 256 KiB
     public static let importRecord = StoredFile(.support, "import-v1.json") // ImportReport: written once, also keeps what was not used

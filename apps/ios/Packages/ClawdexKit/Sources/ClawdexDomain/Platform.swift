@@ -1,7 +1,7 @@
 import Foundation
 
 // Things only the app target can do (Keychain, notifications, camera, audio, StoreKit). The package sees these protocols;
-// the app implements each in its own small file behind `#if canImport(...)`, with a no-op for the Linux type check.
+// the app implements each in its own small file behind `#if canImport(...)`, with another branch that does nothing where the framework is missing.
 
 /// What the Keychain holds for the app.
 public enum SecretKey: Hashable, Sendable {
@@ -65,7 +65,12 @@ public protocol PushService: Sendable {
     /// Registers with Apple and returns the device token. Throws when the system refuses.
     func deviceToken() async throws -> Data
     /// Taps on notifications and on their actions, including the one that launched the app. Each is delivered once.
+    /// The service keeps what arrives before this stream is read: the tap that launched the app comes before or
+    /// after the first view task, in no fixed order.
     func taps() -> AsyncStream<PushEvent>
+    /// Takes delivered notifications out of Notification Centre: those of these requests, and all of these sessions.
+    /// Called while the app runs, when a request closes and when a session is seen.
+    func removeDelivered(requests: [RequestID], sessions: [SessionID]) async
 }
 
 /// Says whether the phone has any network path, and when that changes.
@@ -124,8 +129,9 @@ public protocol DeviceAuth: Sendable {
     func confirm(reason: String) async -> Bool
 }
 
-/// Progress of updating a bridge that is too old to connect.
-public enum BridgeUpdateStep: Sendable, Equatable { case starting, installing, restarting, done(version: String), failed(String) }
+/// Progress of updating a bridge that is too old to connect. `manual`: this bridge cannot update itself, so the
+/// sheet shows the command to run on the computer.
+public enum BridgeUpdateStep: Sendable, Equatable { case starting, installing, restarting, done(version: String), failed(String), manual }
 
 /// Asks a bridge that is too old for this app to update itself, over the old contract. Implemented in the wire module.
 public protocol LegacyBridgeUpdater: Sendable {
@@ -140,8 +146,9 @@ public protocol PushRelay: Sendable {
 
 /// What a notification says, in the app's terms. Made by the wire module from the notification's payload.
 public struct PushEvent: Sendable, Equatable {
-    /// What the notification is about.
-    public enum Kind: String, Sendable { case approval, question, finished, failed, other }
+    /// What the notification is about. A plan review never has actions: approving a plan starts the whole work, so
+    /// its tap opens the session.
+    public enum Kind: String, Sendable { case approval, planReview, question, finished, failed, other }
     /// What the person did with the notification. `.allow` and `.reject` are its two actions.
     public enum Action: String, Sendable { case open, allow, reject }
     public var kind: Kind

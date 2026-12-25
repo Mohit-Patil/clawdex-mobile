@@ -36,7 +36,7 @@ public struct RGBA: Sendable, Hashable {
 /// Every colour role of the app. Text roles reach 4.5:1 on every surface they are used on; `textFaint` is for graphics only.
 public struct Palette: Sendable, Equatable {
     // Surfaces
-    public var bgScreen, bgGrouped, bgCard, bgRaised, bgSunken, bgSheet, bgSelected: RGBA
+    public var bgScreen, bgCard, bgRaised, bgSunken, bgSheet, bgSelected: RGBA
     public var separator, border, controlOutline, scrim: RGBA
     // Text and action
     public var textPrimary, textSecondary, textMuted, textFaint, accent, prominent, onProminent: RGBA
@@ -53,7 +53,7 @@ public struct Palette: Sendable, Equatable {
         let navy = { (alpha: Double) in RGBA(0x102030, alpha: alpha) }
         var p = dark
             ? Palette(
-                bgScreen: RGBA(0x000000), bgGrouped: RGBA(0x000000), bgCard: RGBA(0x15171C), bgRaised: RGBA(0x1F2228), bgSunken: RGBA(0x0B0C0F),
+                bgScreen: RGBA(0x000000), bgCard: RGBA(0x15171C), bgRaised: RGBA(0x1F2228), bgSunken: RGBA(0x0B0C0F),
                 bgSheet: RGBA(0x111317), bgSelected: RGBA(0x262A31), separator: white(0.09), border: white(0.13), controlOutline: RGBA(0x7A828F),
                 scrim: RGBA(0x000000, alpha: 0.55),
                 textPrimary: RGBA(0xF3F4F8), textSecondary: RGBA(0xC9CFDA), textMuted: RGBA(0x959CA9), textFaint: RGBA(0x666D79), accent: RGBA(0xB5BDCC),
@@ -65,7 +65,7 @@ public struct Palette: Sendable, Equatable {
                 synPlain: RGBA(0xE4E8EF), synComment: RGBA(0x8891A0), synKeyword: RGBA(0xA9B8FF), synString: RGBA(0x8FDCA4), synNumber: RGBA(0xF7D27E),
                 synType: RGBA(0x7FD6E8), synFunction: RGBA(0xF4AE96), synPunct: RGBA(0x959CA9))
             : Palette(
-                bgScreen: RGBA(0xFBFCFE), bgGrouped: RGBA(0xEEF2F6), bgCard: RGBA(0xFFFFFF), bgRaised: RGBA(0xE9EEF4), bgSunken: RGBA(0xF2F5F9),
+                bgScreen: RGBA(0xFBFCFE), bgCard: RGBA(0xFFFFFF), bgRaised: RGBA(0xE9EEF4), bgSunken: RGBA(0xF2F5F9),
                 bgSheet: RGBA(0xF6F8FB), bgSelected: RGBA(0xDDE7F0), separator: navy(0.10), border: navy(0.14), controlOutline: RGBA(0x71829A),
                 scrim: navy(0.28),
                 textPrimary: RGBA(0x102030), textSecondary: RGBA(0x33475E), textMuted: RGBA(0x54667C), textFaint: RGBA(0x7B8BA0), accent: RGBA(0x384F6A),
@@ -120,6 +120,4 @@ public enum Motion {
     public static let troubleDelay = 0.8
     /// An approval card ignores taps for this long after it arrives.
     public static let approvalGuard = 0.4
-    /// The screen takes streamed text at most this often.
-    public static let streamInterval = 1.0 / 30
 }

@@ -17,23 +17,34 @@ public struct AppEnvironment: Sendable {
     public var deviceAuth: (any DeviceAuth)?
     public var updater: (any LegacyBridgeUpdater)?
     /// Reads a QR payload or a `clawdex://` link. The app passes the wire module's `PairingPayload.parse`.
-    public var parsePairing: @Sendable (String) -> PairingOffer?
+    public var parsePairing: @Sendable (String) -> PairingScan?
     public var now: @Sendable () -> Date
     /// For clock times and weekdays in copy. The demo pins it to UTC so screenshots do not depend on the machine.
     public var calendar: Calendar
+    /// True when the phone shows clock times as "9:36 PM". The app reads it from the locale; the demo and tests keep false.
+    public var twelveHourClock = false
+    /// Waits. It may return early when its task is cancelled, so every caller checks `Task.isCancelled` after it.
     public var sleep: @Sendable (_ seconds: Double) async -> Void
+    /// Runs work that must finish after the app left the screen (`AppModel.enteredBackground`). The app wraps it in a
+    /// background-task assertion, so iOS does not suspend the process halfway; the default just runs the work.
+    public var background: @Sendable (_ work: @escaping @Sendable () async -> Void) async -> Void = { await $0() }
     public var newID: @Sendable () -> String
     public var appVersion: String
     /// "iPhone" or "iPad": the name a bridge lists this device under.
     public var deviceName = "iPhone"
-    /// True only in a debug build: the push relay is then told to use Apple's sandbox.
+    /// The id bridges and the push relay know this installation by (`LegacyImport.deviceID`). A request's resolution
+    /// carries the id of the device that answered; rows compare it with this one.
+    public var deviceID = ""
+    /// True when the app is signed for development (the `aps-environment` entitlement of the embedded profile; a build
+    /// without a profile, such as the simulator, counts as development only in a debug build): the push relay is then
+    /// told to use Apple's sandbox.
     public var pushSandbox = false
 
     public init(links: any BridgeLinkFactory, secrets: any SecretStore = MemorySecretStore(), files: any FileStore = MemoryFileStore(),
                 legacy: (any LegacyDataSource)? = nil, push: (any PushService)? = nil, relay: (any PushRelay)? = nil,
                 reachability: (any Reachability)? = nil, recorder: (any VoiceRecorder)? = nil, tips: (any TipStore)? = nil,
                 deviceAuth: (any DeviceAuth)? = nil, updater: (any LegacyBridgeUpdater)? = nil,
-                parsePairing: @escaping @Sendable (String) -> PairingOffer? = { _ in nil }, calendar: Calendar = .current,
+                parsePairing: @escaping @Sendable (String) -> PairingScan? = { _ in nil }, calendar: Calendar = .current,
                 now: @escaping @Sendable () -> Date = { Date() },
                 sleep: @escaping @Sendable (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) },
                 newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }, appVersion: String = "6.0.0") {
@@ -57,7 +68,7 @@ public struct AppEnvironment: Sendable {
     }
 }
 
-/// Secrets in memory, for tests, the demo and the Linux type check.
+/// Secrets in memory, for tests and the demo.
 public final class MemorySecretStore: SecretStore {
     private let values = Mutex<[SecretKey: String]>([:])
     public init() {}
@@ -65,7 +76,7 @@ public final class MemorySecretStore: SecretStore {
     public func write(_ value: String?, for key: SecretKey) throws { values.withLock { $0[key] = value } }
 }
 
-/// Files in memory, for tests, the demo and the Linux type check.
+/// Files in memory, for tests and the demo.
 public final class MemoryFileStore: FileStore {
     private let values = Mutex<[StoredFile: Data]>([:])
     public init() {}

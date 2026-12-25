@@ -31,6 +31,13 @@ enum SheetScenes {
         case .newSessionNeedsSignIn:
             model.settings.value.lastAgent = F.claude
             model.router.present(.newSession(computer: F.studio, cwd: F.harbor, text: "Upgrade the Swift packages."))
+        case .newSessionOffline:
+            // The computer cannot be reached and the agent's options were never loaded: the sheet cannot name the mode.
+            let store = model.computers[0]
+            store.link = .waiting(retryAt: F.now.addingTimeInterval(8), cause: .unreachable)
+            store.savedAt = F.ago(300)
+            store.controlsCache = [:]
+            model.router.present(.newSession(computer: F.studio, cwd: F.atlas, text: "Add a health check endpoint."))
         case .signIn:
             // A sign-in that the phone can finish: the agent gave a page and a code.
             var agents = F.agents

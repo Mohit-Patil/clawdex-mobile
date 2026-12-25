@@ -57,13 +57,43 @@ public enum ComposerRules {
         return String(text[..<start]) + insertion + " "
     }
 
-    /// First match wins: no draft and a turn runs and stopping is allowed -> `.stop`; no draft -> `.disabled`;
-    /// sending not allowed (blocked session) -> `.disabled`; computer not online -> `.queue`; else `.send`.
-    public static func button(hasDraft: Bool, turnRunning: Bool, isOnline: Bool, canSend: Bool, canStop: Bool) -> SendButton {
-        if !hasDraft { return turnRunning && canStop && isOnline ? .stop : .disabled }
+    /// For this long after a send the circle does not turn into Stop, so a double tap on Send never stops the run.
+    public static let stopGuard = 0.6
+
+    /// First match wins: no draft and a turn runs and stopping is allowed -> `.stop`, but `.disabled` while the last
+    /// send is less than `stopGuard` seconds ago (`sinceSend`); no draft -> `.disabled`; sending not allowed (blocked
+    /// session) -> `.disabled`; computer not online -> `.queue`; else `.send`.
+    public static func button(hasDraft: Bool, turnRunning: Bool, isOnline: Bool, canSend: Bool, canStop: Bool, sinceSend: Double? = nil) -> SendButton {
+        if !hasDraft {
+            guard turnRunning, canStop, isOnline else { return .disabled }
+            if let sinceSend, sinceSend < stopGuard { return .disabled }
+            return .stop
+        }
         if !canSend { return .disabled }
         return isOnline ? .send : .queue
     }
+
+    /// What the composer's chip says about the session. Rules: `model` is the model option's current name and `effort`
+    /// the effort option's, both shown only when there is room; `mode` is the mode's name when it is not the agent's
+    /// most careful one (the first choice with access `.ask`; without tiers, the first choice), and always when its
+    /// access is `.full`; `context` is the used share of the context window from `contextWarning` on, else nil.
+    public static func chip(_ head: SessionHead) -> ComposerChip {
+        let controls = head.controls
+        var chip = ComposerChip(model: controls.option(.model)?.current?.name, effort: controls.option(.effort)?.current?.name)
+        if let option = controls.option(.mode), let current = option.current {
+            let careful = option.choices.first { $0.access == .ask } ?? option.choices.first
+            chip.isFullAccess = current.access == .full
+            if current.value != careful?.value || chip.isFullAccess { chip.mode = current.name }
+        }
+        if let usage = head.usage, usage.size > 0 {
+            let share = min(1, Double(usage.used) / Double(usage.size))
+            if share >= contextWarning { chip.context = share }
+        }
+        return chip
+    }
+
+    /// The context ring appears on the chip from this share of the window.
+    public static let contextWarning = 0.8
 
     /// First match wins: a draft while a turn runs -> `.stop` (send queues, this stops); voice offered by the bridge,
     /// the computer online and text size below the accessibility sizes -> `.mic`; else `.none` (at accessibility sizes
@@ -82,10 +112,29 @@ public enum ComposerRules {
         }
     }
 
-    /// "Message Codex"; "Message" when the name is longer than 18 characters.
-    public static func placeholder(agentName: String?) -> String {
+    /// "Message Codex"; "Message" when the name is longer than 18 characters. While a request of the session is open:
+    /// "Answer above, or write what to do next".
+    public static func placeholder(agentName: String?, requestOpen: Bool = false) -> String {
+        if requestOpen { return "Answer above, or write what to do next" }
         guard let agentName, !agentName.isEmpty, agentName.count <= 18 else { return "Message" }
         return "Message \(agentName)"
+    }
+}
+
+/// What the composer's chip shows beside the agent's mark.
+public struct ComposerChip: Equatable, Sendable {
+    /// The model's name as the agent gives it, and the effort. Drawn when the chip has room for them.
+    public var model: String?
+    public var effort: String?
+    /// The mode's name. Set only when the session is not in the agent's most careful mode.
+    public var mode: String?
+    /// The mode gives full access: the chip shows the warning triangle at every width.
+    public var isFullAccess = false
+    /// The used share of the context window, 0.8 to 1. Nil below that: no ring.
+    public var context: Double?
+    public init(model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
     }
 }
 
@@ -176,6 +225,8 @@ public struct DraftAttachment: Sendable, Equatable, Identifiable {
     package var recorder: (any VoiceRecorder)?
     package var now: @Sendable () -> Date = { Date() }
     package var sleep: @Sendable (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// When the outbox last took a message from this composer, for the send button's `stopGuard`.
+    public package(set) var sentAt: Date?
     private var searchTask: Task<Void, Never>?
 
     public init(text: String = "") {

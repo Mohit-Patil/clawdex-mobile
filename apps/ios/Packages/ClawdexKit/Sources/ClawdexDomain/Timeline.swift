@@ -41,9 +41,12 @@ public struct Turn: Sendable, Codable, Equatable, Identifiable {
     public var finalItem: ItemID?
     /// Files changed by the run so far: the union of its edit steps.
     public var files: [FileChange]
+    /// How many steps the run has, as the bridge counted them: its tool items that are not a sub-agent's. Exact once the
+    /// run has ended; while it runs it can lag, so rows show the larger of this and the steps the phone holds.
+    public var steps: Int
 
     public init(id: TurnID, origin: TurnOrigin = .user, state: TurnState, startedAt: Date? = nil, endedAt: Date? = nil, endReason: TurnEndReason? = nil,
-                error: TurnError? = nil, clientMessageID: String? = nil, finalItem: ItemID? = nil, files: [FileChange] = []) {
+                error: TurnError? = nil, clientMessageID: String? = nil, finalItem: ItemID? = nil, files: [FileChange] = [], steps: Int = 0) {
         self.id = id
         self.origin = origin
         self.state = state
@@ -54,6 +57,7 @@ public struct Turn: Sendable, Codable, Equatable, Identifiable {
         self.clientMessageID = clientMessageID
         self.finalItem = finalItem
         self.files = files
+        self.steps = steps
     }
 
     public var isSettled: Bool { state == .completed || state == .interrupted || state == .failed }
@@ -79,13 +83,17 @@ public struct FileChange: Sendable, Codable, Equatable, Identifiable {
     public var deletions: Int
     /// The patch was above the bridge's limit and is cut.
     public var tooLarge: Bool
-    public init(path: String, oldPath: String? = nil, change: FileChangeKind = .modify, additions: Int = 0, deletions: Int = 0, tooLarge: Bool = false) {
+    /// The agent sent no patch for this file: the counts are 0 and there is nothing to read. The row says "No diff".
+    public var noDiff: Bool
+    public init(path: String, oldPath: String? = nil, change: FileChangeKind = .modify, additions: Int = 0, deletions: Int = 0, tooLarge: Bool = false,
+                noDiff: Bool = false) {
         self.path = path
         self.oldPath = oldPath
         self.change = change
         self.additions = additions
         self.deletions = deletions
         self.tooLarge = tooLarge
+        self.noDiff = noDiff
     }
 }
 
@@ -186,7 +194,7 @@ public struct Plan: Sendable, Codable, Equatable {
         self.markdown = markdown
     }
 
-    /// What the task chip says: "Step 4 of 5" and the step's text. Rule: the first entry in progress; without one, the
+    /// What the task chip says: "Task 4 of 5" and the task's text. Rule: the first entry in progress; without one, the
     /// last finished entry; nil for a plan without entries or with nothing started.
     public var current: (number: Int, total: Int, text: String)? {
         if let index = entries.firstIndex(where: { $0.state == .inProgress }) { return (index + 1, entries.count, entries[index].text) }
@@ -278,10 +286,14 @@ public enum ItemContent: Sendable, Codable, Equatable {
     case unknown
 }
 
-/// One entry of a session's timeline. Replaced whole by id and keeps its place; a new item goes to the end.
+/// One entry of a session's timeline. Replaced whole by id; its place is its `seq`.
 /// Text and output grow through `FeedEvent.textDelta` until the next whole item replaces them.
 public struct Item: Sendable, Codable, Equatable, Identifiable {
     public var id: ItemID
+    /// Position in the session's timeline, from the bridge. Items are drawn in rising order. It never changes, and a
+    /// new item gets a higher value than every item the session holds. Values are not dense. Items made on the phone
+    /// (tests, the demo) may all carry 0: they then keep the order they arrived in.
+    public var seq: Int
     public var turnID: TurnID?
     public var status: ItemStatus
     /// Arrival time at the bridge. Missing for some history read from the agent.
@@ -292,38 +304,48 @@ public struct Item: Sendable, Codable, Equatable, Identifiable {
     public var text: String
     /// True when the bridge cut `text` (above 64 KiB). The rest is read with `LoadBody(.text)`.
     public var isTruncated: Bool
+    /// The whole text's length in UTF-8 bytes; larger than `text` when `isTruncated`. 0: not known.
+    public var textBytes: Int
     /// Set on items made by a sub-agent: the `.tool` item of kind `.agent` that stands for it. Such items are not rows of their own.
     public var parent: ItemID?
     public var content: ItemContent
 
-    public init(id: ItemID, turnID: TurnID? = nil, status: ItemStatus = .done, at: Date? = nil, title: String = "", text: String = "",
-                isTruncated: Bool = false, parent: ItemID? = nil, content: ItemContent) {
+    public init(id: ItemID, seq: Int = 0, turnID: TurnID? = nil, status: ItemStatus = .done, at: Date? = nil, title: String = "", text: String = "",
+                isTruncated: Bool = false, textBytes: Int = 0, parent: ItemID? = nil, content: ItemContent) {
         self.id = id
+        self.seq = seq
         self.turnID = turnID
         self.status = status
         self.at = at
         self.title = title
         self.text = text
         self.isTruncated = isTruncated
+        self.textBytes = textBytes
         self.parent = parent
         self.content = content
     }
 }
 
-/// A message waiting on the bridge for the running turn to end.
+/// A message waiting on the bridge for the running turn to end. It cannot be changed in place: Edit removes it
+/// (`EditQueue(.remove)`) and puts its text back into the composer.
 public struct QueueItem: Sendable, Codable, Equatable, Identifiable {
     public var id: QueueItemID
     /// The id the turn will have when the message starts one.
     public var turnID: TurnID?
     public var clientMessageID: String?
     public var text: String
+    /// The bridge shows at most 4 KiB of a queued message. True: `text` is cut. Only the phone that sent the message
+    /// holds all of it (its outbox entry), so no other device offers Edit for it.
+    public var isTruncated: Bool
     public var attachments: [Attachment]
     public var createdAt: Date
-    public init(id: QueueItemID, turnID: TurnID? = nil, clientMessageID: String? = nil, text: String, attachments: [Attachment] = [], createdAt: Date) {
+    public init(id: QueueItemID, turnID: TurnID? = nil, clientMessageID: String? = nil, text: String, isTruncated: Bool = false,
+                attachments: [Attachment] = [], createdAt: Date) {
         self.id = id
         self.turnID = turnID
         self.clientMessageID = clientMessageID
         self.text = text
+        self.isTruncated = isTruncated
         self.attachments = attachments
         self.createdAt = createdAt
     }

@@ -6,7 +6,7 @@ import Foundation
 /// The CI screenshots, the UI tests and the people building screens all use these. The list is fixed; a new state is a new case.
 public enum DemoScene: String, CaseIterable, Sendable {
     // Home
-    case home, homeEmpty, homeOffline, homeNoResults, archived, firstRun, imported
+    case home, homeEmpty, homeOffline, homeNeedsUpdate, homeNoResults, archived, firstRun, imported
     // Thread
     case threadRunning, threadDone, threadFailed, threadOffline, threadLong, threadElsewhere, threadLoading, threadQueued, threadStreaming
     // Requests
@@ -14,7 +14,7 @@ public enum DemoScene: String, CaseIterable, Sendable {
     // Changes. `changesLarge` is a probe, not a screenshot: one open file with as many changed lines as the view ever draws.
     case changes, changesEmpty, commit, branches, changesLarge
     // Sheets
-    case options, newSession, newSessionNeedsSignIn, signIn, plan, stepDetail, preview
+    case options, newSession, newSessionNeedsSignIn, newSessionOffline, signIn, plan, stepDetail, preview
     // Computers
     case computers, computer, computerNeedsUpdate, bridgeUpdate, pairingOffer, pairingFailed, pairingManual
     // Settings
@@ -24,11 +24,11 @@ public enum DemoScene: String, CaseIterable, Sendable {
     @MainActor public func model() -> AppModel {
         let model = DemoFixtures.baseModel()
         switch self {
-        case .home, .homeEmpty, .homeOffline, .homeNoResults, .archived, .firstRun, .imported: HomeScenes.apply(self, to: model)
+        case .home, .homeEmpty, .homeOffline, .homeNeedsUpdate, .homeNoResults, .archived, .firstRun, .imported: HomeScenes.apply(self, to: model)
         case .threadRunning, .threadDone, .threadFailed, .threadOffline, .threadLong, .threadElsewhere, .threadLoading, .threadQueued, .threadStreaming: ThreadScenes.apply(self, to: model)
         case .approvalCommand, .approvalEdit, .planReview, .question: RequestScenes.apply(self, to: model)
         case .changes, .changesEmpty, .commit, .branches, .changesLarge: ChangesScenes.apply(self, to: model)
-        case .options, .newSession, .newSessionNeedsSignIn, .signIn, .plan, .stepDetail, .preview: SheetScenes.apply(self, to: model)
+        case .options, .newSession, .newSessionNeedsSignIn, .newSessionOffline, .signIn, .plan, .stepDetail, .preview: SheetScenes.apply(self, to: model)
         case .computers, .computer, .computerNeedsUpdate, .bridgeUpdate, .pairingOffer, .pairingFailed, .pairingManual: ComputerScenes.apply(self, to: model)
         case .settings, .prompts, .tipJar: SettingsScenes.apply(self, to: model)
         }

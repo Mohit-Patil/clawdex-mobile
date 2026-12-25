@@ -109,11 +109,14 @@ public struct Agent: Sendable, Codable, Equatable, Identifiable {
     /// The mode the bridge gives new sessions of this agent when the phone names none. Nil: the agent's own default.
     public var defaultModeID: String?
     public var quota: [AgentQuota]
+    /// False until this bridge instance has read the agent's session list. Until then the index lacks this agent's
+    /// sessions, and that says nothing about whether they exist.
+    public var isListed: Bool
 
     public init(id: AgentID, name: String, iconKey: String = "generic", state: AgentState = .ready, problem: AgentProblem? = nil, version: String? = nil,
                 isExperimental: Bool = false, auth: AuthState = .signedIn, account: String? = nil, signInMethods: [SignInMethod] = [],
                 canSteer: Bool = false, canFork: Bool = false, canAttachImages: Bool = true, canSignOut: Bool = false,
-                canDelete: Bool = true, defaultModeID: String? = nil, quota: [AgentQuota] = []) {
+                canDelete: Bool = true, defaultModeID: String? = nil, quota: [AgentQuota] = [], isListed: Bool = true) {
         self.id = id
         self.name = name
         self.iconKey = iconKey
@@ -131,10 +134,14 @@ public struct Agent: Sendable, Codable, Equatable, Identifiable {
         self.canDelete = canDelete
         self.defaultModeID = defaultModeID
         self.quota = quota
+        self.isListed = isListed
     }
 
     /// Offered in New session. Rule: `ready`, `stopped` or `starting`.
     public var isUsable: Bool { state == .ready || state == .stopped || state == .starting }
+    /// The bridge is still reading this agent's sessions: an empty index then means "loading", not "no sessions".
+    /// Rule: not listed yet, and the agent can be asked (`isUsable`, or still `checking`).
+    public var isListing: Bool { !isListed && (isUsable || state == .checking) }
 
     public var badge: AgentBadge { AgentBadge(iconKey: iconKey, name: name) }
 }

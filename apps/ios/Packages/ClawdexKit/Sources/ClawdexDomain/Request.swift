@@ -141,10 +141,13 @@ public struct Request: Sendable, Codable, Equatable, Identifiable {
     public var createdAt: Date
     public var resolvedAt: Date?
     public var resolution: RequestResolution?
+    /// For a question: true when declining it ends the run, false when the agent goes on without the answer, nil when
+    /// the bridge does not know. The card's last button follows it (`RequestRules.decline`).
+    public var declineEndsTurn: Bool?
 
     public init(id: RequestID, sessionID: SessionID? = nil, agentID: AgentID, turnID: TurnID? = nil, aboutItem: ItemID? = nil, title: String,
                 body: RequestBody, state: RequestState = .open, createdAt: Date, resolvedAt: Date? = nil,
-                resolution: RequestResolution? = nil) {
+                resolution: RequestResolution? = nil, declineEndsTurn: Bool? = nil) {
         self.id = id
         self.sessionID = sessionID
         self.agentID = agentID
@@ -156,6 +159,7 @@ public struct Request: Sendable, Codable, Equatable, Identifiable {
         self.createdAt = createdAt
         self.resolvedAt = resolvedAt
         self.resolution = resolution
+        self.declineEndsTurn = declineEndsTurn
     }
 
     public var isQuestion: Bool { if case .question = body { true } else { false } }
@@ -174,8 +178,8 @@ public enum RequestChoice: Sendable, Codable, Equatable {
     case option(id: String)
     /// Field id to value.
     case answers([String: AnswerValue])
-    /// A question the person will not answer. The agent is told so.
+    /// A question the person will not answer. The agent is told so; `Request.declineEndsTurn` says what it does then.
     case decline
-    /// Dismisses a question or a sign-in.
+    /// Dismisses a sign-in.
     case cancel
 }

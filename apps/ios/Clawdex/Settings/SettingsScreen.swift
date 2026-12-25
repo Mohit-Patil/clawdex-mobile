@@ -16,8 +16,9 @@ struct SettingsScreen: View {
             }
             Button("Saved prompts") { model.router.settingsPath = [.prompts] }
         }
+        .cxScreenList()
         .accessibilityIdentifier(AccessID.settingsList)
-        .toolbar { RootTitle(title: "Settings") }
+        .rootHeader("Settings")
         .dockBar()
     }
 }
@@ -35,20 +36,6 @@ struct AllowNotificationsSheet: View {
         }
         .buttonStyle(CxButtonStyle())
         .padding()
-    }
-}
-
-/// Saved prompts: list, add, edit, delete, reorder. With `insertInto`, a tap puts the prompt into that session's composer.
-/// UI spec: 6.15 Saved prompts.
-struct PromptsScreen: View {
-    let insertInto: SessionRef?
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        List(model.prompts.prompts) { prompt in Text(prompt.title) }
-            .accessibilityIdentifier(AccessID.promptsList)
-            .navigationTitle("Saved prompts")
-            .toolbarTitleDisplayMode(.inline)
     }
 }
 

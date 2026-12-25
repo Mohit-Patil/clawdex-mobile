@@ -25,31 +25,26 @@ struct ApprovalCard: View {
             }
         }
         .padding(Space.x14)
-        .background(cx.bgCard, in: .rect(cornerRadius: Radius.ask))
-        .overlay(RoundedRectangle(cornerRadius: Radius.ask, style: .continuous).stroke(cx.border, lineWidth: 0.5))
+        .cxCard()
         .accessibilityElement(children: .contain) // or the card's identifier would replace those of its buttons
         .accessibilityIdentifier(AccessID.approvalCard)
     }
 }
 
-/// The question card. It takes the composer's place, because the answer is the next message. UI spec: 5.11 and 6.3.
-struct QuestionCard: View {
-    let request: Request
-    let position: Int
-    let total: Int
-    let feed: SessionFeed
-    @Environment(\.cx) private var cx
+/// Content at its own height up to `limit`; what is taller scrolls inside. A request card uses it so that the
+/// thread never disappears behind the card (UI spec 5.11, "Height").
+struct CappedScroll<Content: View>: View {
+    /// Nil until the thread has measured its room: the content then keeps its own height.
+    let limit: CGFloat?
+    @ViewBuilder var content: Content
+    @State private var natural: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.x10) {
-            Label("QUESTION", systemImage: "questionmark.bubble.fill").font(CxFont.micro).foregroundStyle(cx.attention)
-            Text(request.title).font(CxFont.headline).foregroundStyle(cx.textPrimary)
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Space.x14)
-        .background(cx.bgCard, in: .rect(cornerRadius: Radius.ask))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AccessID.questionCard)
+        .frame(height: limit.map { min(natural, $0) } ?? natural)
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 

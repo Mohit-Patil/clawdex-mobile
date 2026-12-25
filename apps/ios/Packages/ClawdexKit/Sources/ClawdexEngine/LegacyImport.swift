@@ -97,12 +97,17 @@ public enum LegacyImport {
     public static let pushFile = "clawdex-push-settings.json"
     public static let reviewFile = "clawdex-store-review.json"
     public static let newChatDraftKey = "__new_chat__"
+    /// First run's extra line after an import that found the old app's settings but no pairing it could read.
+    public static let lostPairingNote = "If you had paired a computer before: its saved pairing could not be read. Pair it again."
 
     /// The id this installation is known by to bridges and to the push relay. Rule: the id stored under `SecretKey.deviceID`;
     /// else the old app's installation id in lower case, so a push token the relay already holds stays valid; else a new id.
-    /// The result is stored. Called once at launch, before any link is made.
+    /// The result is stored. When the Keychain cannot be read right now, a new id is used for this launch only and
+    /// nothing is written, so the stored id is still there next time. Called once at launch, before any link is made.
     public static func deviceID(secrets: any SecretStore, legacy: (any LegacyDataSource)?, newID: () -> String) -> String {
-        if let stored = try? secrets.read(.deviceID), !stored.isEmpty { return stored }
+        let stored: String?
+        do { stored = try secrets.read(.deviceID) } catch { return newID() }
+        if let stored, !stored.isEmpty { return stored }
         let id = legacy?.installationID()?.lowercased() ?? newID()
         try? secrets.write(id, for: .deviceID)
         return id
@@ -124,7 +129,7 @@ public enum LegacyImport {
             settings(from: data, into: &snapshot)
             found = true
         }
-        // Seam body: the engine piece reads the other files (prompts, favourites, pinned chats, drafts, push, review)
+        // Seam body. The import piece reads the other files (prompts, favourites, pinned chats, drafts, push, review)
         // with the same tolerance. Their shapes are in the design document (update from Expo).
         return found ? snapshot : nil
     }
@@ -158,6 +163,9 @@ public enum LegacyImport {
 
     /// Turns a snapshot into what to store. Rules:
     /// - one computer per profile, the active one first, at most 8; computer ids are `newID()`; the endpoint id is "e1";
+    ///   profiles with the same address and the same pairing key are one computer (the old app made such doubles
+    ///   easily): the first in that order stays. Doubles with different addresses are merged after their first
+    ///   handshake, when both report the same bridge id (`AppModel.mergeComputers`);
     /// - `approval == .normal` -> `newSessionAccess = .ask` (the person chose to be asked); `.yolo` -> nil, and the report
     ///   asks the one question on the Import screen, which nothing answers for the person (`AppModel.finishImport`);
     /// - `showToolCalls == false` -> steps stay folded (the default); appearance is copied when known;
@@ -171,6 +179,8 @@ public enum LegacyImport {
         if let active = snapshot.activeProfileID, let index = ordered.firstIndex(where: { $0.id == active }) { ordered.insert(ordered.remove(at: index), at: 0) }
         var computers: [Computer] = []
         var tokens: [ComputerID: String] = [:]
+        var seen = Set<String>()
+        ordered = ordered.filter { seen.insert("\($0.url.absoluteString.lowercased())\n\($0.token)").inserted }
         for profile in ordered.prefix(PairingRules.maxComputers) {
             let id = ComputerID(newID())
             let endpoint = Endpoint(id: "e1", url: profile.url, network: PairingOffer.network(ofHost: profile.url.host ?? ""))
@@ -203,7 +213,8 @@ public enum LegacyImport {
         return ImportPlan(computers: computers, tokens: tokens, settings: settings, prompts: prompts, drafts: drafts, pins: pins, report: report)
     }
 
-    /// Same rule as the by-hand form: add `http://` when there is no scheme, keep scheme, host and port only.
+    /// Same rule as the by-hand form (`PairingPayload.address`): add `http://` when there is no scheme; keep scheme, host, port and
+    /// a path, which is a prefix (a reverse proxy), without the slashes at its end.
     static func normalised(_ address: String) -> URL? {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -211,7 +222,7 @@ public enum LegacyImport {
         guard var parts = URLComponents(string: text), let scheme = parts.scheme?.lowercased(), ["http", "https", "ws", "wss"].contains(scheme),
               let host = parts.host, !host.isEmpty else { return nil }
         parts.scheme = scheme
-        parts.path = ""
+        while parts.path.hasSuffix("/") { parts.path.removeLast() }
         parts.query = nil
         parts.fragment = nil
         return parts.url

@@ -13,6 +13,29 @@ public enum LaunchState: Sendable, Equatable {
     case ready
 }
 
+/// The scene's phase, as the app passes it on.
+public enum AppPhase: Sendable, Equatable { case active, inactive, background }
+
+/// An answer chosen on a notification ("Allow once", "Reject") that has not reached the computer yet.
+public struct PushAnswer: Sendable, Equatable {
+    public enum State: Sendable, Equatable {
+        /// Waiting for the computer: the thread shows the ring and "Allowing once… waiting for studio-mac".
+        case waiting
+        /// It was not sent. The card, when it is there, shows this sentence above its choices.
+        case failed(String)
+    }
+    public var ref: SessionRef
+    public var request: RequestID
+    public var allow: Bool
+    public var state: State
+    public init(ref: SessionRef, request: RequestID, allow: Bool, state: State = .waiting) {
+        self.ref = ref
+        self.request = request
+        self.allow = allow
+        self.state = state
+    }
+}
+
 /// A short message above the composer or at the top of home: "Back online · 1 queued message sent."
 public struct AppBanner: Sendable, Equatable {
     public var title: String
@@ -52,6 +75,9 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     public package(set) var phoneOnline = true
     /// Sample sessions are shown: the "Sample" pill sits beside the title.
     public package(set) var isSample = false
+    /// The old app's settings were found at launch but none of its pairings could be read: First run shows
+    /// `LegacyImport.lostPairingNote` above its actions. Set by `start()`; pairing a computer clears it.
+    public package(set) var lostPairing = false
     public package(set) var pushAuthorization = PushAuthorization.notDetermined
     public package(set) var banner: AppBanner?
     /// What the tip jar offers. Empty until `loadTips()` answered, and when the store has none.
@@ -60,7 +86,28 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     public package(set) var archived: [ArchivedRow]?
     /// True when the rating prompt should be shown now (`ReviewRules.isDue`). The view asks the system and calls `reviewAsked()`.
     public package(set) var reviewDue = false
+    /// Set while an answer from a notification is on its way or could not be sent. Cleared when the request closes or
+    /// the person answers on the card.
+    public package(set) var pushAnswer: PushAnswer?
     package var changesStores: [String: ChangesStore] = [:]
+    /// The timers of `saveSoon`, one per file.
+    @ObservationIgnored package var saveTimers: [StoredFile: Task<Void, Never>] = [:]
+    /// The sessions `drain` has a call in flight for: one call per session at a time.
+    @ObservationIgnored package var draining: Set<SessionRef> = []
+    /// The last scene phase still being handled; the next one waits for it.
+    @ObservationIgnored package var phaseWork: Task<Void, Never>?
+    /// The state of this model's extension files. Each struct is declared in its file (`OutboxDrain.swift`,
+    /// `AppLaunch.swift`, `AppLife.swift`, `AppImport.swift`, `AppComputers.swift`, `AppPush.swift`,
+    /// `AppSessions.swift`, `ChangesActions.swift`), which alone adds fields to it, so a file never needs a new
+    /// stored property here.
+    @ObservationIgnored var drainWork = DrainWork()
+    @ObservationIgnored var launchWork = LaunchWork()
+    @ObservationIgnored var lifeWork = LifeWork()
+    @ObservationIgnored var importWork = ImportWork()
+    @ObservationIgnored var computersWork = ComputersWork()
+    @ObservationIgnored var pushWork = PushWork()
+    @ObservationIgnored var sessionsWork = SessionsWork()
+    @ObservationIgnored var changesWork = ChangesWork()
     /// Demo only: something that keeps happening after launch (text that streams). Set by a demo scene.
     package var demoScript: (@MainActor () async -> Void)?
 
@@ -99,16 +146,48 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         for store in computers { for feed in store.feeds.values { feed.rederive() } }
     }
 
-    /// Marks one of the phone's own files as changed. It is written 500 ms after the last change, and at once when the
-    /// app leaves the front (`enteredBackground`). Format and caps: design 7.
-    package func saveSoon(_ file: StoredFile) {
-        // Seam body. The app model piece implements it.
+    /// "Start" on a first message that waits for the person because the phone could not show how its session starts
+    /// (`Outbox.start` answered `.ask`). Rule: the plan counts as shown from now on (`modeShown`), the entry waits
+    /// again, and the next drain creates the session with the plan's options.
+    public func startHeld(_ id: String) {
+        guard let index = outbox.entries.firstIndex(where: { $0.id == id }), outbox.entries[index].create != nil else { return }
+        outbox.entries[index].create?.modeShown = true
+        outbox.retry(id)
     }
 
-    /// Sends what `Outbox.ready` names: per entry the uploads, then `CreateSession` or `SendMessage`, then what the
-    /// receipt or the failure says (design 6.4). One call per session at a time; safe to call at any moment.
-    package func drain() {
-        // Seam body. The app model piece implements it.
+    /// "Edit" on a message the bridge holds in its queue. A queued message cannot be changed in place, so it is taken
+    /// out of the queue and written again. Rule: `EditQueue(.remove)` first; only when that call removed the message
+    /// does it come back: through `editWaiting` when it also waits in this phone's outbox (its files come back with
+    /// it), else its text goes into the composer in front of what is there. When the message had already left the
+    /// queue nothing changes. Returns the sentence to show when nothing came back.
+    @discardableResult public func editQueued(_ item: QueueItemID, in ref: SessionRef) async -> String? {
+        guard let store = computer(ref.computer), let feed = feed(ref), let queued = feed.head.queue.first(where: { $0.id == item }) else { return nil }
+        do {
+            guard try await store.call(EditQueue(session: ref.session, edit: .remove(item))).removed else { return "This message has already started." }
+        } catch {
+            return Wording.failure(error as? BridgeError ?? BridgeError(.other), computer: store.computer.name).text
+        }
+        if let id = queued.clientMessageID, outbox.entries.contains(where: { $0.id == id }) {
+            await editWaiting(id)
+        } else {
+            let rest = feed.composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            feed.composer.restore(text: rest.isEmpty ? queued.text : queued.text + "\n\n" + rest, attachments: feed.composer.attachments)
+        }
+        return nil
+    }
+
+    /// "Trust folder" after `.folderUntrusted`: records the trust on the computer, then repeats what was refused.
+    /// `retry` is that repeat: the outbox entry waits again, the feed opens again, or New session reads the agent's
+    /// settings again. Returns the sentence to show when the trust could not be recorded.
+    @discardableResult public func trustFolder(agent: AgentID, cwd: String, on computer: ComputerID, then retry: @MainActor () async -> Void) async -> String? {
+        guard let store = self.computer(computer) else { return "This computer is no longer paired." }
+        do {
+            _ = try await store.call(TrustFolder(agent: agent, cwd: cwd))
+        } catch {
+            return Wording.failure(error as? BridgeError ?? BridgeError(.other), agent: store.agent(agent)?.name ?? "The agent", computer: store.computer.name).text
+        }
+        await retry()
+        return nil
     }
 
     /// "Edit" on a bubble that waits on this phone or failed. The message leaves the outbox and goes back to where it
@@ -152,9 +231,26 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     package func makeStore(_ computer: Computer) -> ComputerStore {
         let store = ComputerStore(computer)
         store.env = env
-        store.onChange = { [weak self] in self?.refreshHome() }
+        store.onChange = { [weak self, weak store] in
+            guard let self, let store else { return }
+            self.refreshHome()
+            self.settle(store)
+            self.drain()
+        }
+        store.onHello = { [weak self, weak store] hello in
+            guard let self, let store else { return }
+            self.afterHandshake(store, hello)
+        }
+        store.onClosed = { [weak self] requests, sessions in self?.clearDelivered(requests: requests, sessions: sessions) }
         store.onFeedCreated = { [weak self] feed in self?.wire(feed) }
         return store
+    }
+
+    /// A request closed or a session was seen: their notifications leave Notification Centre, so nobody answers
+    /// from a notification what is already answered.
+    package func clearDelivered(requests: [RequestID], sessions: [SessionID]) {
+        guard let push = env.push, !(requests.isEmpty && sessions.isEmpty) else { return }
+        Task { await push.removeDelivered(requests: requests, sessions: sessions) }
     }
 
     /// Gives a new feed what is this phone's own: its draft, saving the draft as the person types, and the outbox.
@@ -168,6 +264,7 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
             return await self.enqueue(text: text, attachments: attachments, intent: intent, to: ref)
         }
         feed.waiting = { [weak self] in self?.outbox.waiting(for: ref) ?? [] }
+        feed.runEnded = { [weak self] failed in self?.runEndedOnScreen(failed: failed) }
         feed.settings = { [weak self] in self?.settings.value ?? AppSettings() }
     }
 
@@ -196,6 +293,27 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     /// The feed of a session, made on first use. Nil when the computer or the session is unknown.
     public func feed(_ ref: SessionRef) -> SessionFeed? { computer(ref.computer)?.feed(ref.session) }
 
+    /// The button of a home notice, and of home's state for a computer that cannot be reached. Rule, by the action
+    /// `Wording.link` gives the notice's failure: Retry connects now; Pair again opens pairing; Update bridge opens
+    /// that computer's update sheet; every other action opens the computer's page, which holds the rest (the command
+    /// to copy, the App Store button, the checks).
+    public func act(on notice: HomeNotice) {
+        switch Wording.link(notice.failure, computer: notice.computerName).action {
+        case .retry: computer(notice.id)?.retryNow()
+        case .pairAgain: router.present(.pairing(.scan))
+        case .updateBridge: router.present(.bridgeUpdate(notice.id))
+        default:
+            router.tab = .computers
+            router.computersPath = [.computer(notice.id)]
+        }
+    }
+
+    /// A tap on a tab: in the dock, in the sidebar's foot bar, or its shortcut. With exactly one computer paired the
+    /// Computers tab opens on that computer (`Router.select`).
+    public func select(_ tab: RootTab) {
+        router.select(tab, onlyComputer: computers.count == 1 ? computers.first?.id : nil)
+    }
+
     /// The Changes store of a session and scope, made on first use.
     public func changes(_ ref: SessionRef, scope: ChangeScope) -> ChangesStore {
         let key = "\(ref)#\(scope)"
@@ -213,58 +331,38 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         return store
     }
 
-    /// Reads storage, imports the old app's data on the first launch, then connects every computer.
-    public func start() async {
-        // Seam body. The engine piece implements the launch table of the design document.
-        launch = computers.isEmpty ? .firstRun : .ready
-        refreshHome()
-    }
-
     /// Runs the demo scene's script, if it has one. The app calls it once after launch; it does nothing in a real launch.
     public func runDemoScript() async { await demoScript?() }
 
-    /// The scene became active: reconnect at once, send presence, flush the outbox, refresh the push registration.
-    public func becameActive() async {}
-
-    /// The scene went to the background: save everything now; links close 30 s later.
-    public func enteredBackground() async {}
-
-    /// A new pairing attempt. The flow adds the computer when the handshake passes.
-    public func pairing() -> PairingFlow {
-        let flow = PairingFlow()
-        flow.parse = env.parsePairing
-        return flow
-    }
-
-    /// Removes a computer, its token, its caches, its drafts and its waiting messages. Nothing changes on the computer.
-    public func forget(_ id: ComputerID) async {
-        computers.removeAll { $0.id == id }
-        refreshHome()
+    /// The one way scene phases reach the model. Phases are handled one after the other, in the order they arrive, so
+    /// a short trip to the background can never close the links after the return.
+    public func phaseChanged(_ phase: AppPhase) {
+        let previous = phaseWork
+        phaseWork = Task { [weak self] in
+            await previous?.value
+            switch phase {
+            case .active: await self?.becameActive()
+            case .background: await self?.enteredBackground()
+            case .inactive: break
+            }
+        }
     }
 
     /// Renames a computer on this phone only. An empty name is ignored.
     public func rename(_ id: ComputerID, to name: String) {
         guard let store = computer(id), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         store.computer.name = name.trimmingCharacters(in: .whitespaces)
+        saveSoon(Storage.computers)
         refreshHome()
     }
 
-    /// Creates a session with its first message and opens it. Works offline: the row shows Queued and the session
-    /// starts when the computer is back. Returns nil with `banner` set when it cannot even be queued.
-    public func startSession(on computer: ComputerID, plan: NewSessionPlan, text: String, attachments: [DraftAttachment] = []) async -> SessionRef? { nil }
-
-    /// A notification was tapped: open its session with the card in view. Unknown session: open Sessions.
-    /// With `push.action` allow or reject: also answer the request with the option id the notification carried, once the
-    /// computer is connected; when that fails the card stays open and says why.
-    public func open(_ push: PushEvent) async {}
-
     /// A `clawdex://` link was opened: a pairing link presents the pairing card; anything else is ignored.
     public func open(_ url: URL) {
-        guard let offer = env.parsePairing(url.absoluteString) else { return }
-        router.present(.pairing(.offer(offer)))
+        guard case .offer(let offer)? = env.parsePairing(url.absoluteString) else { return }
+        router.show(.pairing(.offer(offer)))
     }
 
-    /// Reads the tip jar's products into `tips`. Without a store (demo, Linux) `tips` stays as it is.
+    /// Reads the tip jar's products into `tips`. Without a store (the demo) `tips` stays as it is.
     public func loadTips() async {
         guard let store = env.tips else { return }
         tips = await store.products()
@@ -273,17 +371,25 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     /// Buys one tip. Without a store the outcome is a failure with its sentence.
     public func buyTip(_ id: String) async -> TipOutcome { await env.tips?.buy(id) ?? .failed("Purchases are not available.") }
 
+    /// A run ended in the thread on screen. `reviewDue` turns true when `ReviewRules.isDue` says so.
+    package func runEndedOnScreen(failed: Bool) {
+        guard !failed, ReviewRules.isDue(foregroundSeconds: settings.value.foregroundSeconds, askedAt: settings.value.reviewAskedAt,
+                                         runFinishedOnScreen: true) else { return }
+        reviewDue = true
+    }
+
     /// The system was asked for a rating: records the date, so it is never asked again.
     public func reviewAsked() {
         reviewDue = false
         settings.value.reviewAskedAt = env.now()
     }
 
-    /// Reads the archived sessions of every computer that is online into `archived`.
-    public func loadArchived() async {}
-
-    /// "Look around with sample sessions".
-    public func useSamples() {}
+    /// "Mark all as seen" in home's filter menu: every Done and Failed row becomes quiet, on every computer that is online.
+    public func markAllSeen() async {
+        for store in computers where store.isOnline {
+            await store.markSeen(store.sessions.filter { $0.unread && ($0.phase == .idle || $0.phase == .failed) }.map(\.id))
+        }
+    }
 
     /// The Import screen's "Continue". When the report asks the approvals question (`needsAccessChoice`), `access` must be
     /// the person's answer (`.ask`, `.auto` or `.full`): without one the call does nothing and the screen stays.
@@ -295,9 +401,6 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         launch = computers.isEmpty ? .firstRun : .ready
     }
 
-    /// Asks for notification permission (once, after the first message was sent) and registers with every computer.
-    public func enableNotifications() async {}
-
     /// Plain text for "Copy diagnostics": app version, iOS version, and per computer the bridge version, link state and
     /// last failure. Never a token, a path or a message.
     public func diagnostics() -> String {
@@ -307,19 +410,22 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     /// Rebuilds the home list's inputs from the computers and the outbox. Called by the engine after every index change.
     package func refreshHome() {
         home.sources = computers.map { store in
-            HomeSource(computer: store.computer, isOnline: store.isOnline, savedAt: store.savedAt, agents: store.agents,
+            HomeSource(computer: store.computer, isOnline: store.rowsAreCurrent, savedAt: store.savedAt, agents: store.agents,
                        sessions: store.pending + store.sessions, waitingOnPhone: outbox.counts(for: store.id), openRequests: store.openRequests,
-                       pinned: pins.sessions(of: store.id))
+                       pinned: pins.sessions(of: store.id),
+                       isConnecting: store.link == .connecting(attempt: 1) || (store.isOnline && store.agents.contains(where: \.isListing)))
+                .with(unconfirmed: store.unconfirmed)
         }
         home.notices = computers.compactMap { store in
-            let kind: HomeNotice.Kind? = switch store.link {
-            case .blocked(.unauthorized), .blocked(.bridgeHasNoToken): .pairAgain
-            case .blocked(.bridgeTooOld): .needsUpdate
-            case .waiting(_, .phoneOffline): .phoneOffline
-            case .waiting, .blocked: .offline(savedAt: store.savedAt)
-            case .idle, .connecting, .online: nil
+            let saved = store.sessions.isEmpty ? nil : store.savedAt
+            switch store.link {
+            case .waiting(let retryAt, let cause):
+                return HomeNotice(id: store.id, computerName: store.computer.name, failure: cause, savedAt: saved, retryAt: retryAt == .distantFuture ? nil : retryAt)
+            case .blocked(let cause):
+                return HomeNotice(id: store.id, computerName: store.computer.name, failure: cause, savedAt: saved)
+            case .idle, .connecting, .online:
+                return nil
             }
-            return kind.map { HomeNotice(id: store.id, computerName: store.computer.name, kind: $0) }
         }
         home.computerTrouble = !home.notices.isEmpty || computers.contains { store in
             store.agents.contains { $0.problem != nil }

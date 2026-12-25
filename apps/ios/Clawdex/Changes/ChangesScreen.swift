@@ -1,7 +1,8 @@
 import ClawdexKit
 import SwiftUI
 
-/// Changes: every changed file as a section with its diff. Pushed on a phone, the inspector pane or a sheet in panes.
+/// Changes: every changed file as a section with its diff. Pushed over the thread on a phone and in two panes, the
+/// inspector in three panes.
 /// UI spec: 5.12 Diff and 6.4 Changes. Rules: `ChangesRules` in the package.
 struct ChangesScreen: View {
     let store: ChangesStore
@@ -17,7 +18,7 @@ struct ChangesScreen: View {
                     if !file.isFolded, case .loaded(let hunks) = file.body {
                         ForEach(Array(hunks.enumerated()), id: \.offset) { _, hunk in
                             ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
-                                Text(line.text).cxMonoSmall().foregroundStyle(cx.synPlain).frame(maxWidth: .infinity, alignment: .leading)
+                                DiffLineView(kind: line.kind, text: line.text)
                                     .listRowInsets(EdgeInsets())
                                     .listRowSeparator(.hidden)
                                     .listRowBackground(line.kind == .added ? cx.diffAddBg : line.kind == .removed ? cx.diffDelBg : cx.bgScreen)
@@ -47,21 +48,5 @@ struct ChangesScreen: View {
         .navigationTitle("Changes")
         .toolbarTitleDisplayMode(.inline)
         .task { await store.reload() }
-    }
-}
-
-/// The commit sheet: message, the files with check circles, Commit and Commit and push. UI spec: 6.5 Commit sheet.
-struct CommitSheet: View {
-    let store: ChangesStore
-    var body: some View { Text("Commit \(Wording.count(store.files.count, "file"))").accessibilityIdentifier(AccessID.commitSheet) }
-}
-
-/// The branch list with search. UI spec: 6.6 Branch sheet.
-struct BranchSheet: View {
-    let feed: SessionFeed
-    var body: some View {
-        Text(feed.branches?.current ?? feed.git?.branch ?? "No branch")
-            .accessibilityIdentifier(AccessID.branchesSheet)
-            .task { await feed.loadBranches() }
     }
 }

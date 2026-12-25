@@ -19,10 +19,13 @@ public struct TurnEnd: Sendable, Codable, Equatable {
     public var state: TurnState
     public var reason: TurnEndReason?
     public var at: Date?
-    public init(state: TurnState, reason: TurnEndReason? = nil, at: Date? = nil) {
+    /// Why a failed run failed, so a home row can say it ("Codex is signed out on studio-mac.") without opening the session.
+    public var errorCode: BridgeError.Code?
+    public init(state: TurnState, reason: TurnEndReason? = nil, at: Date? = nil, errorCode: BridgeError.Code? = nil) {
         self.state = state
         self.reason = reason
         self.at = at
+        self.errorCode = errorCode
     }
 }
 
@@ -35,11 +38,13 @@ public struct SessionSummary: Sendable, Codable, Equatable, Identifiable {
     public var title: String
     public var cwd: String
     public var phase: SessionPhase
-    /// Start of the current phase. Drives the running timer and "longest wait first".
+    /// Start of the current phase. Drives "longest wait first". It starts again each time a request opens or is answered.
     public var phaseSince: Date?
     public var lastActivityAt: Date
     /// The turn that is not ended, if any. While it is set, the composer's button stops instead of sends.
     public var activeTurnID: TurnID?
+    /// When that turn started. Drives the running timer, which therefore does not start again at every approval.
+    public var turnSince: Date?
     public var lastTurn: TurnEnd?
     /// Something that deserves attention happened after the person last looked: a run ended or a request opened.
     public var unread: Bool
@@ -56,9 +61,9 @@ public struct SessionSummary: Sendable, Codable, Equatable, Identifiable {
     public var elsewhereAt: Date?
 
     public init(id: SessionID, agentID: AgentID, title: String, cwd: String, phase: SessionPhase = .idle, phaseSince: Date? = nil,
-                lastActivityAt: Date, activeTurnID: TurnID? = nil, lastTurn: TurnEnd? = nil, unread: Bool = false, archived: Bool = false, openApprovals: Int = 0,
-                openQuestions: Int = 0, queued: Int = 0, preview: String = "", origin: SessionOrigin = .bridge, lock: SessionLock = .none,
-                elsewhereAt: Date? = nil) {
+                lastActivityAt: Date, activeTurnID: TurnID? = nil, turnSince: Date? = nil, lastTurn: TurnEnd? = nil, unread: Bool = false,
+                archived: Bool = false, openApprovals: Int = 0, openQuestions: Int = 0, queued: Int = 0, preview: String = "",
+                origin: SessionOrigin = .bridge, lock: SessionLock = .none, elsewhereAt: Date? = nil) {
         self.id = id
         self.agentID = agentID
         self.title = title
@@ -67,6 +72,7 @@ public struct SessionSummary: Sendable, Codable, Equatable, Identifiable {
         self.phaseSince = phaseSince
         self.lastActivityAt = lastActivityAt
         self.activeTurnID = activeTurnID
+        self.turnSince = turnSince
         self.lastTurn = lastTurn
         self.unread = unread
         self.archived = archived
@@ -116,7 +122,7 @@ public struct ContextUsage: Sendable, Codable, Equatable {
 /// The bridge's queue is paused. The next send, or "Send queued messages", releases it.
 public struct QueueHold: Sendable, Codable, Equatable {
     /// Why the queue is held.
-    public enum Reason: String, Sendable, Codable { case stopped, failed, declined, agentExited, unknown }
+    public enum Reason: String, Sendable, Codable { case stopped, failed, declined, agentExited, openElsewhere, unknown }
     public var reason: Reason
     /// The bridge's sentence.
     public var message: String
@@ -129,7 +135,8 @@ public struct QueueHold: Sendable, Codable, Equatable {
 /// Whether the bridge could read the session's history from the agent.
 public enum HistoryState: Sendable, Codable, Equatable {
     case ready
-    /// The bridge is still reading. A `FeedEvent.session` follows.
+    /// The bridge is still reading. The answer holds what the bridge has in memory, often nothing; a `FeedEvent.reset`
+    /// follows when the read ends.
     case loading
     /// The agent could not be asked. The sentence says why.
     case unavailable(message: String)

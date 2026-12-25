@@ -101,6 +101,40 @@ public enum UnifiedDiff {
         return files
     }
 
+    /// The coloured tokens of every line of a hunk, in the order of `hunk.lines`. `path` names the language by its extension.
+    /// Rule: the lines are read together, because comments and long strings span lines. Two texts are read: the unchanged
+    /// lines with the removed ones, and the unchanged lines with the added ones; an unchanged line takes its tokens from the
+    /// second. The tokens of a line joined are the line. Call it once when a file's patch arrives, never while drawing.
+    public static func tokens(_ hunk: DiffHunk, path: String) -> [[CodeToken]] {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        let language = name.contains(".") ? name.split(separator: ".").last.map(String.init) : nil
+        func side(_ other: DiffLineKind) -> [[CodeToken]] {
+            lines(CodeLexer.tokens(hunk.lines.filter { $0.kind != other }.map(\.text).joined(separator: "\n"), language: language))
+        }
+        var old = side(.added).makeIterator(), new = side(.removed).makeIterator()
+        return hunk.lines.map { line in
+            switch line.kind {
+            case .removed: return old.next() ?? []
+            case .added: return new.next() ?? []
+            case .context:
+                _ = old.next()
+                return new.next() ?? []
+            }
+        }
+    }
+
+    /// Cuts tokens at line ends.
+    private static func lines(_ tokens: [CodeToken]) -> [[CodeToken]] {
+        var lines: [[CodeToken]] = [[]]
+        for token in tokens {
+            for (index, part) in token.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                if index > 0 { lines.append([]) }
+                if !part.isEmpty { lines[lines.count - 1].append(CodeToken(token.kind, String(part))) }
+            }
+        }
+        return lines
+    }
+
     /// The part of a removed and an added line that differs, for the word tint. Rule: trim the common prefix and suffix
     /// (whole characters); mark what is left on each side; return nil when less than a third of the longer line is shared.
     public static func changedRanges(old: String, new: String) -> (old: Range<Int>, new: Range<Int>)? {

@@ -20,7 +20,10 @@ public enum Route: Hashable, Sendable {
 /// How the pairing sheet starts: the scanner, the form, or an offer from a link.
 public enum PairingEntry: Hashable, Sendable { case scan, manual, offer(PairingOffer) }
 
-/// A sheet. One at a time; presenting a new one replaces the old one.
+/// A sheet. Sheets stack (`Router.sheets`): the root view presents the lowest one, and the content of each sheet
+/// presents the one above it. So no presenter ever holds two sheets. Every sheet of the app goes through this stack,
+/// in every arrangement. A level changes its sheet in one step (`show`), never by closing first and opening a
+/// moment later: a sheet that is refilled while it slides away shows the new content with the old sheet's state.
 public enum SheetRoute: Hashable, Sendable, Identifiable {
     case newSession(computer: ComputerID?, cwd: String?, text: String?)
     case options(SessionRef)
@@ -37,11 +40,35 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
     /// Web servers on the computer that can be opened in Safari.
     case preview(ComputerID)
     case prompts(insertInto: SessionRef?)
+    /// The editor of one saved prompt; nil makes a new one.
+    case promptEditor(String?)
     /// Why an agent cannot be used, with the command to run on the computer or the restart button.
     case agentProblem(ComputerID, AgentID)
     /// The one question about notifications, after the first message was sent.
     case allowNotifications
-    public var id: SheetRoute { self }
+
+    /// The kind of sheet, without what it is about. It is the sheet's identity for the presenter: a route that only
+    /// changes the session it names (`Router.replace`) stays the same sheet and is never closed and opened again.
+    public var id: String {
+        switch self {
+        case .newSession: "newSession"
+        case .options: "options"
+        case .pairing: "pairing"
+        case .plan: "plan"
+        case .commit: "commit"
+        case .branches: "branches"
+        case .signIn: "signIn"
+        case .bridgeUpdate: "bridgeUpdate"
+        case .stepDetail: "stepDetail"
+        case .selectText: "selectText"
+        case .image: "image"
+        case .preview: "preview"
+        case .prompts: "prompts"
+        case .promptEditor: "promptEditor"
+        case .agentProblem: "agentProblem"
+        case .allowNotifications: "allowNotifications"
+        }
+    }
 }
 
 /// The one place navigation state lives. Both layouts read it, so turning the device or resizing the window keeps the place.
@@ -51,7 +78,13 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
     public var sessionsPath: [Route] = []
     public var computersPath: [Route] = []
     public var settingsPath: [Route] = []
-    public var sheet: SheetRoute?
+    /// The sheets that are up, the lowest first. Level 0 is presented by the root view, level n by the content of
+    /// level n - 1 (`View.sheetLevel`). Only `present` adds a level; only closing removes one.
+    public private(set) var sheets: [SheetRoute] = []
+    /// The sheet on top; nil when none is up.
+    public var sheet: SheetRoute? { sheets.last }
+    /// Home's search field has the keyboard: the dock gives way, and the list keeps the keyboard's inset.
+    public var searchFocused = false
     /// iPad: the sidebar is hidden.
     public var sidebarHidden = false
 
@@ -63,12 +96,14 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
         return nil
     }
 
-    /// The Changes route, when one is open. iPad with three panes shows it in the inspector, two panes as a sheet.
+    /// The Changes route, when one is open. Three panes show it in the inspector; two panes push it over the
+    /// conversation, as a phone does.
     public var changes: Route? { sessionsPath.first { if case .changes = $0 { true } else { false } } }
 
-    /// Where the dock shows: on the Sessions tab only at its root (a thread, Changes and the archive are full screen);
-    /// on every screen of the Computers and Settings tabs; never while a sheet is up. The keyboard hides it too (view-side).
-    public var dockVisible: Bool { (tab != .sessions || sessionsPath.isEmpty) && sheet == nil }
+    /// Where the dock shows: on the Sessions tab only at its root (a thread, Changes and the archive are full screen
+    /// and have their own bottom bar); on every screen of the Computers and Settings tabs; never while a sheet is up
+    /// and never while home's search field has the keyboard.
+    public var dockVisible: Bool { (tab != .sessions || sessionsPath.isEmpty) && sheets.isEmpty && !searchFocused }
 
     /// A tap on a dock tab. Rules: a tap on the selected tab goes back to its root; a tap on Computers while exactly one
     /// computer is paired (`onlyComputer`) and the tab is at its root opens that computer; otherwise the tab is selected
@@ -91,11 +126,11 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
         }
     }
 
-    /// Rule: switch to Sessions, replace the stack with this session, close any sheet.
+    /// Rule: switch to Sessions, replace the stack with this session, close every sheet.
     public func open(_ ref: SessionRef) {
         tab = .sessions
         sessionsPath = [.session(ref)]
-        sheet = nil
+        sheets = []
     }
 
     /// Rule: Changes always sits on top of its own session.
@@ -118,8 +153,29 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
         }
     }
 
-    /// Shows a sheet. It replaces the one that is up.
-    public func present(_ sheet: SheetRoute) { self.sheet = sheet }
+    /// Shows a sheet on top of whatever is up; the sheets under it stay as they are. A route that is on top already
+    /// is not shown twice.
+    public func present(_ route: SheetRoute) {
+        if sheets.last != route { sheets.append(route) }
+    }
+
+    /// Closes every sheet and shows this one, as one change: the lowest level goes from its sheet to the new one
+    /// directly. For what follows a finished sheet ("Paired" to New session, a card's "Pair again").
+    public func show(_ route: SheetRoute) {
+        if sheets != [route] { sheets = [route] }
+    }
+
+    /// The route one level presents; nil when the stack does not reach that level.
+    public func sheet(at level: Int) -> SheetRoute? { sheets.indices.contains(level) ? sheets[level] : nil }
+
+    /// A level's sheet went away: the person swiped it down or tapped Done, or the system told the level's binding
+    /// so. Rule: the stack is cut at that level, which closes every sheet above it as well.
+    public func closeSheets(from level: Int = 0) {
+        if level < sheets.count { sheets.removeSubrange(max(0, level)...) }
+    }
+
+    /// Closes the sheet on top.
+    public func dismissSheet() { closeSheets(from: sheets.count - 1) }
 
     /// A session made on this phone got its real id from the computer. Rule: every route and sheet that names `old`
     /// names `new` afterwards; nothing else moves, so the thread on screen stays on screen.
@@ -131,16 +187,19 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
             default: route
             }
         }
-        guard let current = sheet else { return }
-        switch current {
-        case .options(let ref) where ref == old: sheet = .options(new)
-        case .plan(let ref) where ref == old: sheet = .plan(new)
-        case .commit(let ref) where ref == old: sheet = .commit(new)
-        case .branches(let ref) where ref == old: sheet = .branches(new)
-        case .stepDetail(let ref, let item) where ref == old: sheet = .stepDetail(new, item)
-        case .prompts(let ref) where ref == old: sheet = .prompts(insertInto: new)
-        default: break
+        func renamed(_ route: SheetRoute) -> SheetRoute {
+            switch route {
+            case .options(let ref) where ref == old: .options(new)
+            case .plan(let ref) where ref == old: .plan(new)
+            case .commit(let ref) where ref == old: .commit(new)
+            case .branches(let ref) where ref == old: .branches(new)
+            case .stepDetail(let ref, let item) where ref == old: .stepDetail(new, item)
+            case .prompts(let ref) where ref == old: .prompts(insertInto: new)
+            default: route
+            }
         }
+        let now = sheets.map(renamed)
+        if now != sheets { sheets = now }
     }
 }
 
@@ -148,13 +207,30 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
 public enum ShellLayout: Equatable, Sendable {
     /// One column with the dock.
     case phone
-    /// Sidebar and conversation. Changes opens as a sheet.
+    /// Sidebar and conversation. Changes is pushed over the conversation.
     case twoPane(sidebar: Double)
     /// Sidebar, conversation, and the Changes inspector when it is open.
     case threePane(sidebar: Double, inspector: Double)
 
     public static let paneGap: Double = 10
     public static let minimumConversation: Double = 440
+
+    /// The widths of the panes beside the conversation; nil for the phone arrangement. Both pane arrangements are
+    /// drawn by one view from these two numbers, so crossing 1100 points keeps the conversation's state.
+    public var panes: (sidebar: Double, inspector: Double?)? {
+        switch self {
+        case .phone: nil
+        case .twoPane(let sidebar): (sidebar, nil)
+        case .threePane(let sidebar, let inspector): (sidebar, inspector)
+        }
+    }
+
+    /// The width of one dock tab. Rule: a third of what the window leaves after the margins (21 each side), the
+    /// capsule's padding (8), the gap (24) and the New session circle (62), clamped to 60...104. From 388 points of
+    /// width a tab is 84 or more; at 320 it is 61.
+    public static func dockTabWidth(window width: Double) -> Double {
+        min(104, max(60, ((width - 136) / 3).rounded(.down)))
+    }
 
     /// Rule: under 700 wide or under 500 high is `.phone`. From 1100 wide it is `.threePane`. In between `.twoPane`.
     /// Sidebar: 27% of the width, clamped to 280...340. Inspector: 30.5% of the width, clamped to 320...420, then cut so the

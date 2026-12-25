@@ -6,11 +6,17 @@ import Observation
 @MainActor @Observable public final class ComputerStore: Identifiable {
     public package(set) var computer: Computer
     /// The connection as the UI shows it: trouble appears 0.8 s late, recovery at once.
-    public package(set) var link = LinkState.idle
+    public package(set) var link = LinkState.idle { didSet { watchFirstAttempt(from: oldValue) } }
+    /// The first attempt has taken longer than `firstAttemptGrace`.
+    private var firstAttemptIsLate = false
+    @ObservationIgnored private var firstAttempt = 0
     public package(set) var bridge: BridgeInfo?
     public package(set) var agents: [Agent] = []
     /// The index, newest activity first.
     public package(set) var sessions: [SessionSummary] = []
+    /// Rows of `sessions` that the computer has not confirmed since its bridge restarted: their agent's list has not
+    /// been read yet (`IndexRules`). They are drawn as saved copies, and "not found" is not final for them.
+    public package(set) var unconfirmed: Set<SessionID> = []
     /// Sessions that exist only on this phone so far: their first message waits in the outbox (`Outbox.placeholder`).
     /// `AppModel` rebuilds this list from the outbox; a handshake never touches it. Home and threads show them like others.
     public package(set) var pending: [SessionSummary] = []
@@ -40,10 +46,18 @@ import Observation
     /// Called after every change of `link`, `bridge`, `agents`, `sessions` or `openRequests`. `AppModel` rebuilds home,
     /// settles the outbox and drains it. This store saves its own index and feeds; it never touches the phone's own files.
     package var onChange: @MainActor () -> Void = {}
-    /// Called after a hello was applied, that is after every handshake that passed. `AppModel` registers for push, fails
-    /// the messages a restarted bridge lost (`Outbox.afterBridgeRestart` when `isNewInstance`), sends presence and drains
-    /// the outbox.
+    /// Called as the last step of `perform(.open)` after a handshake that passed (`AppModel.afterHandshake`).
     package var onHello: @MainActor (Hello) -> Void = { _ in }
+    /// Told when requests closed (answered anywhere, or withdrawn) and when sessions were seen, so their delivered
+    /// notifications can go (`AppModel.clearDelivered`).
+    package var onClosed: @MainActor (_ requests: [RequestID], _ sessions: [SessionID]) -> Void = { _, _ in }
+    /// The store's running work, owned by `perform`: the open attempt, the reader of the link's events, the retry
+    /// timer, and the timer that shows trouble 0.8 s late.
+    @ObservationIgnored package var opening: Task<Void, Never>?
+    @ObservationIgnored package var reader: Task<Void, Never>?
+    @ObservationIgnored package var retryTimer: Task<Void, Never>?
+    @ObservationIgnored package var troubleTimer: Task<Void, Never>?
+    @ObservationIgnored package var trouble = TroubleDelay()
     /// Called once for every feed this store makes. `AppModel.wire` gives the feed its draft and its way into the outbox.
     package var onFeedCreated: @MainActor (SessionFeed) -> Void = { _ in }
     /// This computer's connection as a pure machine. Only `handle` changes it. When the computer's addresses change,
@@ -53,6 +67,10 @@ import Observation
     package var jitter: @Sendable () -> Double = { Double.random(in: -1...1) }
     /// What the next handshake sends as `resume`: from the last hello, or from the saved index.
     package var indexCursor: Cursor?
+    /// The state of this store's extension files. Each struct is declared in its file (`LinkPerform.swift`,
+    /// `LinkActions.swift`), which alone adds fields to it, so a file never needs a new stored property here.
+    @ObservationIgnored var linkWork = LinkWork()
+    @ObservationIgnored var actionWork = LinkActionWork()
 
     public nonisolated let id: ComputerID
 
@@ -63,6 +81,32 @@ import Observation
     }
 
     public var isOnline: Bool { link.isOnline }
+    /// How long a first attempt keeps the saved rows as current.
+    public nonisolated static let firstAttemptGrace = 2.0
+    /// Home draws this computer's rows as current, not as a saved copy. Rule: true while the link is online, idle or in
+    /// the first `firstAttemptGrace` seconds of its first attempt; false after them and once an attempt failed (waiting,
+    /// blocked, or connecting again). So a launch and a return to the app do not move the rows twice, and a computer that
+    /// does not answer shows no old "Needs you" as if it were true now.
+    public var rowsAreCurrent: Bool {
+        switch link {
+        case .online, .idle: true
+        case .connecting(let attempt): attempt <= 1 && !firstAttemptIsLate
+        case .waiting, .blocked: false
+        }
+    }
+    private func watchFirstAttempt(from old: LinkState) {
+        guard link != old else { return }
+        firstAttempt += 1
+        firstAttemptIsLate = false
+        guard case .connecting(let attempt) = link, attempt <= 1, let env else { return }
+        let mine = firstAttempt
+        Task { [weak self] in
+            await env.sleep(ComputerStore.firstAttemptGrace)
+            guard let self, self.firstAttempt == mine else { return }
+            self.firstAttemptIsLate = true
+            self.onChange()
+        }
+    }
     /// Whether the bridge says it has a feature. False until the first handshake.
     public func has(_ feature: BridgeFeature) -> Bool { bridge?.features.contains(feature) ?? false }
     /// An agent of this computer, by id.
@@ -99,8 +143,8 @@ import Observation
         composer.recorder = env?.recorder
         composer.transcribe = { [weak self] audio in
             guard let self else { throw BridgeError(.offline) }
-            let upload = UploadID(self.env?.newID() ?? UUID().uuidString.lowercased())
-            _ = try await self.call(UploadFile(id: upload, name: "voice.m4a", mimeType: audio.mimeType, data: audio.data))
+            let id = UploadID(self.env?.newID() ?? UUID().uuidString.lowercased())
+            let upload = try await self.call(UploadFile(id: id, name: "voice.m4a", mimeType: audio.mimeType, data: audio.data))
             return try await self.call(Transcribe(audio: upload))
         }
         if let env {
@@ -109,7 +153,16 @@ import Observation
         }
     }
 
-    /// Takes a session the bridge just created (or forked) into the index and makes its feed, filled from the reply.
+    /// Takes a copy the bridge just made (`ForkSession`) into the index. The link is not subscribed to it: its feed
+    /// opens it when the thread comes on screen. Returns the copy's address.
+    @discardableResult public func adopt(_ copied: SessionCopied) -> SessionRef {
+        let summary = copied.summary
+        if let index = sessions.firstIndex(where: { $0.id == summary.id }) { sessions[index] = summary } else { sessions.insert(summary, at: 0) }
+        onChange()
+        return SessionRef(computer: id, session: summary.id)
+    }
+
+    /// Takes a session the bridge just created into the index and makes its feed, filled from the reply.
     /// `clientID` is the id the phone used until now (the outbox entry's session): the feed kept under it is dropped;
     /// the caller moves the draft and the route. Returns the session's address.
     @discardableResult public func adopt(_ created: SessionCreated, replacing clientID: SessionID? = nil) -> SessionRef {
@@ -139,13 +192,17 @@ import Observation
         perform(machine.handle(event, now: env?.now() ?? Date(), jitter: jitter()))
     }
 
-    /// Carries out what the machine asked for. `.open(endpoint)`: open a link to that address with its token from the
-    /// Keychain and `indexCursor`; when it answers, apply the hello and send `.opened`; when it fails, send `.lost` with
-    /// the failure's class. `.close`: close the live link; its waiting calls fail with `.offline`. `.schedule(after)`:
-    /// send `.retryDue` after that many seconds. `.cancelSchedule`: drop that timer. Afterwards `link` follows
-    /// `machine.state` through `TroubleDelay`, and `onChange()` is called.
-    package func perform(_ effects: [ConnectionEffect]) {
-        // Seam body. The links piece implements it.
+    /// What an update or a restart of the bridge would stop, or a restart or sign-out of one agent (`agent` set):
+    /// runs in progress, open requests and queued messages, from the index. The sentence is `Wording.stops`.
+    public func activeWork(agent: AgentID? = nil) -> (runs: Int, requests: Int, queued: Int) {
+        let rows = sessions.filter { agent == nil || $0.agentID == agent }
+        return (rows.filter { $0.activeTurnID != nil }.count, rows.reduce(0) { $0 + $1.openApprovals + $1.openQuestions }, rows.reduce(0) { $0 + $1.queued })
+    }
+
+    /// "Mark as seen" on a Done or Failed row: clears `unread` without opening the session. Failures are ignored; the
+    /// row then stays as it is.
+    public func markSeen(_ sessions: [SessionID]) async {
+        for session in sessions { _ = try? await call(MarkSeen(session: session)) }
     }
 
     /// Fills this store from `index/<computer>.json`, so home shows saved rows before any link is up. Called once at
@@ -168,28 +225,6 @@ import Observation
         onChange()
     }
 
-    /// The Earlier shelf reached its end: loads the next page of the index.
-    public func loadMoreSessions() async {}
-
-    /// Asks the computer for sessions that match `query` and merges them into `sessions`, so that home's search also
-    /// finds sessions older than the index the phone holds.
-    public func search(_ query: String) async {}
-
-    /// Rename, archive or unarchive, or one of the agent's settings, for a session by id (it need not be open).
-    /// Returns the sentence to show when it failed.
-    @discardableResult public func changeSession(_ session: SessionID, _ change: SessionChange) async -> String? { nil }
-
-    /// Deletes a session on the computer. Returns the sentence to show when it failed.
-    @discardableResult public func deleteSession(_ session: SessionID) async -> String? { nil }
-
-    /// Refresh, sign in, sign out, restart. The new state arrives in `agents` and `openRequests`.
-    /// Returns the sentence to show on failure.
-    @discardableResult public func changeAgent(_ agent: AgentID, _ action: AgentAction) async -> String? { nil }
-
-    /// Updates or restarts the bridge. A bridge that is too old to connect is asked over the old contract; progress is
-    /// then in `legacyUpdate`, else in `status`.
-    public func changeBridge(_ action: BridgeAction) async {}
-
     /// One folder for "Other folder…". Nil lists the bridge's root.
     public func folder(_ path: String?) async throws -> FolderListing { try await call(ListFolder(path: path)) }
 
@@ -211,14 +246,26 @@ import Observation
     /// The agent's settings for a session that does not exist yet, as last read. Nil until `loadControls` answered once.
     public func controls(agent: AgentID, cwd: String) -> SessionControls? { controlsCache[ComputerStore.controlsKey(agent, cwd)] }
 
-    /// Reads the agent's settings for a new session in `cwd` and keeps them. Returns the sentence to show when it failed.
-    @discardableResult public func loadControls(agent: AgentID, cwd: String) async -> String? {
+    /// Reads the agent's settings for a new session in `cwd` and keeps them. Returns what to show when it failed: for
+    /// a folder that has to be trusted first, the files that ask for it and the action "Trust folder".
+    @discardableResult public func loadControls(agent: AgentID, cwd: String) async -> FailureCopy? {
         do {
             controlsCache[ComputerStore.controlsKey(agent, cwd)] = try await call(LoadControls(agent: agent, cwd: cwd))
             return nil
         } catch {
-            return Wording.failure(error as? BridgeError ?? BridgeError(.other), agent: self.agent(agent)?.name ?? "The agent", computer: computer.name).text
+            return Wording.failure(error as? BridgeError ?? BridgeError(.other), agent: self.agent(agent)?.name ?? "The agent", computer: computer.name)
         }
+    }
+
+    /// The answer to `OpenSession` names every open request of its session: they replace the ones held for it.
+    /// A request that is no longer among them closed while the phone was away, and is reported through `onClosed`.
+    package func replaceRequests(of session: SessionID, with requests: [Request]) {
+        let fresh = Set(requests.map(\.id))
+        let closed = openRequests.filter { $0.sessionID == session && !fresh.contains($0.id) }.map(\.id)
+        openRequests = openRequests.filter { $0.sessionID != session } + requests
+        if !closed.isEmpty { onClosed(closed, []) }
+        onChange()
+        feeds[session]?.requestsChanged()
     }
 
     /// A file's bytes by its path on the computer, from the image cache or the computer.
@@ -231,4 +278,52 @@ import Observation
 
     /// Opens a preview of a web server on the computer. The reply's `url` is opened in Safari.
     public func openPreview(_ targetURL: String) async throws -> WebPreview { try await call(OpenPreview(targetURL: targetURL)) }
+}
+
+/// How a computer's session index is kept in step. The bridge answers a hello before it has asked its agents, so
+/// right after a bridge restart the index it sends can lack sessions that exist.
+public enum IndexRules {
+    /// The index after a hello. `held`: the rows on the phone. Returns the rows, newest activity first, and the ids
+    /// among them that the computer has not confirmed. Rules:
+    /// - a hello that holds only changes (`replacesIndex` false) inserts or replaces rows by id and drops `removed`;
+    ///   what was unconfirmed before stays so, less the rows that arrived;
+    /// - a whole index replaces the rows, with one exception: rows the phone held of agents whose list the bridge
+    ///   has not read (`Agent.isListed` false) stay, unconfirmed. Their absence says nothing.
+    public static func merge(_ hello: Hello, into held: [SessionSummary], unconfirmed: Set<SessionID> = []) -> (rows: [SessionSummary], unconfirmed: Set<SessionID>) {
+        var rows: [SessionID: SessionSummary] = [:]
+        var open = unconfirmed
+        if hello.replacesIndex {
+            let unlisted = Set(hello.agents.filter { !$0.isListed }.map(\.id))
+            let kept = held.filter { unlisted.contains($0.agentID) }
+            for row in kept { rows[row.id] = row }
+            open = Set(kept.map(\.id))
+        } else {
+            for row in held { rows[row.id] = row }
+            for id in hello.removed { rows[id] = nil }
+        }
+        for row in hello.sessions {
+            rows[row.id] = row
+            open.remove(row.id)
+        }
+        return (sorted(Array(rows.values)), open.intersection(rows.keys))
+    }
+
+    /// An agent list arrived. Rule: the unconfirmed rows of every agent that is listed now are dropped. The bridge
+    /// sends an agent's rows before it reports the agent as listed, so what is still unconfirmed then does not exist.
+    public static func settle(_ rows: [SessionSummary], unconfirmed: Set<SessionID>, agents: [Agent]) -> (rows: [SessionSummary], unconfirmed: Set<SessionID>) {
+        let listed = Set(agents.filter(\.isListed).map(\.id))
+        let gone = Set(rows.filter { unconfirmed.contains($0.id) && listed.contains($0.agentID) }.map(\.id))
+        return (rows.filter { !gone.contains($0.id) }, unconfirmed.subtracting(gone))
+    }
+
+    /// Whether "not found" for a session is final. Rule: only when its agent's list has been read; else the saved
+    /// copy stays on screen and the session is opened again after the next agent list.
+    public static func isGone(_ session: SessionSummary, agents: [Agent]) -> Bool {
+        agents.first { $0.id == session.agentID }?.isListed ?? true
+    }
+
+    /// Newest activity first; rows with the same time by id, so the order is the same on every device.
+    public static func sorted(_ rows: [SessionSummary]) -> [SessionSummary] {
+        rows.sorted { $0.lastActivityAt == $1.lastActivityAt ? $0.id.rawValue < $1.id.rawValue : $0.lastActivityAt > $1.lastActivityAt }
+    }
 }

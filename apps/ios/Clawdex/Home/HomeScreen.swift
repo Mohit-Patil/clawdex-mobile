@@ -16,65 +16,65 @@ struct HomeScreen: View {
                     ForEach(section.rows) { row in
                         Button { model.router.open(row.ref) } label: { SessionRowView(row: row) }
                             .buttonStyle(.plain)
+                            .sessionActions(for: row)
                             .accessibilityIdentifier(AccessID.session(row.ref.session.rawValue))
                     }
                 }
             }
         }
         .accessibilityIdentifier(AccessID.homeList)
-        .overlay {
-            if model.home.sections.isEmpty {
-                EmptyState(title: "No sessions yet", message: "Start one here, or pick up one that you started in a terminal.") {
-                    Button("New session") { model.router.present(.newSession(computer: nil, cwd: nil, text: nil)) }.buttonStyle(CxButtonStyle(small: true))
-                }
+        .overlay { if let empty = model.home.empty { HomeEmptyView(empty: empty) } }
+        .background(layout == .phone ? cx.bgScreen : cx.bgSheet)
+        .rootHeader("Sessions", sample: model.isSample) {
+            Menu("Filter", systemImage: "line.3.horizontal.decrease") {
+                Button("Mark all as seen", systemImage: "checkmark.circle") { Task { await model.markAllSeen() } }
+            }
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityIdentifier(AccessID.homeFilter)
+            if layout != .phone {
+                Button("New session", systemImage: "plus") { model.router.present(.newSession(computer: nil, cwd: nil, text: nil)) }
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier(AccessID.dockNew)
             }
         }
-        .background(layout == .phone ? cx.bgScreen : cx.bgSheet)
-        .toolbar { RootTitle(title: "Sessions", sample: model.isSample) }
+        .safeAreaBar(edge: .bottom) { if layout != .phone { SidebarFoot() } }
         .dockBar()
     }
 }
 
-/// One session row. One VoiceOver element: title, status, agent, project, context, computer.
-struct SessionRowView: View {
-    let row: HomeRow
-    @Environment(\.cx) private var cx
-    @Environment(\.isLargeText) private var largeText
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Space.x12) {
-            AgentTile(badge: row.badge, stale: row.isStale)
-            VStack(alignment: .leading, spacing: Space.x2) {
-                HStack(alignment: .firstTextBaseline, spacing: Space.x10) {
-                    Text(row.title).font(row.isEmphasised ? CxFont.rowStrong : CxFont.row).foregroundStyle(cx.textPrimary).lineLimit(largeText ? 2 : 1)
-                    Spacer(minLength: 0)
-                    if !largeText { StatusLabel(slot: row.slot) }
-                }
-                HStack(spacing: Space.x6) {
-                    if largeText { StatusLabel(slot: row.slot) }
-                    Text(row.project).cxMonoSmall().foregroundStyle(cx.textSecondary).lineLimit(1)
-                    if !largeText { Text(row.context).font(CxFont.label).foregroundStyle(cx.textMuted).lineLimit(1) }
-                }
-                if largeText { Text(row.context).font(CxFont.label).foregroundStyle(cx.textMuted).lineLimit(1) }
-            }
-        }
-        .padding(.vertical, Space.x10)
-        .padding(.horizontal, Space.page)
-        .frame(minHeight: 62)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// The archived sessions of every computer, with Unarchive and Delete. UI spec: 6.20 Archived sessions.
-struct ArchivedScreen: View {
+/// What home shows in place of an empty list (`HomeEmpty`). A computer that cannot be reached says so in its own
+/// words and offers its own button; "New session" is offered only when a computer answered.
+struct HomeEmptyView: View {
+    let empty: HomeEmpty
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        List(model.archived ?? []) { row in Text(row.summary.displayTitle) }
-            .accessibilityIdentifier(AccessID.archivedList)
-            .navigationTitle("Archived")
-            .toolbarTitleDisplayMode(.inline)
-            .task { await model.loadArchived() }
+        switch empty {
+        case .noResults:
+            EmptyState(title: "No sessions match", message: "Nothing fits the search or the filter.") {
+                Button("Clear") {
+                    model.home.search = ""
+                    model.home.filter = HomeFilter()
+                }
+                .buttonStyle(CxButtonStyle(kind: .secondary, small: true))
+            }
+        case .unreachable(let notice):
+            let copy = Wording.link(notice.failure, computer: notice.computerName, retryIn: nil)
+            EmptyState(title: copy.text, message: copy.detail ?? "Your sessions show here when \(notice.computerName) answers.") {
+                if let label = copy.action.label {
+                    Button(label) { model.act(on: notice) }.buttonStyle(CxButtonStyle(small: true))
+                }
+            }
+        case .connecting:
+            VStack(spacing: Space.x16) { ForEach(0..<6, id: \.self) { _ in Skeleton() } }
+                .padding(Space.page)
+                .frame(maxHeight: .infinity, alignment: .top)
+        case .noSessions:
+            EmptyState(title: "No sessions yet", message: "Start one here, or pick up one that you started in a terminal.") {
+                Button("New session") { model.router.present(.newSession(computer: nil, cwd: nil, text: nil)) }.buttonStyle(CxButtonStyle(small: true))
+            }
+        }
     }
 }

@@ -12,7 +12,7 @@ public final class ScriptedLink: BridgeLink {
     private struct State {
         var openings: [SessionID: FeedOpening]
         var continuation: AsyncStream<LinkEvent>.Continuation?
-        var calls: [String] = []
+        var calls: [any BridgeCall] = []
         var failures: [String: BridgeError] = [:]
         var replies: [String: @Sendable (Any) throws -> Any] = [:]
     }
@@ -27,8 +27,11 @@ public final class ScriptedLink: BridgeLink {
         state = Mutex(State(openings: openings, continuation: continuation))
     }
 
-    /// The type names of the calls received so far, for tests: `["OpenSession", "SendMessage"]`.
-    public var received: [String] { state.withLock { $0.calls } }
+    /// The calls received so far, in order, for tests that check what was sent:
+    /// `link.calls.compactMap { $0 as? SendMessage }.map(\.text)`.
+    public var calls: [any BridgeCall] { state.withLock { $0.calls } }
+    /// Their type names: `["OpenSession", "SendMessage"]`.
+    public var received: [String] { calls.map { String(describing: type(of: $0)) } }
 
     /// Pushes an event as if the bridge had sent it.
     public func emit(_ event: LinkEvent) {
@@ -59,7 +62,7 @@ public final class ScriptedLink: BridgeLink {
     public func call<C: BridgeCall>(_ call: C) async throws -> C.Reply {
         let name = String(describing: C.self)
         if let failure = state.withLock({ state -> BridgeError? in
-            state.calls.append(name)
+            state.calls.append(call)
             return state.failures[name]
         }) { throw failure }
         if let scripted = state.withLock({ $0.replies[name] }) { return try cast(try scripted(call)) }
@@ -67,8 +70,10 @@ public final class ScriptedLink: BridgeLink {
         case let call as OpenSession:
             guard let opening = state.withLock({ $0.openings[call.session] }) else { throw BridgeError(.sessionGone, message: "This sample session does not exist.") }
             return try cast(opening)
-        case is LeaveSession, is MarkSeen, is SetPresence, is RegisterPush, is EditQueue, is ChangeSession:
+        case is LeaveSession, is MarkSeen, is SetPresence, is RegisterPush, is ChangeSession, is TrustFolder:
             return try cast(NoReply())
+        case is EditQueue:
+            return try cast(QueueReceipt(removed: true))
         case is LoadControls:
             return try cast(DemoFixtures.controls())
         case is ListProjects:
@@ -76,7 +81,7 @@ public final class ScriptedLink: BridgeLink {
         case is LoadBridgeStatus:
             return try cast(DemoFixtures.studioStatus)
         default:
-            // Seam body. The demo piece adds the rest: SendMessage (plays a short run), StopTurn, AnswerRequest, CreateSession,
+            // Seam body. The samples piece adds the rest: SendMessage (plays a short run), StopTurn, AnswerRequest, CreateSession,
             // ForkSession, LoadEarlier, LoadSessions, LoadBody, LoadChanges, LoadFileDiff, RunGit, ListBranches, ListFolder,
             // SearchFiles, ChangeAgent, FindPreviews. What a sample cannot do keeps throwing `.unsupported` with this sentence.
             throw BridgeError(.unsupported, message: "Sample sessions cannot do this. Pair a computer to try it.")

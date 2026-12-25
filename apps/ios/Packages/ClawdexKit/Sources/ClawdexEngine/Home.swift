@@ -10,23 +10,25 @@ public enum StatusSlot: Equatable, Sendable {
     /// Messages for this session wait on this phone.
     case queued
     case quiet(at: Date)
-    /// The computer cannot be reached: only the age of what the phone saved, without a hue.
+    /// The row is a saved copy because its computer cannot be reached: the offline glyph and the age of the session's
+    /// own last activity, without a hue.
     case stale(at: Date)
 
     /// First match wins:
     /// 1. messages wait on this phone -> `.queued` (also when offline; it keeps its gold);
-    /// 2. the computer is not online -> `.stale(savedAt ?? lastActivityAt)`;
+    /// 2. the computer's rows are a saved copy (`isOnline` false) -> `.stale(lastActivityAt)`;
     /// 3. phase needsApproval -> `.approve`; needsAnswer -> `.answer`;
-    /// 4. phase working -> `.running(phaseSince ?? lastActivityAt)`;
+    /// 4. phase working -> `.running` since the turn started (`turnSince`, else `phaseSince`, else `lastActivityAt`), so
+    ///    the timer does not start again at every approval;
     /// 5. unread and phase failed -> `.failed`; unread and idle -> `.done`;
     /// 6. anything else -> `.quiet(lastActivityAt)`.
-    public static func resolve(_ summary: SessionSummary, waitingOnPhone: Int, isOnline: Bool, savedAt: Date?) -> StatusSlot {
+    public static func resolve(_ summary: SessionSummary, waitingOnPhone: Int, isOnline: Bool) -> StatusSlot {
         if waitingOnPhone > 0 { return .queued }
-        guard isOnline else { return .stale(at: savedAt ?? summary.lastActivityAt) }
+        guard isOnline else { return .stale(at: summary.lastActivityAt) }
         switch summary.phase {
         case .needsApproval: return .approve
         case .needsAnswer: return .answer
-        case .working: return .running(since: summary.phaseSince ?? summary.lastActivityAt)
+        case .working: return .running(since: summary.turnSince ?? summary.phaseSince ?? summary.lastActivityAt)
         case .failed where summary.unread: return .failed
         case .idle where summary.unread: return .done
         default: return .quiet(at: summary.lastActivityAt)
@@ -54,7 +56,14 @@ public struct HomeFilter: Equatable, Sendable {
 /// One computer's contribution to the home list.
 public struct HomeSource: Sendable {
     public var computer: Computer
+    /// The rows count as current: the link is online, or still at its first attempt (`ComputerStore.rowsAreCurrent`).
+    /// False: they are a saved copy and are drawn as one.
     public var isOnline: Bool
+    /// The first connection attempt is on its way, or the bridge is still reading an agent's sessions
+    /// (`Agent.isListing`): no rows then means "loading", not "no sessions".
+    public var isConnecting: Bool
+    /// Rows the computer has not confirmed since its bridge restarted (`ComputerStore.unconfirmed`): drawn as saved copies.
+    public var unconfirmed: Set<SessionID> = []
     public var savedAt: Date?
     public var agents: [Agent]
     public var sessions: [SessionSummary]
@@ -65,7 +74,8 @@ public struct HomeSource: Sendable {
     /// Sessions the person pinned on this phone.
     public var pinned: Set<SessionID>
     public init(computer: Computer, isOnline: Bool, savedAt: Date? = nil, agents: [Agent], sessions: [SessionSummary], waitingOnPhone: [SessionID: Int] = [:],
-                openRequests: [Request] = [], pinned: Set<SessionID> = []) {
+                openRequests: [Request] = [], pinned: Set<SessionID> = [], isConnecting: Bool = false) {
+        self.isConnecting = isConnecting
         self.openRequests = openRequests
         self.pinned = pinned
         self.computer = computer
@@ -74,6 +84,15 @@ public struct HomeSource: Sendable {
         self.agents = agents
         self.sessions = sessions
         self.waitingOnPhone = waitingOnPhone
+    }
+}
+
+extension HomeSource {
+    /// The same source with its unconfirmed rows named.
+    public func with(unconfirmed: Set<SessionID>) -> HomeSource {
+        var copy = self
+        copy.unconfirmed = unconfirmed
+        return copy
     }
 }
 
@@ -134,17 +153,19 @@ public enum HomeSections {
                 guard filter.project == nil || filter.project == summary.cwd else { continue }
                 guard filter.agent == nil || filter.agent == summary.agentID else { continue }
                 let waiting = source.waitingOnPhone[summary.id] ?? 0
-                let slot = StatusSlot.resolve(summary, waitingOnPhone: waiting, isOnline: source.isOnline, savedAt: source.savedAt)
+                let isCurrent = source.isOnline && !source.unconfirmed.contains(summary.id)
+                let slot = StatusSlot.resolve(summary, waitingOnPhone: waiting, isOnline: isCurrent)
                 let request = source.openRequests.filter { $0.sessionID == summary.id && $0.state == .open }.min { $0.createdAt < $1.createdAt }
-                let context = context(for: summary, slot: slot, waiting: waiting, request: request)
+                let agent = agents[summary.agentID]
+                let context = context(for: summary, slot: slot, waiting: waiting, request: request, agent: agent?.name ?? "The agent",
+                                      computer: source.computer.name)
                 let haystack = "\(summary.title) \(summary.projectName) \(context.text)".lowercased()
                 guard words.allSatisfy({ haystack.contains($0) }) else { continue }
-                let agent = agents[summary.agentID]
                 rows.append(HomeRow(
                     ref: SessionRef(computer: source.computer.id, session: summary.id), title: summary.displayTitle, agentID: summary.agentID,
                     agentName: agent?.name ?? summary.agentID.rawValue, badge: agent?.badge ?? AgentBadge(iconKey: summary.agentID.rawValue, name: summary.agentID.rawValue), project: summary.projectName,
                     context: context.text, contextIsCode: context.isCode, slot: slot, computerName: sources.count > 1 ? source.computer.name : nil,
-                    isStale: !source.isOnline, isEmphasised: slot.needsPerson || slot == .done || slot == .failed || slot == .queued,
+                    isStale: !isCurrent, isEmphasised: slot.needsPerson || slot == .done || slot == .failed || slot == .queued,
                     isPinned: source.pinned.contains(summary.id), canDelete: agent?.canDelete ?? false, lastActivityAt: summary.lastActivityAt, sortDate: summary.phaseSince ?? summary.lastActivityAt))
             }
         }
@@ -185,9 +206,11 @@ public enum HomeSections {
     ///    answer", else the saved preview;
     /// 3. the session waits for the person and its oldest open request is known -> that request's title, in mono when it
     ///    is a command;
-    /// 4. the last run failed -> why, from `Wording.endReason`, when it has a sentence for the reason;
+    /// 4. the last run failed -> why: the catalogue's sentence for `lastTurn.errorCode` ("Codex is signed out on
+    ///    studio-mac."), else `Wording.endReason` when it has a sentence for the reason;
     /// 5. else the bridge's preview: the end of the last assistant text. It may be empty.
-    static func context(for summary: SessionSummary, slot: StatusSlot, waiting: Int, request: Request?) -> (text: String, isCode: Bool) {
+    static func context(for summary: SessionSummary, slot: StatusSlot, waiting: Int, request: Request?, agent: String = "The agent",
+                        computer: String = "the computer") -> (text: String, isCode: Bool) {
         switch slot {
         case .queued: return (waiting == 1 ? "1 message waits" : "\(waiting) messages wait", false)
         case .stale:
@@ -200,23 +223,53 @@ public enum HomeSections {
             guard let request else { return (summary.preview, false) }
             if case .approval(let detail, _) = request.body, detail.command != nil { return (request.title, true) }
             return (request.title, false)
-        case .failed: return (Wording.endReason(summary.lastTurn?.reason) ?? summary.preview, false)
+        case .failed:
+            if let code = summary.lastTurn?.errorCode { return (Wording.failure(BridgeError(code), agent: agent, computer: computer).text, false) }
+            return (Wording.endReason(summary.lastTurn?.reason) ?? summary.preview, false)
         default: return (summary.preview, false)
         }
     }
 }
 
-/// Why a card sits at the top of the home list.
+/// A computer that is not connected, as a card at the top of the home list. Its sentence, its second line and its
+/// button are `Wording.link(failure, computer: computerName, retryIn:)`: the same words as the thread's banner.
 public struct HomeNotice: Identifiable, Equatable, Sendable {
-    /// The cards, and what each one offers.
-    public enum Kind: Equatable, Sendable { case offline(savedAt: Date?), phoneOffline, needsUpdate, pairAgain }
     public var id: ComputerID
     public var computerName: String
-    public var kind: Kind
-    public init(id: ComputerID, computerName: String, kind: Kind) {
+    public var failure: LinkFailure
+    /// When the rows on screen were saved: the card adds "Showing what was saved at 9:36." Nil: none are shown.
+    public var savedAt: Date?
+    /// When the next automatic try happens, for the countdown. Nil when none is planned.
+    public var retryAt: Date?
+    public init(id: ComputerID, computerName: String, failure: LinkFailure, savedAt: Date? = nil, retryAt: Date? = nil) {
         self.id = id
         self.computerName = computerName
-        self.kind = kind
+        self.failure = failure
+        self.savedAt = savedAt
+        self.retryAt = retryAt
+    }
+}
+
+/// What home shows in place of the list when it has no rows.
+public enum HomeEmpty: Equatable, Sendable {
+    /// Search or a filter hides every row: "No sessions match" with "Clear".
+    case noResults
+    /// No computer can be reached and nothing was saved: the notice's own sentence and button. Never "New session".
+    case unreachable(HomeNotice)
+    /// A first connection is on its way and nothing was saved: six skeleton rows.
+    case connecting
+    /// Connected, and there are no sessions yet: "No sessions yet" with "New session".
+    case noSessions
+
+    /// First match wins, when the list has no rows: sessions exist but search or the filter hides them -> `.noResults`;
+    /// a notice exists and no computer's rows are current -> `.unreachable` with the first notice; a computer is at its
+    /// first connection attempt or its bridge is still reading an agent's sessions (`HomeSource.isConnecting`) ->
+    /// `.connecting`; else `.noSessions`.
+    public static func resolve(_ sources: [HomeSource], notices: [HomeNotice], filter: HomeFilter, search: String) -> HomeEmpty {
+        let hidden = filter.isActive || !search.trimmingCharacters(in: .whitespaces).isEmpty
+        if hidden, sources.contains(where: { !$0.sessions.isEmpty }) { return .noResults }
+        if let notice = notices.first, !sources.contains(where: \.isOnline) { return .unreachable(notice) }
+        return sources.contains(where: \.isConnecting) ? .connecting : .noSessions
     }
 }
 
@@ -225,7 +278,9 @@ public struct HomeNotice: Identifiable, Equatable, Sendable {
     public var filter = HomeFilter() { didSet { rebuild() } }
     public var search = "" { didSet { rebuild() } }
     public package(set) var sections: [HomeSection] = []
-    public package(set) var notices: [HomeNotice] = []
+    /// What to show in place of the list. Nil while it has rows.
+    public package(set) var empty: HomeEmpty?
+    public package(set) var notices: [HomeNotice] = [] { didSet { rebuild() } }
     /// Gold dot on the Sessions tab.
     public package(set) var somethingNeedsYou = false
     /// Gold dot on the Computers tab: a computer is offline, an agent needs sign-in or a bridge is too old.
@@ -242,6 +297,8 @@ public struct HomeNotice: Identifiable, Equatable, Sendable {
     /// Builds the sections again from the sources and the filter.
     package func rebuild() {
         sections = HomeSections.build(sources, filter: filter, search: search, now: now())
+        let nothing = sections.isEmpty ? HomeEmpty.resolve(sources, notices: notices, filter: filter, search: search) : nil
+        if empty != nothing { empty = nothing }
         somethingNeedsYou = sources.contains { source in source.isOnline && source.sessions.contains { $0.phase == .needsApproval || $0.phase == .needsAnswer } }
     }
 }

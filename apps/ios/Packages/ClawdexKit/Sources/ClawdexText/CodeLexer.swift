@@ -19,6 +19,15 @@ public enum CodeLexer {
     public static let languages = ["swift", "typescript", "javascript", "tsx", "jsx", "python", "rust", "go", "json", "bash", "sh", "zsh",
                                    "yaml", "toml", "html", "css", "sql", "kotlin", "java", "c", "cpp", "ruby", "diff"]
 
+    /// The word in the header of a code block. Rule: the first word of what follows the fence's marks, up to the first space;
+    /// for a cited file (`12:15:app/Todo.tsx`) the file's name; "Code" without one.
+    public static func headerWord(_ fence: String?) -> String {
+        guard let word = (fence ?? "").split(whereSeparator: \.isWhitespace).first else { return "Code" }
+        let parts = word.split(separator: ":")
+        guard parts.count >= 3, parts[0].allSatisfy(\.isNumber), parts[1].allSatisfy(\.isNumber) else { return String(word) }
+        return parts[2...].joined(separator: ":").split(separator: "/").last.map(String.init) ?? String(word)
+    }
+
     /// Rule: the tokens' texts joined equal `code` exactly. At most the first 400 lines are coloured, and of generated code
     /// with very long lines at most the first 64 KB; the rest is one plain token.
     ///

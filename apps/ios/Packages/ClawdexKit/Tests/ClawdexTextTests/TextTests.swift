@@ -120,6 +120,22 @@ struct DiffTests {
         #expect(ranges?.new == 24..<30)
         #expect(UnifiedDiff.changedRanges(old: "abc", new: "xyz") == nil)
     }
+
+    @Test func aHunkIsColouredAsAWhole() {
+        let hunk = UnifiedDiff.parse("@@ -1,4 +1,4 @@\n /* a comment\n-   that ends */\n+   that goes on\n+   and ends */\n let a = 1\n")[0].hunks[0]
+        let tokens = UnifiedDiff.tokens(hunk, path: "src/a.swift")
+        #expect(tokens.map { $0.map(\.text).joined() } == hunk.lines.map(\.text)) // the tokens of a line are the line
+        #expect(tokens[1].allSatisfy { $0.kind == .comment } && tokens[2].allSatisfy { $0.kind == .comment } && tokens[3].allSatisfy { $0.kind == .comment })
+        #expect(tokens[4].first?.kind == .keyword)
+        #expect(UnifiedDiff.tokens(DiffHunk(header: "", oldStart: 1, newStart: 1, lines: []), path: "Makefile").isEmpty)
+    }
+
+    @Test func theHeaderOfACodeBlock() {
+        #expect(CodeLexer.headerWord("ts title=\"a.ts\"") == "ts")
+        #expect(CodeLexer.headerWord("12:15:app/Todo.tsx") == "Todo.tsx")
+        #expect(CodeLexer.headerWord("swift linenos") == "swift")
+        #expect(CodeLexer.headerWord(nil) == "Code" && CodeLexer.headerWord("  ") == "Code")
+    }
 }
 
 struct TextToolTests {
