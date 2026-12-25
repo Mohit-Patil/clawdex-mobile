@@ -140,6 +140,54 @@ pub struct ErrorData {
     pub timeout_ms: Option<u64>,
 }
 
+impl ErrorData {
+    /// Only the word, and whether a retry can help. The caller adds the facts of section 14.
+    pub fn new(code: ErrorCode) -> Self {
+        use ErrorCode::*;
+        Self {
+            code,
+            retryable: matches!(
+                code,
+                AgentCrashed
+                    | AgentUnresponsive
+                    | QuotaExceeded
+                    | SessionOpenElsewhere
+                    | SessionActiveElsewhere
+                    | Timeout
+                    | BridgeShuttingDown
+                    | Internal
+                    | ProviderError
+            ),
+            retry_after_ms: None,
+            retry_at: None,
+            agent_id: None,
+            session_id: None,
+            action: None,
+            actions: None,
+            field: None,
+            what: None,
+            supported: None,
+            side: None,
+            found: None,
+            needed: None,
+            agent_code: None,
+            capability: None,
+            option_id: None,
+            value: None,
+            request_id: None,
+            upload_id: None,
+            elsewhere_at: None,
+            cwd: None,
+            path: None,
+            root: None,
+            command: None,
+            allowed: None,
+            limit: None,
+            timeout_ms: None,
+        }
+    }
+}
+
 words! { "snake_case";
     /// The words of `error.data.code`, `Turn.error.code` and `Agent.problem.code`. The last five
     /// appear only in turns.

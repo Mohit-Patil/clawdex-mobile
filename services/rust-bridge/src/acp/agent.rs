@@ -1,0 +1,197 @@
+//! What the rest of the bridge sees of an agent: one running process that it can call, and the
+//! messages that a session gets from it.
+
+use super::profile::AgentProfile;
+use crate::core::model::AgentId;
+use async_trait::async_trait;
+use serde_json::Value;
+use std::{fmt, time::Duration};
+use tokio::sync::mpsc;
+
+/// Our own number of a call to the agent.
+pub type CallId = i64;
+
+/// The error an agent answered with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+    pub data: Option<Value>,
+}
+
+/// Why a call to an agent brought no result.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AcpError {
+    Rpc(RpcError),
+    /// The process ended before it answered. Holds the exit status and the end of stderr.
+    Closed(String),
+    /// No answer within the limit. Holds the method.
+    Timeout(String),
+}
+
+/// A question of the agent. Every one gets exactly one answer: dropping it answers with an error,
+/// so that the agent never waits for ever.
+pub struct AgentRequest {
+    pub method: String,
+    pub params: Value,
+    id: Value,
+    answer: Option<Answer>,
+}
+
+type Answer = Box<dyn FnOnce(Result<Value, RpcError>) + Send>;
+
+impl AgentRequest {
+    /// `answer` writes the answer to the agent.
+    pub fn new(
+        id: Value,
+        method: String,
+        params: Value,
+        answer: impl FnOnce(Result<Value, RpcError>) + Send + 'static,
+    ) -> Self {
+        Self {
+            method,
+            params,
+            id,
+            answer: Some(Box::new(answer)),
+        }
+    }
+
+    /// The agent's own id of the request, a number or a string.
+    pub fn id(&self) -> &Value {
+        &self.id
+    }
+
+    pub fn respond(mut self, result: Value) {
+        self.send(Ok(result));
+    }
+
+    pub fn respond_error(mut self, code: i64, message: &str) {
+        self.send(Err(RpcError {
+            code,
+            message: message.to_string(),
+            data: None,
+        }));
+    }
+
+    fn send(&mut self, result: Result<Value, RpcError>) {
+        if let Some(answer) = self.answer.take() {
+            answer(result);
+        }
+    }
+}
+
+impl Drop for AgentRequest {
+    fn drop(&mut self) {
+        self.send(Err(RpcError {
+            code: -32603,
+            message: "The client did not answer this request.".to_string(),
+            data: None,
+        }));
+    }
+}
+
+impl fmt::Debug for AgentRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentRequest")
+            .field("id", &self.id)
+            .field("method", &self.method)
+            .field("params", &self.params)
+            .finish()
+    }
+}
+
+/// What an agent says about itself when it starts (design, section 6.4). A field is true when the
+/// agent has the call or the feature.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InitInfo {
+    pub version: Option<String>,
+    pub load: bool,
+    pub read: bool,
+    pub list: bool,
+    pub resume: bool,
+    pub close: bool,
+    pub fork: bool,
+    pub delete: bool,
+    pub title: bool,
+    pub options: bool,
+    pub images: bool,
+    pub steering: bool,
+    pub auth_status: bool,
+    pub logout: bool,
+    pub quota: bool,
+    /// `authMethods` as the agent sent them.
+    pub auth_methods: Vec<Value>,
+}
+
+/// One running agent process. A new process is a new `AgentConn` with a higher generation.
+#[async_trait]
+pub trait AgentConn: Send + Sync {
+    fn agent_id(&self) -> &AgentId;
+
+    /// Messages carry it, so that a session can drop what an earlier process sent.
+    fn generation(&self) -> u32;
+
+    fn init(&self) -> &InitInfo;
+
+    fn profile(&self) -> &'static AgentProfile;
+
+    /// For callers that are not a session. The answer may overtake updates.
+    async fn call(&self, method: &str, params: Value, limit: Duration) -> Result<Value, AcpError>;
+
+    /// For sessions: returns at once. The answer or the timeout arrives as `AgentMsg::CallDone` in
+    /// the mailbox of `session`, after every update that the agent wrote before it. Without a
+    /// `limit` it waits for as long as the process lives (`session/prompt`).
+    fn call_ordered(
+        &self,
+        session: &str,
+        method: &str,
+        params: Value,
+        limit: Option<Duration>,
+    ) -> CallId;
+
+    fn notify(&self, method: &str, params: Value);
+
+    /// From now on `mailbox` gets everything the agent sends for `session` and for its child
+    /// sessions, in the order it was written. A full mailbox makes the agent wait.
+    fn route(&self, session: &str, mailbox: mpsc::Sender<AgentMsg>);
+
+    fn unroute(&self, session: &str);
+}
+
+/// What a session gets from its agent. `agent_session` is the agent's own id of the session, or of
+/// the child session that the message is about.
+#[derive(Debug)]
+pub enum AgentMsg {
+    /// `update` is `params.update` of a `session/update`.
+    Update {
+        generation: u32,
+        agent_session: String,
+        update: Value,
+    },
+    /// `session/request_permission` or `elicitation/create`.
+    Request {
+        generation: u32,
+        agent_session: String,
+        request: AgentRequest,
+    },
+    /// The agent no longer wants the answer to this request.
+    Withdrawn { generation: u32, request_id: Value },
+    CallDone {
+        generation: u32,
+        call: CallId,
+        result: Result<Value, AcpError>,
+    },
+    /// The process is about to be stopped. The session ends its turn and answers what is open.
+    Stopping { generation: u32, reason: StopReason },
+    /// The process is gone. Nothing follows.
+    Closed { generation: u32, reason: String },
+}
+
+/// Why the bridge stops an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// The bridge itself stops or restarts.
+    BridgeExit,
+    /// Only this agent: a restart that somebody asked for, or nobody needs it.
+    AgentStop,
+}

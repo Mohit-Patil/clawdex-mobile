@@ -49,6 +49,7 @@ use tokio_tungstenite::{
     tungstenite::{client::IntoClientRequest, Message as UpstreamWsMessage},
 };
 
+pub mod acp;
 mod approvals;
 mod attachments;
 mod backend;
@@ -69,6 +70,7 @@ mod queue;
 mod server;
 mod services;
 mod state;
+pub mod state_dir;
 mod thread_list_stream;
 mod ui_surface;
 mod voice;
