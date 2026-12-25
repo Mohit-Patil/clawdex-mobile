@@ -23,12 +23,16 @@ use std::{
     sync::Arc,
 };
 
+/// What a frame with streamed text may hold beside that text, in bytes. A phone on a mobile network
+/// pays for it twenty times a second.
+const BESIDE_TEXT: usize = 400;
+
 /// An app that does what docs/bridge-protocol.md, section 10, tells it, and nothing more. So what
 /// it shows is right only if the frames are.
 ///
-/// It fails the test when the bridge breaks a promise of section 5: a frame that is too large, a
-/// hole between two events of a session, an event of a session that it does not follow, or an
-/// answer to nothing.
+/// It fails the test when the bridge breaks a promise of sections 5 and 9: a frame that is too
+/// large or that costs too much, a hole between two events of a session, an event of a session that
+/// it does not follow, or an answer to nothing.
 #[derive(Debug, Clone, Default)]
 pub struct Phone {
     /// The start of the bridge that the counters below belong to.
@@ -117,10 +121,11 @@ impl Phone {
     }
 
     pub fn receive(&mut self, frame: &str) {
-        assert!(frame.len() <= FRAME_BYTES, "a frame of {}", frame.len());
+        let bytes = frame.len();
+        assert!(bytes <= FRAME_BYTES, "a frame of {bytes}");
         let mut frame: Value = serde_json::from_str(frame).unwrap();
         if let Some(method) = frame["method"].as_str().map(str::to_string) {
-            return self.notified(&method, frame["params"].take());
+            return self.notified(&method, frame["params"].take(), bytes);
         }
         let sent = frame["id"].as_i64().and_then(|id| self.calls.remove(&id));
         let Some(sent) = sent else {
@@ -215,10 +220,10 @@ impl Phone {
         }
     }
 
-    fn notified(&mut self, method: &str, params: Value) {
+    fn notified(&mut self, method: &str, params: Value, bytes: usize) {
         assert!(self.instance.is_some(), "{method} came before hello");
         match method {
-            "session.event" => self.event(read(params)),
+            "session.event" => self.event(read(params), bytes),
             "sessions.changed" => self.list(read(params)),
             "request.changed" => {
                 // Step 12.
@@ -250,7 +255,11 @@ impl Phone {
     }
 
     /// Steps 9 and 14.
-    fn event(&mut self, events: SessionEvents) {
+    fn event(&mut self, events: SessionEvents, bytes: usize) {
+        if let [SessionEvent::Delta { text, .. }] = &events.events[..] {
+            let text = json!(text).to_string().len();
+            assert!(bytes <= text + BESIDE_TEXT, "{bytes} for {text} of text");
+        }
         let id = events.session_id;
         let Some(chat) = self.chats.get_mut(&id) else {
             // The answer to `session.leave` may still be on its way.
