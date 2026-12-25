@@ -61,12 +61,16 @@ const files: Json[] = readdirSync(FOLDER)
   .filter((name) => name.endsWith('.json'))
   .map((name) => JSON.parse(readFileSync(path.join(FOLDER, name), 'utf8')));
 
+/** The files that no test has taken yet. */
+const untouched = new Set<string>(files.map(({ name }) => name));
+
 /** A file by its name. With its `kind` and `frame` it is a step for `play`. */
 function file(name: string): Json {
   const found = files.find((entry) => entry.name === `legacy.${name}`);
   if (!found) {
     throw new Error(`contracts/legacy has no legacy.${name}.json`);
   }
+  untouched.delete(found.name);
   return found;
 }
 
@@ -74,7 +78,7 @@ const STORED_CHAT = file('thread.read.response').frame.result.thread;
 
 /** The files of one sort, as rows for `it.each`. */
 const table = (match: (entry: Json) => boolean): [string, Json][] =>
-  files.filter(match).map((entry) => [entry.name, entry]);
+  files.filter(match).map(({ name }) => [name, file(name.replace('legacy.', ''))]);
 
 const withParams = ({ kind, frame }: Json, params: Json): Json => ({
   kind,
@@ -102,7 +106,7 @@ const ITEM_TEXT: Record<string, (item: Json) => string> = {
   reasoning: ({ text }) => `Reasoning ${text}`,
   commandExecution: ({ status, command }) => `${orFailed(status, 'Ran', 'Command failed')} ${command}`,
   fileChange: ({ status, changes: [{ path: changed }] }) =>
-    `${orFailed(status, 'Applied file changes', 'File changes failed')} to ${path.basename(changed)}`,
+    `${orFailed(status, 'Applied file changes', 'File changes failed')} to ${path.win32.basename(changed)}`, // It cuts at "/" and at "\\".
   mcpToolCall: ({ status, server, tool }) =>
     `${orFailed(status, 'Called tool', 'Tool failed')} ${server} ${tool}`,
   toolCall: ({ status, tool }) =>
@@ -298,10 +302,9 @@ class Bridge {
       'bridge/approvals/list': this.waiting('approval').reverse(),
       ...this.answers,
     };
-    const name = `legacy.${method.replace('bridge/', '').replace(/\//g, '.')}.response`;
-    return method in known
-      ? { result: known[method] }
-      : (files.find((entry) => entry.name === name) ?? file('error.method_removed')).frame;
+    const name = `${method.replace('bridge/', '').replace(/\//g, '.')}.response`;
+    const isThere = files.some((entry) => entry.name === `legacy.${name}`);
+    return method in known ? { result: known[method] } : file(isThere ? name : 'error.method_removed').frame;
   }
 }
 
@@ -691,12 +694,10 @@ describe('the main screen', () => {
     await play([step]);
   });
 
-  const storedChats = files.flatMap(({ name, frames, frame }) =>
-    (frames ?? [{ frame }])
-      .map((step: Json) => [name, step.frame.result?.thread])
-      .filter(([, thread]: Json) => thread?.turns?.length > 0)
-  );
-  it.each(storedChats)('draws the chat of %s', async (_name, thread) => {
+  const chatOf = ({ frame, frames = [{ frame }] }: Json) => frames.at(-1).frame?.result?.thread;
+  const hasChat = (entry: Json) => chatOf(entry)?.turns?.length > 0;
+  it.each(table(hasChat))('draws the chat of %s', async (_name, entry) => {
+    const thread = chatOf(entry);
     await openChat(thread, (bridge) => {
       bridge.answers['thread/read'] = { thread };
     });
@@ -909,22 +910,33 @@ describe('the rest of the app', () => {
     );
   });
 
-  it('reads the account', async () => {
-    const { account, requiresOpenaiAuth } = file('account.read.response').frame.result;
-    expect(await phone.api.readAccount()).toMatchObject({ ...account, requiresOpenaiAuth });
+  // Two answers for the settings. The app puts what it knows of the account beside the rest.
+  const READS: Record<string, () => Promise<unknown>> = {
+    'legacy.account.read.response': () => phone.api.readAccount(),
+    'legacy.cursor.credentials.read.response': () => phone.api.readCursorCredentials(),
+  };
+  it.each(table(({ name }) => name in READS))('reads %s', async (name, { frame }) => {
+    const { account, ...rest } = frame.result;
+    expect(await READS[name]()).toMatchObject({ ...account, ...rest });
   });
 
   const isPush = ({ kind, frame }: Json) => kind === 'http' && Array.isArray(frame.request.body);
-  it.each(table(isPush))('finds the chat of %s', (_name, { frame }) => {
-    for (const { data } of frame.request.body) {
+  it.each(table(isPush))('opens the chat of %s, and has buttons for an approval only', (name, { frame }) => {
+    const isApproval = name === 'legacy.push.payload.approval';
+    for (const { data, categoryId } of frame.request.body) {
       const { threadId, approvalId } = data;
       expect(parsePushNavigationTarget(data)).toEqual({ type: expect.any(String), threadId, approvalId });
+      // The buttons say yes or no to the request with this id, and the app does not show what it is about.
+      expect(categoryId).toBe(isApproval ? APPROVAL_CATEGORY_ID : undefined);
+      expect(isApproval).toBe(isApproval && Boolean(approvalId));
     }
   });
+});
 
-  it('has buttons under the message about an approval, and knows which one they answer', () => {
-    const [{ categoryId, data }] = file('push.payload.approval').frame.request.body;
-    expect(categoryId).toBe(APPROVAL_CATEGORY_ID);
-    expect(data.approvalId).toEqual(expect.any(String));
-  });
+// The last test: by now the others have taken what they play.
+it('leaves no file out', () => {
+  expect([...untouched]).toEqual([
+    'legacy.thread.resume.request', // The app sends other fields, and goes on whatever the answer is.
+    'legacy.thread.status.changed.notification', // It never comes alone. The scenarios have it.
+  ]);
 });
