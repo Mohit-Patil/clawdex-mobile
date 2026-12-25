@@ -19,10 +19,11 @@ use super::{
     error::Result,
     hub::ItemContent,
     model::{
-        AgentId, AgentOptions, AgentView, Answers, Delivery, HistoryPage, Item, Lock, Ms, Opened,
-        OptionCategory, OptionValue, Part, PartChunk, QueueView, Request, ResolveAction, Resolved,
-        ResolvingClient, Rev, SeenResult, SendResult, SessionDetail, SessionId, SessionRow,
-        SessionsChanged, SessionsPage, ShownBlock, StopResult, Turn, Workspace,
+        AgentId, AgentOptions, AgentOptionsResult, AgentView, Answers, Delivery, HistoryPage, Item,
+        Lock, Ms, Opened, OptionCategory, OptionValue, Part, PartChunk, QueueView, Request,
+        ResolveAction, Resolved, ResolvingClient, Rev, SeenResult, SendResult, SessionDetail,
+        SessionId, SessionRow, SessionsChanged, SessionsPage, ShownBlock, StopResult,
+        TrustFolderResult, Turn, Workspace,
     },
 };
 use crate::acp::{agent::AgentConn, profile::AgentProfile};
@@ -171,7 +172,7 @@ pub trait AgentsApi: Send + Sync {
 
     /// What a new session in this folder can be set to. No session is created for it: an agent that
     /// cannot say it without one answers `last_options`, or nothing.
-    async fn options(&self, id: &AgentId, cwd: &Path) -> Result<AgentOptions>;
+    async fn options(&self, id: &AgentId, cwd: &Path) -> Result<AgentOptionsResult>;
 
     /// What `saw_options` was told last, also before the bridge was restarted.
     fn last_options(&self, id: &AgentId) -> Option<AgentOptions>;
@@ -184,6 +185,10 @@ pub trait AgentsApi: Send + Sync {
     /// The approval mode of new sessions. `None` leaves it to the agent.
     fn set_default_mode(&self, id: &AgentId, mode: Option<String>) -> Result<AgentView>;
 
+    /// The person agrees that the agent uses the settings which the project of this folder has for
+    /// it. `folder_ok` lets every folder of the project pass from here on.
+    fn trust_folder(&self, id: &AgentId, cwd: &Path) -> Result<TrustFolderResult>;
+
     /// Each edge holds one per connected client. While there is one the agents are kept running and
     /// are asked for their sessions.
     fn client_connected(&self) -> Guard;
@@ -193,8 +198,13 @@ pub trait AgentsApi: Send + Sync {
     /// The running agent. Starts it when it does not run and waits for it, at most 90 seconds.
     async fn conn(&self, id: &AgentId) -> Result<Arc<dyn AgentConn>>;
 
-    /// Asked before every call that hands this folder to the agent (design, section 11.1).
+    /// Asked before every call that hands this folder to the agent (design, section 11.1). The error
+    /// is `folder_untrusted`; its `root` is the project, without links.
     fn folder_ok(&self, id: &AgentId, cwd: &Path) -> Result<()>;
+
+    /// As `trust_folder`, but because of a session that the person had in the project with the
+    /// agent's own program.
+    fn trust_by_sessions(&self, id: &AgentId, cwd: &Path) -> Result<()>;
 
     /// Every session tells what it offers when it is attached and when that changes.
     fn saw_options(&self, id: &AgentId, seen: AgentOptions);

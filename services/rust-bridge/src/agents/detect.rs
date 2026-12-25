@@ -213,6 +213,7 @@ impl Detection {
                 sign_out: false,
             },
             defaults: AgentDefaults { mode: None },
+            listed_at: None,
             quota: None,
         }
     }

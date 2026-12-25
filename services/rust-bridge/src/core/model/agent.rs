@@ -20,6 +20,11 @@ words! { "camelCase";
 
     /// How a sign-in is carried out.
     AuthMethodKind { DeviceCode, Browser, Terminal, ApiKey, Other }
+
+    /// How the bridge knows the mode of a session that does not exist yet. `Default`: it is
+    /// `AgentDefaults::mode`. `Agent`: the agent answered for this folder. `LastSession`: the newest
+    /// session that the bridge had with the agent runs in it.
+    StartSource { Default, Agent, LastSession, Unknown }
 }
 
 /// A coding agent on the computer.
@@ -42,6 +47,10 @@ pub struct AgentView {
     pub auth: Auth,
     pub can: AgentCan,
     pub defaults: AgentDefaults,
+    /// When this run of the bridge last read the sessions of the agent. Without it the list of
+    /// sessions lacks them, which does not mean that there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listed_at: Option<Ms>,
     /// `null` when the agent does not report usage limits.
     pub quota: Option<Vec<Quota>>,
 }
@@ -155,12 +164,49 @@ pub struct AgentOptionsParams {
     pub cwd: String,
 }
 
-/// What the agent offers for a new session, before the session exists.
+/// What the agent offers for a session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentOptions {
     pub options: Vec<OptionDesc>,
     pub commands: Vec<SlashCommand>,
+}
+
+/// Result of `agents.options`: what a new session offers, before it exists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOptionsResult {
+    #[serde(flatten)]
+    pub offered: AgentOptions,
+    pub start: StartMode,
+}
+
+/// The mode that a new session gets when the client names none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartMode {
+    /// A value of the option for the mode. `null` when nobody knows it before the session exists.
+    pub mode: Option<String>,
+    pub source: StartSource,
+}
+
+/// Params of `agents.trustFolder`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustFolderParams {
+    pub agent_id: AgentId,
+    /// The folder of the call that failed with `folder_untrusted`.
+    pub cwd: String,
+}
+
+/// Result of `agents.trustFolder`: the decision that was stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustFolderResult {
+    pub agent_id: AgentId,
+    /// The root of the project that the folder belongs to. The decision holds for all of it.
+    pub root: String,
+    pub trusted_at: Ms,
 }
 
 /// Params of `agents.signIn`.

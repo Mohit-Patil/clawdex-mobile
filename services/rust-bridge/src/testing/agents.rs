@@ -9,15 +9,16 @@ use crate::{
         error::{CoreError, Result},
         hub::{Change, Hub},
         model::{
-            AgentId, AgentList, AgentOptions, AgentResult, AgentView, ErrorCode, Request,
-            RequestState, ResolveAction, Resolved, ResolvingClient, SignInResult,
+            AgentId, AgentList, AgentOptions, AgentOptionsResult, AgentResult, AgentView,
+            ErrorCode, Request, RequestState, ResolveAction, Resolved, ResolvingClient,
+            SignInResult, TrustFolderResult,
         },
     },
 };
 use async_trait::async_trait;
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -41,6 +42,7 @@ struct State {
     /// What the next call that can fail answers.
     failure: Option<CoreError>,
     refused_folders: Option<CoreError>,
+    trusted_by_sessions: Vec<PathBuf>,
     /// Counts the guards of `client_connected`. This is one more.
     clients: Arc<()>,
     /// The same for `in_use`.
@@ -61,6 +63,7 @@ impl FakeAgents {
                 refreshed: Vec::new(),
                 failure: None,
                 refused_folders: None,
+                trusted_by_sessions: Vec::new(),
                 clients: Arc::new(()),
                 in_use: HashMap::new(),
             }),
@@ -85,9 +88,15 @@ impl FakeAgents {
         self.state().failure = Some(error);
     }
 
-    /// From here on `folder_ok` answers this. `None`: every folder is fine again.
+    /// From here on `folder_ok` answers this, until somebody trusts a folder. `None`: every folder is
+    /// fine again.
     pub fn refuse_folders(&self, error: Option<CoreError>) {
         self.state().refused_folders = error;
+    }
+
+    /// The folders that `trust_by_sessions` was called with.
+    pub fn trusted_by_sessions(&self) -> Vec<PathBuf> {
+        self.state().trusted_by_sessions.clone()
     }
 
     /// Publishes the change as well.
@@ -183,7 +192,7 @@ impl AgentsApi for FakeAgents {
         })
     }
 
-    async fn options(&self, id: &AgentId, _cwd: &Path) -> Result<AgentOptions> {
+    async fn options(&self, id: &AgentId, _cwd: &Path) -> Result<AgentOptionsResult> {
         self.may_fail()?;
         self.view(id).ok_or_else(|| unknown("agent"))?;
         Ok(result("agents.options"))
@@ -213,6 +222,12 @@ impl AgentsApi for FakeAgents {
         self.change(id, |view| view.defaults.mode = mode)
     }
 
+    fn trust_folder(&self, id: &AgentId, _cwd: &Path) -> Result<TrustFolderResult> {
+        self.view(id).ok_or_else(|| unknown("agent"))?;
+        self.refuse_folders(None);
+        Ok(result("agents.trustFolder"))
+    }
+
     fn client_connected(&self) -> Guard {
         let guards = self.state().clients.clone();
         Guard::new(move || drop(guards))
@@ -233,6 +248,12 @@ impl AgentsApi for FakeAgents {
 
     fn folder_ok(&self, _id: &AgentId, _cwd: &Path) -> Result<()> {
         self.state().refused_folders.clone().map_or(Ok(()), Err)
+    }
+
+    fn trust_by_sessions(&self, _id: &AgentId, cwd: &Path) -> Result<()> {
+        self.refuse_folders(None);
+        self.state().trusted_by_sessions.push(cwd.to_path_buf());
+        Ok(())
     }
 
     fn saw_options(&self, id: &AgentId, seen: AgentOptions) {

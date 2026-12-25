@@ -1,0 +1,14 @@
+{
+  "name": "agents.options.unknown.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "method": "agents.options",
+    "params": {
+      "agentId": "opencode",
+      "cwd": "/home/dev/app"
+    }
+  }
+}

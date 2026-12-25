@@ -26,14 +26,15 @@ pub type Shape = fn(&Value) -> Result<Value, ShapeError>;
 pub type ShapeError = serde_path_to_error::Error<serde_json::Error>;
 
 /// In the order of the protocol's method index.
-pub static METHODS: [Method; 53] = [
+pub static METHODS: [Method; 54] = [
     method::<HelloParams, HelloResult>("hello"),
     method::<Empty, BridgeView>("bridge.status"),
     method::<BridgeUpdateParams, JobStarted>("bridge.update"),
     method::<Empty, JobStarted>("bridge.restart"),
     method::<ClientStateParams, Empty>("client.setState"),
     method::<AgentsListParams, AgentList>("agents.list"),
-    method::<AgentOptionsParams, AgentOptions>("agents.options"),
+    method::<AgentOptionsParams, AgentOptionsResult>("agents.options"),
+    method::<TrustFolderParams, TrustFolderResult>("agents.trustFolder"),
     method::<SignInParams, SignInResult>("agents.signIn"),
     method::<AgentParams, AgentResult>("agents.signOut"),
     method::<AgentSetParams, AgentResult>("agents.set"),

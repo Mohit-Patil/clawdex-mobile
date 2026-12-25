@@ -1,0 +1,17 @@
+{
+  "name": "agents.options.unknown.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "result": {
+      "options": [],
+      "commands": [],
+      "start": {
+        "mode": null,
+        "source": "unknown"
+      }
+    }
+  }
+}

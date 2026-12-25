@@ -192,7 +192,7 @@ const METHOD_INDEX: &str = "
 | Group | Methods |
 |---|---|
 | Handshake and bridge | `hello`, `bridge.status`, `bridge.update`, `bridge.restart`, `client.setState` |
-| Agents | `agents.list`, `agents.options`, `agents.signIn`, `agents.signOut`, `agents.set`, `agents.restart` |
+| Agents | `agents.list`, `agents.options`, `agents.trustFolder`, `agents.signIn`, `agents.signOut`, `agents.set`, `agents.restart` |
 | Sessions | `sessions.list`, `session.create`, `session.open`, `session.leave`, `session.history`, `session.setOption`, `session.rename`, `session.archive`, `session.delete`, `session.fork`, `session.release`, `session.seen` |
 | Messages and turns | `session.send`, `session.stop`, `queue.update` |
 | Requests | `request.resolve` |

@@ -136,7 +136,11 @@
           "description": "Switch to plan mode.",
           "hint": "what to plan"
         }
-      ]
+      ],
+      "start": {
+        "mode": "agent",
+        "source": "agent"
+      }
     }
   }
 }

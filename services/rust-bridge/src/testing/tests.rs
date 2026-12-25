@@ -603,6 +603,15 @@ async fn it_shows_what_an_edge_and_the_core_told_the_agents() {
     let folder = Path::new("/home/dev/app");
     assert_eq!(agents.folder_ok(&codex, folder), Ok(()));
     let refused = CoreError::new(ErrorCode::CwdInvalid, "Not this one.");
-    agents.refuse_folders(Some(refused.clone()));
-    assert_eq!(agents.folder_ok(&codex, folder), Err(refused));
+    let refuse = || agents.refuse_folders(Some(refused.clone()));
+    refuse();
+    assert_eq!(agents.folder_ok(&codex, folder), Err(refused.clone()));
+    let trusted = agents.trust_folder(&codex, folder);
+    assert_eq!(trusted, Ok(result("agents.trustFolder")));
+    assert_eq!(agents.folder_ok(&codex, folder), Ok(()));
+
+    refuse();
+    assert_eq!(agents.trust_by_sessions(&codex, folder), Ok(()));
+    assert_eq!(agents.folder_ok(&codex, folder), Ok(()));
+    assert_eq!(agents.trusted_by_sessions(), [folder]);
 }
