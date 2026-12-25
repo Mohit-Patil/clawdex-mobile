@@ -73,6 +73,7 @@ mod pairing;
 pub mod paths;
 mod preview;
 mod process_ctl;
+mod process_group;
 mod protocol;
 mod push;
 mod queue;

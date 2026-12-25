@@ -2,7 +2,7 @@
 //! also when it closes the handle itself because the bridge has died. So nothing is left behind, and
 //! `children.json` is not needed.
 
-use crate::{core::model::AgentId, state_dir::StateDir};
+use crate::{core::model::AgentId, process_group::CREATE_NO_WINDOW, state_dir::StateDir};
 use std::{
     ffi::c_void,
     io,
@@ -11,7 +11,6 @@ use std::{
 use tokio::process::{Child, Command};
 
 const CREATE_SUSPENDED: u32 = 0x0000_0004;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A program and everything it started, except what left the job on purpose. Dropping it kills them
 /// all.

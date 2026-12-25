@@ -3,6 +3,7 @@
 
 use crate::{
     core::model::{AgentId, Ms},
+    process_group::{kill_group, own_session, terminate_group},
     state_dir::{StateDir, StateFile},
 };
 use serde::{Deserialize, Serialize};
@@ -22,16 +23,7 @@ pub struct Group {
 
 impl Group {
     pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
-        // A session of its own is also a process group of its own, and it has no terminal: `Ctrl-C`
-        // in the bridge's terminal does not reach the agent, and the agent cannot ask questions
-        // there.
-        // SAFETY: `setsid` may be called between `fork` and `exec`.
-        unsafe {
-            command.pre_exec(|| match libc::setsid() {
-                -1 => Err(io::Error::last_os_error()),
-                _ => Ok(()),
-            });
-        }
+        own_session(command);
         let child = command.spawn()?;
         let leader = child
             .id()
@@ -58,11 +50,11 @@ impl Group {
     }
 
     pub fn terminate(&self) {
-        signal(self.leader, libc::SIGTERM);
+        terminate_group(self.leader);
     }
 
     pub fn kill(&self) {
-        signal(self.leader, libc::SIGKILL);
+        kill_group(self.leader);
     }
 }
 
@@ -77,14 +69,6 @@ impl Drop for Group {
                 records.retain(|record| record.pid != self.leader)
             });
         }
-    }
-}
-
-/// An error means that nobody is left.
-fn signal(leader: u32, signal: libc::c_int) {
-    if let Ok(group) = libc::pid_t::try_from(leader) {
-        // SAFETY: a plain system call.
-        unsafe { libc::killpg(group, signal) };
     }
 }
 
@@ -133,7 +117,7 @@ pub fn reap_orphans(state: &StateDir) -> Vec<u32> {
         records.retain(Record::still_runs);
         let orphans: Vec<_> = records.drain(..).map(|record| record.pid).collect();
         for orphan in &orphans {
-            signal(*orphan, libc::SIGKILL);
+            kill_group(*orphan);
         }
         orphans
     })

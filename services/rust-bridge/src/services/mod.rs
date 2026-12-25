@@ -65,10 +65,8 @@ pub(crate) fn quiet_program(name: &str) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    // The bridge runs in the background. From there Windows opens a window for every program that
-    // does not ask for none (CREATE_NO_WINDOW).
     #[cfg(windows)]
-    program.creation_flags(0x0800_0000);
+    program.creation_flags(crate::process_group::CREATE_NO_WINDOW);
     program
 }
 

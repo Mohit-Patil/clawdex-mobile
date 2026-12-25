@@ -1,8 +1,11 @@
 //! Runs one program to its end: Git, and the commands of the terminal.
 
-use crate::core::{
-    error::{CoreError, Result},
-    model::ErrorCode,
+use crate::{
+    core::{
+        error::{CoreError, Result},
+        model::ErrorCode,
+    },
+    process_group::*,
 };
 use futures_util::future::{select, Either};
 use std::{io, pin::pin, process::Stdio, time::Duration};
@@ -194,24 +197,6 @@ fn not_started(command: &Command, error: &io::Error) -> CoreError {
     }
 }
 
-/// Gives the program a session of its own. Without a terminal, a question to a person fails at
-/// once instead of waiting for an answer. The session is also a process group, so that a timeout
-/// can end everything that belongs to it.
-#[cfg(unix)]
-fn own_session(command: &mut Command) {
-    // SAFETY: the closure runs between `fork` and `exec`, where only calls like `setsid` are
-    // allowed. It does nothing else.
-    unsafe {
-        command.pre_exec(|| match libc::setsid() {
-            -1 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        });
-    }
-}
-
-#[cfg(windows)]
-fn own_session(_command: &mut Command) {}
-
 enum Signal {
     Terminate,
     Kill,
@@ -224,21 +209,20 @@ struct Group(Option<u32>);
 impl Group {
     #[cfg(unix)]
     fn signal(&self, signal: Signal) {
-        let Some(id) = self.0 else { return };
-        let signal = match signal {
-            Signal::Terminate => libc::SIGTERM,
-            Signal::Kill => libc::SIGKILL,
-        };
-        // It fails when nothing of the group is left, which is what is wanted.
-        // SAFETY: the call takes two numbers and touches no memory.
-        unsafe { libc::killpg(id as i32, signal) };
+        let Some(leader) = self.0 else { return };
+        match signal {
+            Signal::Terminate => terminate_group(leader),
+            Signal::Kill => kill_group(leader),
+        }
     }
 
     #[cfg(windows)]
     fn signal(&self, _signal: Signal) {
+        use std::os::windows::process::CommandExt;
         // Windows knows no polite way to end a program that has no window.
         let Some(id) = self.0 else { return };
         let _ = std::process::Command::new("taskkill")
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["/PID", &id.to_string(), "/T", "/F"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
