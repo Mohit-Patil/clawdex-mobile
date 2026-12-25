@@ -46,6 +46,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Before the simulator boots: the first boot starves the machine for minutes and even
+      # hashing files then times out.
+      - uses: actions/cache@v6
+        with:
+          path: apps/ios/build/SourcePackages
+          key: spm-${{ matrix.image }}-${{ hashFiles('apps/ios/Clawdex.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
       # Booting takes a minute or more, so it runs while the app compiles.
       - name: Boot the newest matching simulator
         run: |
@@ -58,11 +65,6 @@ jobs:
           if [ -z "$udid" ]; then xcrun simctl list devices available; exit 1; fi
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
-
-      - uses: actions/cache@v6
-        with:
-          path: apps/ios/build/SourcePackages
-          key: spm-${{ matrix.image }}-${{ hashFiles('apps/ios/**/Package.resolved') }}
 
       # Ad hoc signing needs no account. Do not use CODE_SIGNING_ALLOWED=NO here: it drops the
       # entitlements, and the Keychain then fails in the simulator with -34018.
@@ -122,6 +124,8 @@ jobs:
   # WebSocket message the system APIs accept. Temporary.
   network-policy:
     name: Network policy probe (${{ matrix.runner }})
+    needs: app
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
