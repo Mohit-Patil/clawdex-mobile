@@ -76,6 +76,7 @@ private struct ChangesView: View {
             store.clearResult()
             await store.reload()
         }
+        .task(id: git) { await store.follow(git) }
         .onChange(of: isOnline) { _, isOnline in if isOnline { Task { await store.reload() } } }
         .task(id: store.lastResult) {
             guard store.lastResult != nil else { return }

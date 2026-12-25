@@ -69,6 +69,7 @@ extension AppModel {
                     for feed in computer.feeds.values where feed.summary.cwd == changes.cwd { feed.rederive() }
                 }
                 files = changes.files
+                store.read = changes
                 store.branch = changes.branch
                 store.ahead = changes.ahead
                 if changes.isTruncated { changesWork.cut.insert(store.ref) } else { changesWork.cut.remove(store.ref) }

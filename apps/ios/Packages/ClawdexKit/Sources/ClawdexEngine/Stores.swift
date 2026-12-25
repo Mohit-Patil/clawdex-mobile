@@ -182,6 +182,8 @@ public enum ChangesRules {
     /// Git's own words after one that failed. Shown in a mono box until the next action.
     public package(set) var lastFailure: String?
     public package(set) var isCommitting = false
+    /// What Git said when the list was last read.
+    package var read: ChangeSet?
     package var perform: @MainActor (ChangesAction) async -> Void = { _ in }
     /// Called after a viewed mark changed, so the marks are saved (`AppModel.saveViewed`).
     package var viewedChanged: @MainActor () -> Void = {}
@@ -196,6 +198,12 @@ public enum ChangesRules {
 
     /// Reads the file list again. Folds and viewed marks of files that are still there stay.
     public func reload() async { await perform(.reload) }
+    /// The computer sent Git news of the folder while the list is on screen. Rule: the uncommitted list is read again when
+    /// the news differs from what it shows; not while a commit is on its way, which reads it at its end.
+    public func follow(_ git: ChangeSet?) async {
+        guard scope == .uncommitted, load == .loaded, !isCommitting, let git, git != read else { return }
+        await reload()
+    }
     /// Switches between uncommitted changes and one run's changes.
     public func setScope(_ scope: ChangeScope) async { await perform(.scope(scope)) }
     /// Called when a file header comes into view.

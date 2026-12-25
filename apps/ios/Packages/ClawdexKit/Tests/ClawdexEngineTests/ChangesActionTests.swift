@@ -173,4 +173,18 @@ import Testing
         feed.ask(about: "src/a.ts", line: DiffLine(kind: .added, text: "  let a = 1", oldNumber: nil, newNumber: 7))
         #expect(feed.composer.text == "Why? @src/a.ts @src/a.ts:7\n> let a = 1\n" && feed.composer.attachments.map(\.path) == ["src/a.ts"])
     }
+
+    @Test func theListFollowsGitNews() async {
+        let news = ChangeSet(cwd: "/x", branch: "main", files: [ChangedFile(path: "a", additions: 9)])
+        func reads() -> Int { link.received.filter { $0 == "LoadChanges" }.count }
+        await store.follow(news)
+        #expect(reads() == 0) // the screen reads the list itself first
+        await reload([ChangedFile(path: "a", additions: 1)])
+        await store.follow(bench.store.git["/x"])
+        #expect(reads() == 1)
+        link.on(LoadChanges.self) { _ in news }
+        await store.follow(news)
+        await store.follow(news)
+        #expect(reads() == 2 && store.files.map(\.file.additions) == [9])
+    }
 }

@@ -81,8 +81,8 @@ struct CommitSheet: View {
             Button("Cancel", role: .cancel) {}
         }
         .task {
-            // Opened from a thread, the list may never have been read.
-            if store.load != .loaded { await store.reload() }
+            // Opened from a thread, the list may never have been read, or long ago.
+            if store.load == .loaded { await store.follow(model.feed(store.ref)?.git) } else { await store.reload() }
             guard checked == nil else { return }
             let staged = store.files.filter(\.file.isStaged)
             checked = Set((staged.isEmpty ? store.files : staged).map(\.id))
