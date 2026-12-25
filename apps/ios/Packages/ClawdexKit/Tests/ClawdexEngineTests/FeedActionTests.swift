@@ -114,10 +114,11 @@ private final class Owner: DeviceAuth {
         var copy = bench.summary
         copy.id = "codex:copy"
         link.fail("ForkSession", with: BridgeError(.timeout))
-        #expect(await feed.fork() == nil)
+        let refused = await feed.fork()
+        #expect(refused.copy == nil && refused.failure == "Studio-mac did not answer in time.")
         link.fail("ForkSession", with: nil)
         link.on(ForkSession.self) { [copy] _ in SessionCopied(summary: copy) }
-        #expect(await feed.fork() == SessionRef(computer: "c1", session: "codex:copy"))
+        #expect(await feed.fork().copy == SessionRef(computer: "c1", session: "codex:copy"))
         #expect(bench.store.session("codex:copy") != nil && !link.received.contains("OpenSession"))
         let ids = link.calls.compactMap { ($0 as? ForkSession)?.clientSessionID }
         #expect(ids.count == 2 && ids[0] == ids[1]) // the first try may have made the copy

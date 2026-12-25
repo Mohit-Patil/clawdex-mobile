@@ -12,9 +12,10 @@ import Observation
         case loading
         /// In step with the computer.
         case live
-        /// The computer cannot be reached: what this phone saved at that time.
-        case saved(at: Date)
-        /// The first page could not be read: the catalogue's sentence with its action, "Retry" when it names none.
+        /// What this phone saved at that time: the computer cannot be reached, or it refused to open the session and
+        /// `problem` says why. `appear()` tries again.
+        case saved(at: Date, problem: FailureCopy? = nil)
+        /// Nothing is saved and the first page could not be read: the catalogue's sentence with its action, "Retry" when it names none.
         /// For a folder that has to be trusted first the action is "Trust folder" (`AppModel.trustFolder`).
         case failed(FailureCopy)
         /// The session no longer exists on the computer.
@@ -22,7 +23,10 @@ import Observation
     }
 
     public let ref: SessionRef
-    public package(set) var load = Load.idle
+    public package(set) var load = Load.idle {
+        // Whether a background command still runs is known only while the feed is live.
+        didSet { if (oldValue == .live) != (load == .live) { rederive() } }
+    }
     /// True between `appear()` and `disappear()`: the thread is on screen.
     public package(set) var isOnScreen = false
     /// Everything the phone holds of the session. Not observed: a text delta changes it up to 20 times a second.
@@ -212,6 +216,7 @@ import Observation
         context.canCommit = !(git?.files.isEmpty ?? true)
         context.agentReady = agent?.problem == nil && agent?.state == .ready
         context.previews = previews
+        context.isLive = load == .live
         context.isLoadingEarlier = isLoadingEarlier
         context.earlierFailed = earlierFailed
         context.rowLimit = rowLimit

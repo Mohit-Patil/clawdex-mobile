@@ -31,7 +31,7 @@ struct TimelineRowView: View {
         }
     }
 
-    private var savedAt: Date? { if case .saved(let at) = feed.load { at } else { nil } }
+    private var savedAt: Date? { if case .saved(let at, _) = feed.load { at } else { nil } }
 }
 
 // MARK: A person's message
@@ -210,7 +210,11 @@ private struct FailureButtons: View {
             case .tryAgainOrCopy:
                 button { model.outbox.retry(id) }
                 if feed.head.can.fork {
-                    Button { Task { if let copy = await feed.fork() { model.router.open(copy) } } } label: { BubbleButtonLabel(title: "Continue in a copy") }
+                    Button { Task {
+                            let (copy, failure) = await feed.fork()
+                            BubbleNotes.shared.texts[row] = failure
+                            if let copy { model.router.open(copy) }
+                        } } label: { BubbleButtonLabel(title: "Continue in a copy") }
                 }
             case .start: button { model.startHeld(id) }
             case .trustFolder:

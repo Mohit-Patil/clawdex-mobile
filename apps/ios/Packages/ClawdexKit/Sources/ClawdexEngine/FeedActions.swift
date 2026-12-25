@@ -23,7 +23,7 @@ extension SessionFeed {
             state.items.first { item in if case .user(let user) = item.content { matches(item, user) } else { false } }
         }
         let message = first { started != nil && $1.clientMessageID == started } ?? first { item, _ in item.turnID == turn }
-        guard let message, case .user(let user) = message.content else { return "The message that started this run is no longer on this phone." }
+        guard let message, case .user(let user) = message.content else { return Wording.startIsGone }
         var text = message.text
         if message.isTruncated || state.incomplete.contains(message.id) {
             guard let whole = await fullText(of: message.id, part: .text) else { return sentence(for: BridgeError(isOnline ? .other : .offline)) }
@@ -56,7 +56,7 @@ extension SessionFeed {
         defer { if answering == request { answering = nil } }
         if case .option(let id) = choice, let option = asked.options.first(where: { $0.id == id }),
            RequestRules.needsDeviceAuth(option.kind, setting: settings().confirmAlwaysWithDeviceAuth) {
-            guard await computer.env?.deviceAuth?.confirm(reason: "Confirm to allow this from now on.") == true, openRequests.contains(where: { $0.id == request }) else { return }
+            guard await computer.env?.deviceAuth?.confirm(reason: Wording.confirmAlways(agent: agentName)) == true, openRequests.contains(where: { $0.id == request }) else { return }
         }
         var choice = choice
         if case .answers(let values) = choice { choice = .answers(RequestRules.payload(values)) }
@@ -91,13 +91,18 @@ extension SessionFeed {
     @discardableResult public func editQueue(_ edit: QueueEdit) async -> String? { await failure(of: EditQueue(session: ref.session, edit: edit)) }
 
     /// "Continue in a copy": `ForkSession` with a new client id; the copy joins the index (`ComputerStore.adopt`) and
-    /// its address is returned, so the caller can open it. Nil with `load` unchanged on failure.
-    public func fork() async -> SessionRef? {
+    /// its address is returned, so the caller can open it. On failure the sentence to show, with `load` unchanged.
+    public func fork() async -> (copy: SessionRef?, failure: String?) {
         let id = actionWork.copyID ?? newID()
         actionWork.copyID = id
-        guard let computer, let copied = try? await computer.call(ForkSession(session: ref.session, clientSessionID: id)) else { return nil }
-        actionWork.copyID = nil
-        return computer.adopt(copied)
+        do {
+            guard let computer else { throw BridgeError(.offline) }
+            let copied = try await computer.call(ForkSession(session: ref.session, clientSessionID: id))
+            actionWork.copyID = nil
+            return (computer.adopt(copied), nil)
+        } catch {
+            return (nil, sentence(for: error))
+        }
     }
 
     /// "Hand back to the terminal". Returns the sentence to show when it failed.
@@ -150,8 +155,10 @@ extension SessionFeed {
 
     private func newID() -> String { computer?.env?.newID() ?? UUID().uuidString.lowercased() }
 
+    private var agentName: String { computer?.agent(summary.agentID)?.name ?? "The agent" }
+
     private func sentence(for error: any Error) -> String {
-        Wording.failure(error as? BridgeError ?? BridgeError(.other), agent: computer?.agent(summary.agentID)?.name ?? "The agent",
+        Wording.failure(error as? BridgeError ?? BridgeError(.other), agent: agentName,
                         computer: computer?.computer.name ?? "the computer").text
     }
 

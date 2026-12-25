@@ -34,6 +34,15 @@ struct DeriverTests {
         TimelineDeriver.rows(state, folds: folds, context: context).map(\.id)
     }
 
+    @Test func anEditWithoutAPatchHasNoNumbersAndAnUnknownErrorIsSaidOnce() {
+        let change = FileChange(path: "a.bin", noDiff: true)
+        var state = run(.failed, items: [tool("e1", call: ToolCall(kind: .edit, files: [change]))])
+        state.turns[0].error = TurnError(code: .other, message: "Disk is full.")
+        let rows = TimelineDeriver.rows(state)
+        #expect(rows.contains { if case .step(let step) = $0.content { step.result == nil } else { false } })
+        #expect(rows.contains { if case .error(let error) = $0.content { error.title == "Disk is full." && error.detail == nil } else { false } })
+    }
+
     @Test func aRunWithTextACommandADiffAndAnApproval() {
         let change = FileChange(path: "src/lib/dates.ts", additions: 6, deletions: 4)
         var context = RowContext()

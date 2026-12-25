@@ -36,8 +36,8 @@ extension SessionFeed {
     /// `FeedState.apply`, its requests through `ComputerStore.replaceRequests`; then the store's `onChange` is
     /// called, which settles the outbox. `load` afterwards: `.live`; `.gone` when the computer answers that the
     /// session does not exist and its agent's list has been read (`IndexRules.isGone`), else the saved copy stays
-    /// and the feed opens again after the next agent list; `.failed` with the catalogue's copy for any other error
-    /// when nothing is saved.
+    /// and the feed opens again after the next agent list; for any other error the catalogue's copy, in `.failed` when
+    /// nothing is saved and else in `.saved`.
     public func appear() async {
         isOnScreen = true
         guard !rowsAreScripted, let computer else { return }
@@ -127,6 +127,7 @@ extension SessionFeed {
         lifeWork.early = []
         switch load {
         case .live where !isOnlyHere: load = .saved(at: now)
+        case .saved(let at, _?): load = .saved(at: at)
         case .loading: load = .failed(offlineCopy)
         default: break
         }
@@ -223,15 +224,14 @@ extension SessionFeed {
         switch error.code {
         case .notFound, .sessionGone:
             if IndexRules.isGone(summary, agents: computer.agents) { load = .gone } else { lifeWork.waitsForList = true }
-        case .folderUntrusted:
-            load = .failed(copy)
         default:
-            if !holdsContent {
+            guard holdsContent else {
                 load = .failed(copy)
-                rederive()
-            } else if load == .live {
-                load = .saved(at: now)
+                return rederive()
             }
+            // A link that is gone is not this session's problem: the connection's own banner says so.
+            let problem = error.code == .offline ? nil : copy
+            if case .saved(let at, _) = load { load = .saved(at: at, problem: problem) } else { load = .saved(at: now, problem: problem) }
         }
     }
 

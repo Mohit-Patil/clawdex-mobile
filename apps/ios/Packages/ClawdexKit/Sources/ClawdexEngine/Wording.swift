@@ -126,6 +126,12 @@ public enum Wording {
         }
     }
 
+    /// "Try again" on a run whose message this phone does not hold any more.
+    public static let startIsGone = "The message that started this run is no longer on this phone."
+
+    /// What Face ID asks before an "always" choice.
+    public static func confirmAlways(agent: String) -> String { "Confirm that \(agent) may always do this." }
+
     /// The error catalogue: what the screen says for a failed call or a failed run, and the one next action.
     /// Rule: the sentence is fixed per code; for `.other`, `.invalid`, `.timeout`, `.agentError` and `.providerError` the bridge's own
     /// message is shown under it as detail (`FailureCopy.detail`). `agent` and `computer` are display names.

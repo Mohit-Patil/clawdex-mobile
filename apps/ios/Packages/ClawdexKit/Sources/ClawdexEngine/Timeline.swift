@@ -532,6 +532,8 @@ public struct RowContext: Sendable, Equatable {
     public var agentReady = false
     /// The first lines of edits already read, by item (`SessionFeed.previews`).
     public var previews: [ItemID: [DiffPreviewLine]] = [:]
+    /// The feed is in step with the computer: what it calls running does run.
+    public var isLive = false
     public var isLoadingEarlier = false
     public var earlierFailed = false
     /// How many rows the list holds. `SessionFeed.loadEarlier` raises it by `TimelineDeriver.window`.
@@ -585,13 +587,14 @@ public enum TimelineDeriver {
     ///    "Edited 3 files"; read "Read" and the path; search "Searched" and the item's title; fetch "Fetched" and the
     ///    item's title; any other kind the item's title alone. Result: failed -> `.failed("exit N")` with the exit code,
     ///    else `.failed("failed")`; declined -> `.failed("declined")`; interrupted, or still running after its turn
-    ///    ended -> `.cutOff`; an edit -> `.counts`; a command that passed -> `.passed`. `diffPreview` comes from
+    ///    ended -> `.cutOff`, but a background command runs on while `context.isLive`; an edit -> `.counts`, or no result
+    ///    when it has no patch; a command that passed -> `.passed`. `diffPreview` comes from
     ///    `context.previews` and only for the newest edit step of a turn that has not ended.
     /// 6. After a settled turn: a `files` row when `Turn.files` is not empty and the turn did not fail (branch and
     ///    `canCommit` from the context), then a `footer` row when it has an answer, then an `error` row when it failed:
     ///    title `Wording.failure(...).text` for `TurnError.code` (`.other` when the turn carries no error), explanation
     ///    `Wording.failedRun` (the cut-off step named by its command, else its path, else its title), detail the
-    ///    error's own message. Actions, in this order: the catalogue's action when it is sign in, restart agent, open
+    ///    error's own message, left out when the title already is that message. Actions, in this order: the catalogue's action when it is sign in, restart agent, open
     ///    computer or update bridge (sign in and restart are left out when `context.agentReady`); `.tryAgain` when a
     ///    message started the turn (`Turn.clientMessageID` or a leading user item); `.copyDetails`.
     /// 7. While a turn has not ended, no request item of it is open, and no row of its run is streaming text, a running
@@ -764,7 +767,7 @@ public enum TimelineDeriver {
                 let status = result == .cutOff ? .interrupted : item.status
                 put(TimelineRow(id: "sub:\(item.id)", .subagent(SubagentRow(item: item.id, title: item.title, status: status, lastLine: made.last?.title ?? "", steps: made.count))), folds: true, steps: 1)
             default:
-                var row = StepRow(items: [item.id], kind: tool.kind, verb: item.title, result: result, isRunning: isRunning(item))
+                var row = StepRow(items: [item.id], kind: tool.kind, verb: item.title, result: result, isRunning: isRunning(item, tool))
                 switch tool.kind {
                 case .execute:
                     row.verb = "Ran"
@@ -783,17 +786,18 @@ public enum TimelineDeriver {
             }
         }
 
-        private func isRunning(_ item: Item) -> Bool { item.status == .running && !isSettled }
+        private func isRunning(_ item: Item, _ tool: ToolCall) -> Bool { item.status == .running && (!isSettled || (tool.isBackground && context.isLive)) }
 
         private func result(_ item: Item, _ tool: ToolCall) -> StepResult? {
             switch item.status {
             case .failed: .failed(tool.exitCode.map { "exit \($0)" } ?? "failed")
             case .declined: .failed("declined")
             case .interrupted: .cutOff
-            case .running: isSettled ? .cutOff : nil
+            case .running: isRunning(item, tool) ? nil : .cutOff
             case .pending: nil
             case .done:
                 switch tool.kind {
+                case .edit where tool.files.allSatisfy(\.noDiff): nil
                 case .edit: .counts(additions: tool.files.reduce(0) { $0 + $1.additions }, deletions: tool.files.reduce(0) { $0 + $1.deletions })
                 case .execute: .passed
                 default: nil
@@ -808,7 +812,7 @@ public enum TimelineDeriver {
             let files = reads.reduce(0) { $0 + max(1, $1.tool.locations.count) }
             let searches = group.count - reads.count
             let times = searches == 1 ? "once" : searches == 2 ? "twice" : "\(searches) times"
-            var row = StepRow(items: group.map(\.item.id), kind: first.tool.kind, verb: "", isRunning: group.contains { isRunning($0.item) })
+            var row = StepRow(items: group.map(\.item.id), kind: first.tool.kind, verb: "", isRunning: group.contains { isRunning($0.item, $0.tool) })
             if group.count == 1 {
                 row.verb = searches == 1 ? "Searched" : files > 1 ? "Read \(files) files" : "Read"
                 if files <= 1 { row.target = searches == 1 ? first.item.title : first.tool.locations.first?.path ?? first.item.title }
@@ -902,7 +906,7 @@ public enum TimelineDeriver {
             if turn.clientMessageID != nil || hasMessage { actions.append(.tryAgain) }
             actions.append(.copyDetails)
             return TimelineRow(id: "err:\(turn.id)", .error(ErrorRow(turn: turn.id, title: copy.text, explanation: Wording.failedRun(cutOffStep: cutOff, changedFiles: turn.files.count),
-                                                                      detail: error.message.isEmpty ? nil : error.message, actions: actions)))
+                                                                      detail: error.message.isEmpty || error.message == copy.text ? nil : error.message, actions: actions)))
         }
     }
 }

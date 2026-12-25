@@ -108,6 +108,33 @@ import Testing
         #expect(opens.count == 2 && feed.load == .gone && feed.rows.map(\.id) == ["p:i1:0"])
     }
 
+    @Test func aRefusedOpenOverSavedRowsSaysWhy() async throws {
+        try await save([text("i1", "Saved.")])
+        let feed = try feed(), at = Date(timeIntervalSince1970: 900_000)
+        link.fail("OpenSession", with: BridgeError(.agentCrashed))
+        await feed.appear()
+        guard case .saved(at, let problem?) = feed.load else { Issue.record("no problem"); return }
+        #expect(!problem.text.isEmpty && feed.rows.map(\.id) == ["p:i1:0"])
+        // "Retry" is `appear()`.
+        link.fail("OpenSession", with: nil)
+        answer(opening("6", replaces: false))
+        await feed.appear()
+        #expect(feed.load == .live)
+    }
+
+    @Test func aBackgroundCommandRunsOnWhileTheFeedIsLive() async throws {
+        let feed = try feed()
+        let command = Item(id: "i1", turnID: "t1", status: .running, content: .tool(ToolCall(kind: .execute, command: "npm run dev", isBackground: true)))
+        answer(opening("1", [command], turns: [Turn(id: "t1", state: .completed)]))
+        await feed.appear()
+        feed.showAllSteps("t1")
+        if let fold = feed.rows.first, fold.id == "fold:t1", feed.rows.count == 1 { feed.toggleFold(fold.id) }
+        func step() -> StepRow? { feed.rows.lazy.compactMap { if case .step(let step) = $0.content { step } else { nil } }.first }
+        #expect(step()?.isRunning == true && step()?.result == nil)
+        feed.linkLost()
+        #expect(step()?.isRunning == false && step()?.result == .cutOff)
+    }
+
     @Test func anUntrustedFolderOffersTrust() async throws {
         let feed = try feed()
         link.fail("OpenSession", with: BridgeError(.folderUntrusted, untrusted: UntrustedFolder(root: "/x", files: [".codex/config.toml"])))
