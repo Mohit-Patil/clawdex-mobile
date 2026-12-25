@@ -167,11 +167,13 @@ async fn marks_are_written_at_once_and_then_not_again_for_a_while() {
         created_at: Some(NOW),
         ..listed(2, NOW)
     };
+    let long = Duration::from_secs(3);
+    sleep(long).await;
     index.add(&agent(), made, String::new(), Lock::None);
-    sleep(Duration::from_secs(3)).await;
+    sleep(long).await;
     assert_eq!(seen_at_of(2), Some(NOW));
     index.delete(&id(2));
-    sleep(Duration::from_secs(3)).await;
+    sleep(long).await;
     assert_eq!(seen_at_of(2), None);
 }
 

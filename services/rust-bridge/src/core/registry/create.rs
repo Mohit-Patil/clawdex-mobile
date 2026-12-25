@@ -2,7 +2,10 @@
 
 use super::{listed::Listed, no_session, New, Registry};
 use crate::{
-    acp::agent::{AcpError, AgentConn},
+    acp::{
+        agent::AgentConn,
+        profile::{classify, FailedCall},
+    },
     core::{
         api::{
             CoreApi, CreateSession, Guard, Message, NewSession, OptionChange, OptionRef, Outgoing,
@@ -105,9 +108,7 @@ impl Registry {
         let cwd = new.cwd.to_string_lossy().into_owned();
         let params = self.folder_params(&agent.id, &cwd, None)?;
         let conn = self.agents.conn(&agent.id).await?;
-        let result = conn.call("session/new", params, MAKE).await;
-        let result = result.map_err(|error| failed(&agent, error))?;
-        let (id, own_id) = id_in(&agent, &result)?;
+        let (id, own_id, result) = self.ask(&agent, &*conn, "session/new", params).await?;
 
         // From here on a repeat finds the session.
         let now = (self.now)();
@@ -187,9 +188,7 @@ impl Registry {
             let sentence = format!("{} cannot copy a chat.", agent.name);
             return Err(CoreError::new(ErrorCode::NotSupported, sentence));
         }
-        let result = conn.call("session/fork", params, MAKE).await;
-        let result = result.map_err(|error| failed(&agent, error))?;
-        let (id, own_id) = id_in(&agent, &result)?;
+        let (id, own_id, _) = self.ask(&agent, &*conn, "session/fork", params).await?;
 
         let now = (self.now)();
         self.ledger.record_create(&create_id, &id, now);
@@ -272,6 +271,34 @@ impl Registry {
         options
     }
 
+    /// Asks the agent to make a session. Returns our id of it, the agent's own, and the answer.
+    async fn ask(
+        &self,
+        agent: &AgentView,
+        conn: &dyn AgentConn,
+        method: &str,
+        params: Value,
+    ) -> Result<(SessionId, String, Value)> {
+        let profile = self.agents.profile(&agent.id).ok_or_else(no_agent)?;
+        let result = conn.call(method, params, MAKE).await;
+        let result = result.map_err(|error| {
+            let call = FailedCall {
+                agent,
+                profile,
+                method,
+                now: (self.now)(),
+            };
+            classify(&call, &error)
+        })?;
+        let own_id = result["sessionId"].as_str().unwrap_or_default().to_string();
+        if own_id.is_empty() {
+            let sentence = format!("{} did not say which chat it made.", agent.name);
+            return Err(CoreError::new(ErrorCode::AgentError, sentence));
+        }
+        let id = SessionId(format!("{}:{own_id}", agent.id.0));
+        Ok((id, own_id, result))
+    }
+
     async fn close(&self, conn: &dyn AgentConn, own_id: &str) {
         if conn.init().close {
             let params = json!({ "sessionId": own_id });
@@ -282,37 +309,7 @@ impl Registry {
     }
 }
 
-/// The id of the session in an answer: ours, and the agent's own.
-fn id_in(agent: &AgentView, result: &Value) -> Result<(SessionId, String)> {
-    let own_id = result["sessionId"].as_str().unwrap_or_default();
-    if own_id.is_empty() {
-        let sentence = format!("{} did not say which chat it made.", agent.name);
-        return Err(CoreError::new(ErrorCode::AgentError, sentence));
-    }
-    let id = SessionId(format!("{}:{own_id}", agent.id.0));
-    Ok((id, own_id.to_string()))
-}
-
 fn no_agent() -> CoreError {
     CoreError::new(ErrorCode::NotFound, "There is no such agent.")
         .with(|data| data.what = Some("agent".to_string()))
-}
-
-fn failed(agent: &AgentView, error: AcpError) -> CoreError {
-    let name = &agent.name;
-    let (code, sentence) = match error {
-        AcpError::Closed(_) => (
-            ErrorCode::AgentCrashed,
-            format!("{name} stopped unexpectedly."),
-        ),
-        AcpError::Timeout(_) => (
-            ErrorCode::AgentUnresponsive,
-            format!("{name} did not answer in time."),
-        ),
-        AcpError::Rpc(error) => (
-            ErrorCode::AgentError,
-            format!("{name} answered with an error: {}", error.message),
-        ),
-    };
-    CoreError::new(code, sentence).with(|data| data.agent_id = Some(agent.id.clone()))
 }

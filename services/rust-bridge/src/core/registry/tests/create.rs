@@ -49,6 +49,14 @@ fn change(option: OptionRef, value: &str) -> OptionChange {
     }
 }
 
+fn refusal(code: i64, message: &str) -> RpcError {
+    RpcError {
+        code,
+        message: message.to_string(),
+        data: None,
+    }
+}
+
 fn id(own_id: &str) -> SessionId {
     SessionId(format!("codex:{own_id}"))
 }
@@ -102,6 +110,7 @@ async fn the_mode_that_the_person_chose_for_new_sessions_holds_unless_one_is_nam
     bridge.agents.set_default_mode(&codex(), read_only).unwrap();
     let model = change(OptionRef::Id("model".to_string()), "model-b");
     let by_kind = change(OptionRef::First(OptionCategory::Mode), "agent");
+    let by_name = change(OptionRef::Id("mode".to_string()), "agent");
     let default = "First(Mode)=Choice(\"read-only\")!";
     for (number, (options, applied)) in [
         (vec![], default.to_string()),
@@ -110,6 +119,7 @@ async fn the_mode_that_the_person_chose_for_new_sessions_holds_unless_one_is_nam
             format!("{default} Id(\"model\")=Choice(\"model-b\")"),
         ),
         (vec![by_kind], "First(Mode)=Choice(\"agent\")".to_string()),
+        (vec![by_name], "Id(\"mode\")=Choice(\"agent\")".to_string()),
     ]
     .into_iter()
     .enumerate()
@@ -313,17 +323,18 @@ async fn nothing_is_made_when_something_is_wrong() {
     );
     conn.expect_nothing().await;
 
-    let reply = registry.create(new("c_1", None));
-    let call = conn.expect("session/new").await;
-    call.fail(RpcError {
-        code: -32603,
-        message: "Internal error".to_string(),
-        data: None,
-    });
-    let error = reply.await.unwrap_err();
-    assert_eq!(error.code(), ErrorCode::AgentError);
-    assert_eq!(error.data.agent_id, Some(codex()));
-
+    for (code, message, means) in [
+        (-32603, "Internal error", ErrorCode::AgentError),
+        (-32000, "Authentication required", ErrorCode::AgentSignedOut),
+    ] {
+        let reply = registry.create(new("c_1", None));
+        conn.expect("session/new")
+            .await
+            .fail(refusal(code, message));
+        let error = reply.await.unwrap_err();
+        assert_eq!(error.code(), means);
+        assert_eq!(error.data.agent_id, Some(codex()));
+    }
     for answer in [
         json!({}),
         json!({ "sessionId": 7 }),
@@ -410,11 +421,8 @@ async fn a_copy_is_made_though_the_agent_can_or_will_do_no_more() {
     let reply = bridge.registry.fork(&id("a"), "c_1");
     fork(&conn, "copy").await;
     for method in ["session/set_title", "session/close"] {
-        conn.expect(method).await.fail(RpcError {
-            code: -32603,
-            message: "Internal error".to_string(),
-            data: None,
-        });
+        let call = conn.expect(method).await;
+        call.fail(refusal(-32603, "Internal error"));
     }
     assert_eq!(reply.await.unwrap().id, id("copy"));
     assert!(bridge.registry.row(&id("copy")).is_some());
@@ -451,4 +459,12 @@ async fn a_session_that_cannot_be_copied_is_not() {
     let refused = bridge.registry.fork(&id("a"), "c_1").await.unwrap_err();
     assert_eq!(refused, untrusted);
     conn.expect_nothing().await;
+
+    // The agent has lost it.
+    bridge.agents.refuse_folders(None);
+    let conn = run(&bridge);
+    let reply = bridge.registry.fork(&id("a"), "c_1");
+    let call = conn.expect("session/fork").await;
+    call.fail(refusal(-32002, "Resource not found"));
+    assert_eq!(reply.await.unwrap_err().code(), ErrorCode::SessionGone);
 }
