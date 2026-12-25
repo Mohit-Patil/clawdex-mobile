@@ -2,11 +2,8 @@ name: iOS
 
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: ["claude/**"]
     paths: ["apps/ios/**", ".github/workflows/ios.yml"]
-  pull_request:
-    paths: ["apps/ios/**", ".github/workflows/ios.yml"]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,69 +13,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  core:
-    name: Core package (Swift ${{ matrix.swift }})
-    runs-on: ubuntu-latest
-    container: swift:${{ matrix.swift }}-noble
-    timeout-minutes: 15
+  # For one run only: four ways to build the thread's list, measured on both systems.
+  lab:
+    name: List ${{ matrix.list }} on iOS ${{ matrix.system.ios }}
+    runs-on: ${{ matrix.system.image }}
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        # 6.3 comes with Xcode 26.6, 6.4 with Xcode 27.
-        swift: ["6.3", "6.4"]
-    steps:
-      - uses: actions/checkout@v7
-      - run: apps/ios/Tools/check-sources.sh
-      - run: swift test --package-path apps/ios/Packages/ClawdexKit
-
-  app:
-    name: App on ${{ matrix.device }} (Xcode ${{ matrix.xcode }})
-    runs-on: ${{ matrix.image }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The full list, on the Xcode that builds the release.
-          - image: macos-26
-            xcode: "26.6"
-            device: iPhone 17 Pro
-            pad: iPad Pro 11-inch
-            tests: -skip-testing:ClawdexUITests/SceneTests/testScenesPad -skip-testing:ClawdexUITests/SceneTests/testScenesSmoke
-          # The short list, on the newest iOS.
-          - image: xcode-27
-            xcode: "27.2"
-            device: iPhone 18 Pro
-            tests: >-
-              -only-testing:ClawdexTests -only-testing:ClawdexUITests/SceneTests/testScenesSmoke
-              -only-testing:ClawdexUITests/ScrollProbeTests -only-testing:ClawdexUITests/DiffProbeTests
+        list: ["A", "B Bn", "C", "D"]
+        system:
+          - { image: macos-26, xcode: "26.6", device: iPhone 17 Pro, ios: 26 }
+          - { image: xcode-27, xcode: "27.2", device: iPhone 18 Pro, ios: 27 }
     env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-      DEVICE: ${{ matrix.device }}
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.system.xcode }}.app/Contents/Developer
+      DEVICE: ${{ matrix.system.device }}
       OUT: ${{ github.workspace }}/apps/ios/build
     defaults:
       run:
         working-directory: apps/ios
     steps:
       - uses: actions/checkout@v7
-
-      # Before the simulator boots: the first boot starves the machine for minutes and even
-      # hashing files then times out.
       - uses: actions/cache@v6
         with:
           path: apps/ios/build/SourcePackages
-          key: spm-${{ matrix.image }}-${{ hashFiles('apps/ios/Clawdex.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
-      # Booting takes a minute or more, so it runs while the app compiles.
+          key: spm-${{ matrix.system.image }}-${{ hashFiles('apps/ios/Clawdex.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Boot the newest matching simulator
         run: |
-          xcodebuild -version
+          # The keyboard on the screen is part of the test.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           udid=$(Tools/simulator.sh "$DEVICE")
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
-
-      # Ad hoc signing needs no account. Do not use CODE_SIGNING_ALLOWED=NO here: it drops the
-      # entitlements, and the Keychain then fails in the simulator with -34018.
       - name: Build
         run: |
           set -o pipefail
@@ -88,57 +54,30 @@ jobs:
             -skipPackagePluginValidation -skipMacroValidation -disableAutomaticPackageResolution \
             CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO \
             | xcbeautify --renderer github-actions
-
-      - name: Test
+      - name: Measure
+        env:
+          TEST_RUNNER_LAB_VARIANTS: ${{ matrix.list }}
+          TEST_RUNNER_LAB_RUNS: 3
+          TEST_RUNNER_LAB_OUT: ${{ github.workspace }}/apps/ios/build/lab.txt
         run: |
           set -o pipefail
           xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100
           xcodebuild test-without-building -project Clawdex.xcodeproj -scheme Clawdex \
             -destination "id=$UDID" -derivedDataPath "$OUT" \
-            -resultBundlePath "$OUT/Tests.xcresult" -parallel-testing-enabled NO ${{ matrix.tests }} \
+            -resultBundlePath "$OUT/Tests.xcresult" -parallel-testing-enabled NO \
+            -only-testing:ClawdexUITests/LabTests \
             | xcbeautify --renderer github-actions
-
-      - name: Test on an iPad
-        if: ${{ matrix.pad && !cancelled() }}
-        run: |
-          set -o pipefail
-          udid=$(Tools/simulator.sh "${{ matrix.pad }}")
-          xcrun simctl shutdown "$UDID"
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
-          xcodebuild test-without-building -project Clawdex.xcodeproj -scheme Clawdex \
-            -destination "id=$udid" -derivedDataPath "$OUT" \
-            -resultBundlePath "$OUT/TestsPad.xcresult" -parallel-testing-enabled NO \
-            -only-testing:ClawdexUITests/SceneTests/testScenesPad \
-            | xcbeautify --renderer github-actions
-
-      # The tests run a debug build. This is the one people get: optimised, for a real device.
-      - name: Build the release
-        if: ${{ matrix.pad && !cancelled() }}
-        run: Tools/release.sh
-
-      # Every picture keeps the name its test gave it: <scene>-<device>-<appearance>-<size>.png
-      - name: Collect the screenshots
+      - name: Numbers
+        if: ${{ !cancelled() }}
+        run: cat "$OUT/lab.txt"
+      - name: Pictures
         if: ${{ !cancelled() }}
         run: Tools/screenshots.sh "$OUT/shots" "$OUT"/Tests*.xcresult
-
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: screenshots-${{ matrix.device }}
-          path: apps/ios/build/shots
+          name: lab-${{ matrix.list }}-ios${{ matrix.system.ios }}
+          path: |
+            apps/ios/build/shots
+            apps/ios/build/lab.txt
           if-no-files-found: warn
-
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: test-results-${{ matrix.device }}
-          path: apps/ios/build/Tests*.xcresult
-          if-no-files-found: ignore
-
-      # Last, because the Linux job runs the same tests. Here they check Apple's Foundation.
-      - name: Package tests on the Mac
-        if: ${{ !cancelled() }}
-        run: swift test --package-path Packages/ClawdexKit
