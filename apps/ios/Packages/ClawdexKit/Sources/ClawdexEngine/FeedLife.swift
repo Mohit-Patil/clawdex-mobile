@@ -48,7 +48,7 @@ extension SessionFeed {
             if let row = computer.session(ref.session), !lifeWork.isSubscribed { state.summary = row }
         }
         requestsChanged()
-        await markSeen()
+        Task { await markSeen() } // opening does not wait for its answer
         guard isOnScreen, !lifeWork.isSubscribed, load != .gone else { return }
         // It exists only on this phone until its first message was sent: there is nothing to open.
         if isOnlyHere { return load = .live }

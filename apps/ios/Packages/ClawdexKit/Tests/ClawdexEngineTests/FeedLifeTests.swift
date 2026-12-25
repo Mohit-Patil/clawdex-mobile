@@ -242,6 +242,12 @@ import Testing
         feed.apply([.turn(Turn(id: "t1", state: .completed)), .turn(Turn(id: "t1", state: .completed))])
         feed.apply([.turn(Turn(id: "t2", state: .failed))])
         #expect(ends == [false, true])
+        #expect(!link.received.contains("MarkSeen"))
+        var row = bench.summary
+        row.unread = true
+        feed.apply([.session(row, SessionHead())]) // can come after the turn's own event
+        await settle()
+        #expect(link.received.contains("MarkSeen"))
     }
 
     @Test func theNewestEditOfARunShowsItsFirstLines() async throws {
