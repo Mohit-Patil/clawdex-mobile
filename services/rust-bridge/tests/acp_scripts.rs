@@ -266,3 +266,35 @@ async fn the_first_word_chooses_the_script() {
     within(agent.conn.stop(StopReason::AgentStop)).await;
     assert!(ended_well(&agent.end().await));
 }
+
+#[tokio::test]
+async fn a_stop_that_comes_with_the_prompt_ends_the_turn() {
+    let sessions = tempfile::tempdir().unwrap();
+    let mut agent = chat(&sessions).await;
+    let new = json!({ "cwd": sessions.path(), "mcpServers": [] });
+    agent.conn.call("session/new", new, LIMIT).await.unwrap();
+    let mut mailbox = agent.route("session-0001", 1_000);
+
+    for _ in 0..50 {
+        say(&agent, "session-0001", "busy");
+        let session = json!({ "sessionId": "session-0001" });
+        agent.conn.notify("session/cancel", session);
+        assert_eq!(turn(&mut mailbox).await.1, "cancelled");
+    }
+}
+
+#[tokio::test]
+async fn a_line_that_was_cut_off_costs_only_itself() {
+    let sessions = tempfile::tempdir().unwrap();
+    let cwd = json!({ "cwd": sessions.path() });
+    let file = sessions.path().join("session-0001.jsonl");
+    std::fs::write(&file, format!("{cwd}\n{{\"jsonrpc\":\"2.0\",\"met")).unwrap();
+    let mut agent = chat(&sessions).await;
+    let mut mailbox = agent.route("session-0001", 1_000);
+
+    say(&agent, "session-0001", "Good morning");
+    assert_eq!(turn(&mut mailbox).await.1, "end_turn");
+
+    let listed = agent.call("session/list").await.unwrap();
+    assert_eq!(listed["sessions"][0]["title"], "Good morning");
+}

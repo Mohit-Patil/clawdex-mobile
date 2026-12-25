@@ -122,13 +122,32 @@ fn new_session(sessions: &Path, cwd: &Value) -> String {
 
 fn append(file: &Path, line: &Value) {
     let opened = fs::OpenOptions::new().create(true).append(true).open(file);
-    let written = opened.and_then(|mut file| writeln!(file, "{line}"));
+    let line = format!("{line}\n");
+    let written = opened.and_then(|mut file| file.write_all(line.as_bytes()));
     written.unwrap_or_else(|error| fail(&format!("cannot keep the session: {error}")));
 }
 
+/// The first one is always there. A line that was cut off when the agent was killed is left out.
 fn lines(file: &Path) -> Vec<Value> {
-    let text = fs::read_to_string(file).unwrap_or_else(|error| fail(&format!("{error}")));
-    text.lines().map(read_message).collect()
+    let text = fs::read(file).unwrap_or_else(|error| fail(&format!("{error}")));
+    let mut lines = text.split(|byte| *byte == b'\n');
+    let first = lines
+        .next()
+        .and_then(|line| serde_json::from_slice(line).ok());
+    let others = lines.filter_map(|line| serde_json::from_slice(line).ok());
+    std::iter::once(first.unwrap_or_default())
+        .chain(others)
+        .collect()
+}
+
+/// What comes after a line that was cut off must not become a part of it.
+fn end_the_last_line(file: &Path) {
+    let text = fs::read(file).unwrap_or_else(|error| fail(&format!("{error}")));
+    if text.last().is_some_and(|byte| *byte != b'\n') {
+        let opened = fs::OpenOptions::new().append(true).open(file);
+        let written = opened.and_then(|mut file| file.write_all(b"\n"));
+        written.unwrap_or_else(|error| fail(&format!("cannot keep the session: {error}")));
+    }
 }
 
 fn is_prompt(line: &Value) -> bool {
@@ -163,6 +182,7 @@ pub struct Chat {
 
 impl Chat {
     fn open(id: String, file: PathBuf, messages: Receiver<Value>) -> Self {
+        end_the_last_line(&file);
         let lines = lines(&file);
         Self {
             id,
@@ -304,7 +324,14 @@ impl Agent {
                 self.early.push(message);
                 return Err(Over);
             }
-            "session/cancel" => return Err(self.end_turn("cancelled")),
+            "session/cancel" => {
+                // The prompt can still wait for its script when both come together.
+                let waits = |call: &Value| call["method"] == "session/prompt";
+                if let Some(index) = self.early.iter().position(waits) {
+                    self.held.push(self.early.remove(index));
+                }
+                return Err(self.end_turn("cancelled"));
+            }
             "session/close" => {
                 let over = self.end_turn("cancelled");
                 self.answer(&message, "result", result);
