@@ -118,6 +118,8 @@ public struct ChangesFileState: Sendable, Equatable, Identifiable {
     public var tag: String?
     /// False when the hunks carry no real positions (an agent's edit without them): no line numbers are drawn.
     public var showsLineNumbers = true
+    /// The computer sent only the first part of the diff: a row after the last line says so.
+    public var isCut = false
     public init(file: ChangedFile, body: Body = .notLoaded, isFolded: Bool = false, isViewed: Bool = false, tag: String? = nil) {
         self.file = file
         self.body = body
