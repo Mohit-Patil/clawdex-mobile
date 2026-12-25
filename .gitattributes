@@ -1,0 +1,2 @@
+# The embedded ACP adapter is a published bundle. scripts/update-acp-adapters.js is the only way to change it.
+services/rust-bridge/vendor/acp/*.mjs -text -diff linguist-vendored

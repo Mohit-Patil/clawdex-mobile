@@ -71,6 +71,9 @@ jobs:
           workspaces: |
             services/rust-bridge -> target
 
+      - name: Vendored ACP adapters match their lock
+        run: node scripts/update-acp-adapters.js --check
+
       - name: Rust fmt
         working-directory: services/rust-bridge
         run: cargo fmt --check

@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "codex-acp": {
+    "package": "@agentclientprotocol/codex-acp",
+    "version": "2.18.0",
+    "file": "codex-acp.mjs",
+    "bytes": 2452749,
+    "sha512": "0lGD0Ua00p+xJKG3eH/+U7ydXTmSI4d55j5FpICMNtjySKa4ITheh+bjg5Gh+eWysABxoIRJqm3e6/0tdqi2lQ==",
+    "license": "Apache-2.0",
+    "minAgentVersion": "0.166.0"
+  }
+}
