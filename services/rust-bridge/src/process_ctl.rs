@@ -23,23 +23,47 @@ pub(crate) async fn terminate_managed_child(pid: u32, label: &str) {
     let _ = (pid, label);
 }
 
-#[cfg(unix)]
-pub(crate) async fn wait_for_shutdown_signal() -> &'static str {
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-        .expect("failed to install SIGINT handler");
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .expect("failed to install SIGTERM handler");
-
-    tokio::select! {
-        _ = sigint.recv() => "SIGINT",
-        _ = sigterm.recv() => "SIGTERM",
-    }
+/// What ends the bridge. A signal counts from the moment this exists, also when nobody waits for
+/// one yet.
+pub(crate) struct Signals {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    interrupt: tokio::signal::windows::CtrlC,
 }
 
-#[cfg(not(unix))]
-pub(crate) async fn wait_for_shutdown_signal() -> &'static str {
-    let _ = tokio::signal::ctrl_c().await;
-    "Ctrl+C"
+impl Signals {
+    #[cfg(unix)]
+    pub(crate) fn new() -> std::io::Result<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            interrupt: tokio::signal::windows::ctrl_c()?,
+        })
+    }
+
+    #[cfg(unix)]
+    pub(crate) async fn next(&mut self) -> &'static str {
+        tokio::select! {
+            _ = self.interrupt.recv() => "SIGINT",
+            _ = self.terminate.recv() => "SIGTERM",
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) async fn next(&mut self) -> &'static str {
+        self.interrupt.recv().await;
+        "Ctrl+C"
+    }
 }
 
 #[cfg(unix)]
@@ -86,17 +110,5 @@ pub(crate) async fn terminate_process_tree_windows(pid: u32, label: &str) {
         Ok(result) if result.success() => {}
         Ok(result) => eprintln!("failed to terminate {label} process tree {pid}: {result}"),
         Err(error) => eprintln!("failed to terminate {label} process tree {pid}: {error}"),
-    }
-}
-
-pub(crate) async fn wait_for_shutdown_trigger(shutdown_rx: &mut watch::Receiver<bool>) {
-    if *shutdown_rx.borrow() {
-        return;
-    }
-
-    while shutdown_rx.changed().await.is_ok() {
-        if *shutdown_rx.borrow() {
-            break;
-        }
     }
 }

@@ -1,4 +1,10 @@
-use crate::{services::uploads::Uploads, *};
+use crate::{
+    core::model::{AgentId, AgentState, AgentView, Platform},
+    server::ws_v2::Sockets,
+    services::{front::Connected, uploads::Uploads},
+    *,
+};
+use chrono::DateTime;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -15,6 +21,8 @@ pub(crate) struct AppState {
     pub(crate) push: Arc<PushService>,
     pub(crate) paths: PathRules,
     pub(crate) uploads: Uploads,
+    /// Those of the new apps. There are none before the new core runs.
+    pub(crate) sockets: Option<Sockets>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -37,6 +45,63 @@ pub(crate) struct BridgeCapabilitySupport {
     pub(crate) generic_ui_surface: bool,
 }
 
+impl From<Connected> for BridgeDeviceConnection {
+    fn from(socket: Connected) -> Self {
+        let phone = matches!(socket.client.platform, Platform::Ios | Platform::Android);
+        let since = DateTime::from_timestamp_millis(socket.since).unwrap_or_default();
+        Self {
+            // The sockets of the old apps have small numbers of their own.
+            client_id: (1 << 32) + socket.id,
+            client_type: if phone { "mobile" } else { "unknown" }.to_string(),
+            client_name: socket.client.name,
+            connected_at: since.to_rfc3339(),
+            // The bridge asks it every 20 seconds whether it is still there.
+            last_seen_at: now_iso(),
+        }
+    }
+}
+
+/// What `GET /status` and `bridge/status/read` answer. The menu of the Mac app shows it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BridgeStatus {
+    pub(crate) status: String,
+    pub(crate) at: String,
+    pub(crate) uptime_sec: u64,
+    pub(crate) version: &'static str,
+    pub(crate) connected_clients: usize,
+    /// How many of them speak which protocol.
+    pub(crate) clients: ClientCounts,
+    pub(crate) devices: Vec<BridgeDeviceConnection>,
+    pub(crate) agents: Vec<AgentStatus>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ClientCounts {
+    pub(crate) legacy: usize,
+    pub(crate) v2: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AgentStatus {
+    pub(crate) id: AgentId,
+    pub(crate) name: String,
+    pub(crate) state: AgentState,
+    /// Why the agent cannot be used, and what to do about it.
+    pub(crate) message: Option<String>,
+}
+
+impl From<AgentView> for AgentStatus {
+    fn from(agent: AgentView) -> Self {
+        Self {
+            id: agent.id,
+            name: agent.name,
+            state: agent.state,
+            message: agent.problem.map(|problem| problem.message),
+        }
+    }
+}
+
 impl AppState {
     pub(crate) fn bridge_capabilities(&self) -> BridgeCapabilities {
         let mut capabilities = self.backend.capabilities();
@@ -47,13 +112,25 @@ impl AppState {
     }
 
     pub(crate) async fn bridge_status(&self) -> BridgeStatus {
-        let devices = self.hub.client_connections().await;
+        let mut devices = self.hub.client_connections().await;
+        let legacy = devices.len();
+        let mut agents = Vec::new();
+        if let Some(edge) = self.sockets.as_ref().map(Sockets::edge) {
+            devices.extend(edge.front.sockets().into_iter().map(Into::into));
+            agents.extend(edge.agents.views().into_iter().map(Into::into));
+        }
         BridgeStatus {
             status: "ok".to_string(),
             at: now_iso(),
             uptime_sec: self.started_at.elapsed().as_secs(),
+            version: env!("CARGO_PKG_VERSION"),
             connected_clients: devices.len(),
+            clients: ClientCounts {
+                legacy,
+                v2: devices.len() - legacy,
+            },
             devices,
+            agents,
         }
     }
 

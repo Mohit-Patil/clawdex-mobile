@@ -102,8 +102,13 @@ impl BridgeConfig {
         };
 
         let port = port_of("BRIDGE_PORT", 8787);
-        let preview_port = port_of("BRIDGE_PREVIEW_PORT", port.checked_add(1).unwrap_or(8788));
-        if preview_port == port {
+        let next = match port {
+            // For both the system chooses a port that is free.
+            0 => 0,
+            port => port.checked_add(1).unwrap_or(8788),
+        };
+        let preview_port = port_of("BRIDGE_PREVIEW_PORT", next);
+        if preview_port == port && port != 0 {
             return Err("BRIDGE_PREVIEW_PORT must differ from BRIDGE_PORT".to_string());
         }
         let workdir = match set("BRIDGE_WORKDIR") {

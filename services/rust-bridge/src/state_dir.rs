@@ -58,14 +58,20 @@ pub struct StateDir {
 }
 
 impl StateDir {
-    /// `BRIDGE_STATE_DIR`, or `~/.clawdex/bridge-<port>`.
+    /// `BRIDGE_STATE_DIR`, or `~/.clawdex/bridge-<port>`. The bridge also runs with a folder that
+    /// cannot be written: then every write says so. The error is that there is no home folder.
     pub fn for_port(port: u16) -> io::Result<Self> {
         let set = env::var_os("BRIDGE_STATE_DIR").filter(|value| !value.is_empty());
         let root = match set {
             Some(path) => PathBuf::from(path),
             None => home_dir()?.join(".clawdex").join(format!("bridge-{port}")),
         };
-        Self::at(root)
+        if let Err(error) = make_private_folder(&root) {
+            eprintln!("cannot write to {}: {error}", root.display());
+        }
+        Ok(Self {
+            root: Arc::new(root),
+        })
     }
 
     /// Creates the folder when it is missing. Nobody else on the computer may read it.

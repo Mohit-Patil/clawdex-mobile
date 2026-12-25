@@ -65,6 +65,15 @@ impl Sockets {
             .on_upgrade(|socket| serve(socket, sockets.edge, ending))
     }
 
+    pub(crate) fn edge(&self) -> &Edge {
+        &self.edge
+    }
+
+    /// Whether `close` was called.
+    pub(crate) fn are_closing(&self) -> bool {
+        *self.ending.borrow()
+    }
+
     /// Tells every app that the bridge shuts down. Returns when all of them are gone, or when it
     /// took too long.
     pub async fn close(&self) {

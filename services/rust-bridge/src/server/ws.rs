@@ -7,14 +7,7 @@ pub(crate) async fn ws_handler(
     Query(query): Query<RpcQuery>,
 ) -> Response {
     if !state.is_authorized(&headers, query.token.as_deref()).await {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({
-                "error": "unauthorized",
-                "message": "Missing or invalid bridge credentials"
-            })),
-        )
-            .into_response();
+        return unauthorized();
     }
 
     let client_metadata = ClientConnectionMetadata::from_query(&query);

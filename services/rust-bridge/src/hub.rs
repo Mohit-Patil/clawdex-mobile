@@ -80,16 +80,6 @@ pub(crate) struct BridgeDeviceConnection {
     pub(crate) last_seen_at: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct BridgeStatus {
-    pub(crate) status: String,
-    pub(crate) at: String,
-    pub(crate) uptime_sec: u64,
-    pub(crate) connected_clients: usize,
-    pub(crate) devices: Vec<BridgeDeviceConnection>,
-}
-
 #[derive(Clone)]
 pub(crate) struct ReplayableNotification {
     pub(crate) event_id: u64,

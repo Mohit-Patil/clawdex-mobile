@@ -4,6 +4,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         FromRequestParts, Query, Request, State,
     },
+    handler::Handler,
     http::{
         header::{
             CACHE_CONTROL, CONNECTION, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, HOST, LOCATION,
@@ -12,16 +13,17 @@ use axum::{
         HeaderMap, HeaderValue, Method, StatusCode, Uri,
     },
     response::{IntoResponse, Response},
-    routing::{any, get},
+    routing::get,
+    serve::ListenerExt,
     Json, Router,
 };
 use base64::{engine::general_purpose, Engine as _};
 use chrono::Utc;
-use futures_util::{stream, SinkExt, StreamExt};
+use futures_util::{future::BoxFuture, stream, SinkExt, StreamExt};
 use reqwest::{Client as HttpClient, Method as HttpMethod, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use services::{GitService, TerminalService, UpdateService};
+use services::{uploads::Uploads, GitService, TerminalService, UpdateService};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -30,7 +32,7 @@ use std::{
     hash::Hash,
     io::Write,
     path::{Component, Path, PathBuf},
-    process::Stdio,
+    process::{ExitCode, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, OnceLock, RwLock as StdRwLock,
@@ -40,7 +42,9 @@ use std::{
 use tokio::{
     fs,
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
     process::{Child, ChildStdin, ChildStdout, Command},
+    runtime::Runtime,
     sync::{broadcast, mpsc, oneshot, watch, Mutex, RwLock},
     time::{sleep, timeout},
 };
@@ -105,25 +109,40 @@ pub(crate) use ui_surface::*;
 pub(crate) use voice::*;
 pub(crate) use workspace::*;
 
-/// Starts the bridge and returns when it has shut down. The binary calls this and nothing else.
-#[tokio::main]
-pub async fn run() {
-    if env::args_os().skip(1).eq(["agents", "--json"]) {
-        if let Err(error) = agents::print_list().await {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    let config = match BridgeConfig::from_env() {
-        Ok(config) => Arc::new(config),
+/// Runs the bridge until a signal ends it. The binary calls this and nothing else.
+pub fn run() -> ExitCode {
+    let runtime = match Runtime::new() {
+        Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(1);
+            eprintln!("the bridge cannot start: {error}");
+            return ExitCode::FAILURE;
         }
     };
+    let list = env::args_os().skip(1).eq(["agents", "--json"]);
+    let result = runtime.block_on(async {
+        match list {
+            true => agents::print_list()
+                .await
+                .map_err(|error| error.to_string()),
+            false => serve().await,
+        }
+    });
+    if let Err(error) = &result {
+        eprintln!("{error}");
+    }
+    // This ends the children that still run. It does not wait for a file system that hangs.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
 
+/// The error is a sentence for the person who started the bridge.
+async fn serve() -> Result<(), String> {
+    // Before anything is started that has to be ended.
+    let mut signals = Signals::new().map_err(|error| format!("cannot hear signals: {error}"))?;
+    let mut config = BridgeConfig::from_env()?;
     if !config.auth_enabled && config.allow_insecure_no_auth {
         eprintln!(
             "bridge auth is disabled by BRIDGE_ALLOW_INSECURE_NO_AUTH=true (local development only)"
@@ -134,31 +153,130 @@ pub async fn run() {
             "query-token auth is enabled (BRIDGE_ALLOW_QUERY_TOKEN_AUTH=true); prefer Authorization headers instead"
         );
     }
-    let state_dir = match state_dir::StateDir::for_port(config.port) {
-        Ok(state_dir) => state_dir,
-        Err(error) => {
-            eprintln!("the bridge has no folder for its own files: {error}");
-            std::process::exit(1);
-        }
-    };
+
+    // The port comes first: whoever starts the bridge waits for `/health`, and a second bridge on
+    // the same port has to end before it touches a file or starts an agent.
+    let started_at = Instant::now();
+    let listener = bind(&config.host, &mut config.port).await?;
+    let preview_listener = bind(&config.host, &mut config.preview_port).await;
+    let config = Arc::new(config);
+
+    let state_dir = state_dir::StateDir::for_port(config.port)
+        .map_err(|error| format!("the bridge has no folder for its own files: {error}"))?;
     let paths = PathRules::new(
         &config.workdir,
         config.allow_outside_root_cwd,
         &services::uploads::folder(&config.workdir),
         services::files::private_paths(&config.workdir, &state_dir),
     );
-    let uploads = services::uploads::Uploads::new(paths.root(), state_dir);
+    let uploads = Uploads::new(paths.root(), state_dir);
     tokio::spawn(uploads.clone().sweep_daily());
 
-    let hub = Arc::new(ClientHub::new());
-    let backend = match RuntimeBackend::start(&config, hub.clone()).await {
-        Ok(client) => client,
-        Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(1);
+    let (engines, ready) = watch::channel(None);
+    let new_apps = NewApps {
+        token: config.auth_token.clone(),
+        paths: paths.clone(),
+        uploads: uploads.clone(),
+        // The new core does not run yet.
+        sockets: None,
+    };
+    let app = Router::new()
+        .route("/health", get(health_handler).with_state(started_at))
+        .route("/status", get(late(status_handler, &ready)))
+        .route("/local-image", get(late(local_image_handler, &ready)))
+        .route("/rpc", get(late(ws_handler, &ready)))
+        .merge(new_apps.router());
+    let listener = listener.tap_io(|connection| {
+        // Words appear as the agent writes them. Without this the system collects small frames, and
+        // nothing worse happens.
+        let _ = connection.set_nodelay(true);
+    });
+    tokio::spawn(async { axum::serve(listener, app).await });
+    println!("rust-bridge listening on {}:{}", config.host, config.port);
+
+    let has_preview = preview_listener.is_ok();
+    match preview_listener {
+        Ok(listener) => {
+            let app = Router::new().fallback(late(preview_entry_handler, &ready));
+            tokio::spawn(async { axum::serve(listener, app).await });
+            println!(
+                "browser preview listening on {}:{}",
+                config.host, config.preview_port
+            );
+        }
+        Err(error) => eprintln!("browser preview disabled: {error}"),
+    }
+    if let Some(connect_url) = bridge_access_url(&config) {
+        let bind_url = format!(
+            "http://{}:{}",
+            format_host_for_url(&config.host),
+            config.port
+        );
+        if connect_url != bind_url {
+            println!("bridge connect URL: {connect_url}");
+        }
+    }
+    maybe_print_pairing_qr(&config);
+
+    let state = tokio::select! {
+        state = start_engines(config, started_at, paths, uploads) => state?,
+        signal = signals.next() => {
+            eprintln!("shutdown signal received ({signal}) while the engines start");
+            return Ok(());
         }
     };
+    state.preview.set_available(has_preview);
+    engines.send_replace(Some(state.clone()));
 
+    let signal = signals.next().await;
+    eprintln!("shutdown signal received ({signal}), terminating managed backends");
+    // The port stays taken until the end, so that the next bridge does not meet this one.
+    tokio::select! {
+        () = state.backend.shutdown() => {}
+        signal = signals.next() => eprintln!("shutdown signal received again ({signal})"),
+    }
+    Ok(())
+}
+
+/// Takes the port. For port 0 the system chooses one.
+async fn bind(host: &str, port: &mut u16) -> Result<TcpListener, String> {
+    let address = format!("{host}:{port}");
+    let listener = TcpListener::bind(&address).await;
+    let listener = listener.map_err(|error| format!("failed to bind {address}: {error}"))?;
+    if let Ok(address) = listener.local_addr() {
+        *port = address.port();
+    }
+    Ok(listener)
+}
+
+/// A handler that needs the engines. They can take seconds to start: a request waits for them, the
+/// bridge does not.
+fn late<T, H: Handler<T, Arc<AppState>>>(
+    handler: H,
+    engines: &watch::Receiver<Option<Arc<AppState>>>,
+) -> impl Fn(Request) -> BoxFuture<'static, Response> + Clone {
+    let engines = engines.clone();
+    move |request| {
+        let (handler, mut engines) = (handler.clone(), engines.clone());
+        Box::pin(async move {
+            let state = engines.wait_for(Option::is_some).await;
+            match state.map(|state| state.clone()) {
+                Ok(Some(state)) => handler.call(request, state).await,
+                // They did not start, and the bridge ends.
+                _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
+        })
+    }
+}
+
+async fn start_engines(
+    config: Arc<BridgeConfig>,
+    started_at: Instant,
+    paths: PathRules,
+    uploads: Uploads,
+) -> Result<Arc<AppState>, String> {
+    let hub = Arc::new(ClientHub::new());
+    let backend = RuntimeBackend::start(&config, hub.clone()).await?;
     let terminal = Arc::new(TerminalService::new(
         config.workdir.clone(),
         config.terminal_allowed_commands.clone(),
@@ -187,9 +305,9 @@ pub async fn run() {
     let push = PushService::load(&config.workdir, project_label).await;
     push.spawn_event_loop(&hub);
 
-    let state = Arc::new(AppState {
-        config: config.clone(),
-        started_at: Instant::now(),
+    Ok(Arc::new(AppState {
+        config,
+        started_at,
         hub,
         backend,
         queue,
@@ -201,91 +319,8 @@ pub async fn run() {
         push,
         paths,
         uploads,
-    });
-
-    let app = Router::new()
-        .route("/rpc", get(ws_handler))
-        .route("/health", get(health_handler))
-        .route("/status", get(status_handler))
-        .route("/local-image", get(local_image_handler))
-        .with_state(state.clone());
-    let preview_app = Router::new()
-        .route("/", any(preview_entry_handler))
-        .route("/{*path}", any(preview_entry_handler))
-        .with_state(state.clone());
-
-    let bind_addr = format!("{}:{}", config.host, config.port);
-    let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
-        Ok(listener) => listener,
-        Err(error) => {
-            eprintln!("failed to bind {bind_addr}: {error}");
-            std::process::exit(1);
-        }
-    };
-
-    let preview_bind_addr = format!("{}:{}", config.host, config.preview_port);
-    let preview_listener = match tokio::net::TcpListener::bind(&preview_bind_addr).await {
-        Ok(listener) => {
-            state.preview.set_available(true);
-            Some(listener)
-        }
-        Err(error) => {
-            eprintln!("browser preview disabled: failed to bind {preview_bind_addr}: {error}");
-            None
-        }
-    };
-
-    println!("rust-bridge listening on {bind_addr}");
-    if preview_listener.is_some() {
-        println!("browser preview listening on {preview_bind_addr}");
-    }
-    if let Some(connect_url) = bridge_access_url(&config) {
-        let bind_url = format!(
-            "http://{}:{}",
-            format_host_for_url(&config.host),
-            config.port
-        );
-        if connect_url != bind_url {
-            println!("bridge connect URL: {connect_url}");
-        }
-    }
-    maybe_print_pairing_qr(&config);
-
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let preview_task = preview_listener.map(|listener| {
-        let mut preview_shutdown_rx = shutdown_rx.clone();
-        tokio::spawn(async move {
-            let serve_result = axum::serve(listener, preview_app)
-                .with_graceful_shutdown(async move {
-                    wait_for_shutdown_trigger(&mut preview_shutdown_rx).await;
-                })
-                .await;
-            if let Err(error) = serve_result {
-                eprintln!("browser preview server error: {error}");
-            }
-        })
-    });
-    let shutdown_backend = state.backend.clone();
-    let shutdown_signal_tx = shutdown_tx.clone();
-    let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            let signal = wait_for_shutdown_signal().await;
-            eprintln!("shutdown signal received ({signal}), terminating managed backends");
-            let _ = shutdown_signal_tx.send(true);
-            shutdown_backend.shutdown().await;
-        })
-        .await;
-
-    let _ = shutdown_tx.send(true);
-    state.backend.shutdown().await;
-    if let Some(task) = preview_task {
-        let _ = task.await;
-    }
-
-    if let Err(error) = serve_result {
-        eprintln!("server error: {error}");
-        std::process::exit(1);
-    }
+        sockets: None,
+    }))
 }
 
 #[cfg(test)]

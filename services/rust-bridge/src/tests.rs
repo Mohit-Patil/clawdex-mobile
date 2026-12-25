@@ -339,6 +339,7 @@ pub(crate) async fn build_test_state() -> Arc<AppState> {
         updater,
         preview,
         push,
+        sockets: None,
     })
 }
 

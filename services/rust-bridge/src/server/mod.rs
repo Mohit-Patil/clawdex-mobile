@@ -1,5 +1,5 @@
 mod dispatch;
-mod http;
+pub mod http;
 mod ws;
 pub mod ws_v2;
 

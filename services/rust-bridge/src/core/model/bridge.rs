@@ -185,7 +185,7 @@ pub struct ClientStateParams {
     pub foreground: bool,
 }
 
-/// The body of `GET /health`.
+/// The body of `GET /health`. It needs no token, so it does not say which version runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Health {
@@ -196,7 +196,6 @@ pub struct Health {
     pub uptime_sec: u64,
     /// Always the same word. It tells a bridge from another server.
     pub bridge: String,
-    pub version: String,
     pub protocols: Protocols,
 }
 
