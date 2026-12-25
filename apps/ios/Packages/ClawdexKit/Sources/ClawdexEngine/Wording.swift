@@ -7,6 +7,10 @@ public enum Wording {
     public static let appStorePage = "https://apps.apple.com/app/id6759833757"
     public static let backOnline = "Back online"
     public static let pairingKeyNotSaved = "This phone could not save the pairing key. Try again."
+    public static let cameraIsOff = "Camera access is off. Allow it in Settings."
+    public static let noCamera = "The camera is not available."
+    public static func cannotRead(_ name: String) -> String { "\(name) could not be read." }
+    public static func tooLarge(_ name: String) -> String { "\(name) is larger than 20 MB." }
     /// Above a card's choices after an answer from its notification did not go out.
     static let notSentFromNotification = "Not sent from the notification. Answer here."
 
