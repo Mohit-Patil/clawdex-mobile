@@ -150,7 +150,7 @@ struct ThreadScreen: View {
             }
         case .queue(let hold):
             BannerBar(symbol: "clock", title: "Queued messages are paused", text: hold.message, button: "Send them", action: { Task { say(await feed.editQueue(.resume)) } },
-                      second: "Clear", secondAction: { Task { say(await feed.editQueue(.clear)) } })
+                      second: "Clear", secondAction: { Task { say(await model.deleteQueued(in: feed.ref)) } })
         case .history(let sentence):
             BannerBar(symbol: "exclamationmark.triangle.fill", title: "Showing the copy saved on this phone", text: sentence ?? Wording.stillReading(computerName))
         }
@@ -164,7 +164,7 @@ struct ThreadScreen: View {
         case .signIn: model.router.present(.signIn(computer, agent))
         case .restartAgent: model.router.present(.agentProblem(computer, agent))
         case .updateBridge: model.router.present(.bridgeUpdate(computer))
-        case .openComputer: model.router.select(.computers, onlyComputer: computer)
+        case .openComputer: model.router.open(computer: computer)
         case .pairAgain: model.router.show(.pairing(.scan))
         case .copyCommand(let command): Clipboard.copy(command)
         case .updateApp: if let page = URL(string: Wording.appStorePage) { openURL(page) }

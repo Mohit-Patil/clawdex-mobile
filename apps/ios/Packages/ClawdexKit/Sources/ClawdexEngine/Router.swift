@@ -120,6 +120,12 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
         if newTab == .computers, computersPath.isEmpty, let onlyComputer { computersPath = [.computer(onlyComputer)] }
     }
 
+    /// "Open computer". Rule: that computer's page and nothing else, also when the tab was left on another one.
+    public func open(computer: ComputerID) {
+        tab = .computers
+        computersPath = [.computer(computer)]
+    }
+
     /// The stack of a tab.
     public func path(for tab: RootTab) -> [Route] {
         switch tab {

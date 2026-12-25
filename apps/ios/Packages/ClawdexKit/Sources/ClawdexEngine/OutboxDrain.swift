@@ -134,6 +134,7 @@ extension AppModel {
         do {
             guard let entry = try await prepared(entry, on: store) else { return finish(entry.ref) }
             edit(entry.id) { $0.tried = true }
+            saveSoon(Storage.outbox) // known on disk too: after a day this id must not be sent again by itself
             let message = Outbox.message(for: entry)
             if let plan = entry.create {
                 let created = try await store.call(CreateSession(clientSessionID: entry.session.rawValue, agent: plan.agent, cwd: plan.cwd,
@@ -249,7 +250,7 @@ extension AppModel {
         return nil
     }
 
-    private func drop(_ entry: OutboxEntry) {
+    func drop(_ entry: OutboxEntry) {
         outbox.entries.removeAll { $0.id == entry.id }
         let files = entry.attachments.filter { $0.kind != .mention }.map { Storage.outboxFile($0.id) }
         if !files.isEmpty { Task { [env] in for file in files { try? await env.files.remove(file) } } }

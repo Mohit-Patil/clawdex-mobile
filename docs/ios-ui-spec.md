@@ -1014,7 +1014,7 @@ No bars. Content column at most 520 wide, centred; it scrolls on small screens.
 | Card (`bgCard`, radius 22, padding 16) | Step 1 (a number in a 22 circle on `bgRaised`): "On your computer, run" and a mono box with two lines, `npm i -g clawdex-mobile` and `clawdex init`, with a copy button. Step 2: "Scan the QR code it shows. Both devices need the same network or Tailscale." |
 | Actions | "Scan QR code" (primary, `qrcode.viewfinder`) · "Enter the address by hand" (secondary) · "Look around with sample sessions" (text button) |
 | Legal (Caption, `textMuted`, centred) | "By pairing you accept the Terms and the Privacy Policy." The two names are links. |
-| After a failed import | When `AppModel.lostPairing` is set, one line above the actions in Label `attention` (`LegacyImport.lostPairingNote`): "If you had paired a computer before: its saved pairing could not be read. Pair it again." |
+| After a failed import | When `AppModel.lostPairing` is set, one line above the actions in Label `attention` (`LegacyImport.lostPairingNote`): "If you had paired a computer before: its saved pairing could not be read. Pair it again." The same line shows when the app's own list of computers could not be read; messages that waited for them are removed, and it adds "A message that waited to be sent is gone with it." (`AppModel.lostNote`). |
 
 "Look around with sample sessions" pairs the built-in sample computer and shows home with the "Sample" pill. Every sample session opens with a timeline.
 

@@ -81,6 +81,12 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     /// The old app's settings were found at launch but none of its pairings could be read: First run shows
     /// `LegacyImport.lostPairingNote` above its actions. Set by `start()`; pairing a computer clears it.
     public package(set) var lostPairing = false
+    /// How many waiting messages went with a list of computers that could not be read.
+    package var lostMessages = 0
+    /// What first run says about an earlier pairing that is gone. Nil: there was none.
+    public var lostNote: String? {
+        lostPairing ? LegacyImport.lostPairingNote + (lostMessages > 0 ? " " + Wording.neverSent(lostMessages) : "") : nil
+    }
     public package(set) var pushAuthorization = PushAuthorization.notDetermined
     public package(set) var banner: AppBanner?
     /// What the tip jar offers. Empty until `loadTips()` answered, and when the store has none.
@@ -166,7 +172,7 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     @discardableResult public func editQueued(_ item: QueueItemID, in ref: SessionRef) async -> String? {
         guard let store = computer(ref.computer), let feed = feed(ref), let queued = feed.head.queue.first(where: { $0.id == item }) else { return nil }
         do {
-            guard try await store.call(EditQueue(session: ref.session, edit: .remove(item))).removed else { return "This message has already started." }
+            guard try await store.call(EditQueue(session: ref.session, edit: .remove(item))).removed else { return Wording.alreadyStarted }
         } catch {
             return Wording.failure(error as? BridgeError ?? BridgeError(.other), computer: store.computer.name).text
         }
@@ -176,6 +182,22 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
             let rest = feed.composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
             feed.composer.restore(text: rest.isEmpty ? queued.text : queued.text + "\n\n" + rest, attachments: feed.composer.attachments)
         }
+        return nil
+    }
+
+    /// "Delete" on a message the bridge holds in its queue; without `item` "Clear", which empties the queue. Rule: once the
+    /// bridge took a message out, it leaves this phone's outbox too. An entry that stayed would be sent again, and come back
+    /// as removed by another device. Returns the sentence to show when the message was not removed.
+    @discardableResult public func deleteQueued(_ item: QueueItemID? = nil, in ref: SessionRef) async -> String? {
+        guard let store = computer(ref.computer), let feed = feed(ref) else { return nil }
+        let messages = feed.head.queue.filter { item == nil || $0.id == item }.compactMap(\.clientMessageID)
+        do {
+            let receipt = try await store.call(EditQueue(session: ref.session, edit: item.map(QueueEdit.remove) ?? .clear))
+            if item != nil, !receipt.removed { return Wording.alreadyStarted }
+        } catch {
+            return Wording.failure(error as? BridgeError ?? BridgeError(.other), computer: store.computer.name).text
+        }
+        for id in messages { await deleteWaiting(id) }
         return nil
     }
 
@@ -271,7 +293,6 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         feed.settings = { [weak self] in self?.settings.value ?? AppSettings() }
     }
 
-
     /// Takes a new message into the outbox. Rules: `Outbox.refusal` is asked first and nothing is written when it refuses;
     /// the bytes of every attachment are written to `outbox-files/<attachment id>` before the entry is added, so an entry
     /// never points at bytes that are not on disk; the entry's id is new (`env.newID()`) and is the client message id on
@@ -293,6 +314,15 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         return outbox.add(entry)
     }
 
+    /// Gives the composer of New session its draft, and saves the draft as the person types. `text` is what the sheet was
+    /// opened with; a draft that waits follows it after an empty line.
+    public func wireNewSession(_ composer: ComposerModel, text: String?) {
+        let key = DraftStore.newSessionKey
+        composer.onTextChange = { [weak self] text in self?.drafts.set(text, for: key) }
+        guard !composer.hasDraft else { return }
+        composer.text = [text ?? "", drafts.text(for: key)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
     /// The feed of a session, made on first use. Nil when the computer or the session is unknown.
     public func feed(_ ref: SessionRef) -> SessionFeed? { computer(ref.computer)?.feed(ref.session) }
 
@@ -306,8 +336,7 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         case .pairAgain: router.present(.pairing(.scan))
         case .updateBridge: router.present(.bridgeUpdate(notice.id))
         default:
-            router.tab = .computers
-            router.computersPath = [.computer(notice.id)]
+            router.open(computer: notice.id)
         }
     }
 

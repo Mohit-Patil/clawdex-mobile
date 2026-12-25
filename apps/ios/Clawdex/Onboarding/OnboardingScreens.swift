@@ -19,7 +19,7 @@ struct FirstRunScreen: View {
             .padding(Space.x16)
             .background(cx.bgCard, in: .rect(cornerRadius: Radius.group))
         } actions: {
-            if model.lostPairing { Text(LegacyImport.lostPairingNote).font(CxFont.label).foregroundStyle(cx.attention).multilineTextAlignment(.center) }
+            if let note = model.lostNote { Text(note).font(CxFont.label).foregroundStyle(cx.attention).multilineTextAlignment(.center) }
             Button("Scan QR code", systemImage: "qrcode.viewfinder") { model.router.present(.pairing(.scan)) }.buttonStyle(CxButtonStyle())
             Button("Enter the address by hand") { model.router.present(.pairing(.manual)) }.buttonStyle(CxButtonStyle(kind: .secondary))
             Button("Look around with sample sessions") { model.useSamples() }.buttonStyle(TextButtonStyle())

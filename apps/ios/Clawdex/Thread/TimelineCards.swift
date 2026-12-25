@@ -150,7 +150,7 @@ struct ErrorCard: View {
         case .restartAgent(let agent): model.router.present(.agentProblem(computer, agent))
         case .tryAgain: Task { if let refusal = await feed.tryAgain(error.turn) { model.showRefusal(refusal) } }
         case .copyDetails: Clipboard.copy([error.title, error.explanation, error.detail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
-        case .openComputer: model.router.select(.computers, onlyComputer: computer)
+        case .openComputer: model.router.open(computer: computer)
         case .updateBridge: model.router.present(.bridgeUpdate(computer))
         }
     }

@@ -48,7 +48,10 @@ struct NewSessionSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Close", systemImage: "xmark") { if composer.hasDraft { asksToDiscard = true } else { dismiss() } }
                         .confirmationDialog("Discard what you typed?", isPresented: $asksToDiscard, titleVisibility: .visible) {
-                            Button("Discard", role: .destructive) { dismiss() }
+                            Button("Discard", role: .destructive) {
+                                composer.restore(text: "", attachments: [])
+                                dismiss()
+                            }
                             Button("Keep editing", role: .cancel) {}
                         }
                 }
@@ -58,10 +61,8 @@ struct NewSessionSheet: View {
         .presentationDetents([.large])
         .presentationBackground(cx.bgSheet)
         .interactiveDismissDisabled(composer.hasDraft || isSending)
-        .onAppear {
-            guard composer.text.isEmpty, let text else { return }
-            composer.text = text
-        }
+        .onAppear { model.wireNewSession(composer, text: text) }
+        .onDisappear { Task { await composer.left() } }
     }
 
     private var choice: NewSessionChoice {

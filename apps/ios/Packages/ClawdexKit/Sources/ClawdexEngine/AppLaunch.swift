@@ -8,6 +8,8 @@ struct LaunchWork {
     var isReading = false
     /// Files that exist and could not be read. They are left alone until the next launch.
     var unreadable: Set<StoredFile> = []
+    /// Files that did not decode and were set aside.
+    var setAside: Set<StoredFile> = []
     /// Files that changed since they were last written.
     var changed: Set<StoredFile> = []
     /// The last write; the next one waits for it, so the files keep their order.
@@ -36,10 +38,12 @@ extension AppModel {
         if let saved: [Computer] = await stored(Storage.computers) { computers = saved.map { makeStore($0) } }
         var report = await importLegacyData()
         if report == nil { report = await unansweredImport() }
+        dropOrphans()
         isSample = computers.contains { $0.computer.isSample }
         for store in computers { await store.restore() }
         outboxChanged() // sessions that wait to be created get their rows
         launchWork.isReading = false
+        if lostMessages > 0 { saveSoon(Storage.outbox) }
         launch = report.map(LaunchState.imported) ?? (computers.isEmpty ? .firstRun : .ready)
         refreshHome()
         launchEnded()
@@ -48,6 +52,15 @@ extension AppModel {
             for store in computers { store.handle(.start) }
         }
         listen()
+    }
+
+    /// The list of computers was set aside because it could not be understood. What waited for them can never be sent and
+    /// has no thread to show it in: it goes, and first run says so.
+    private func dropOrphans() {
+        guard launchWork.setAside.contains(Storage.computers), computers.isEmpty else { return }
+        lostPairing = true
+        lostMessages = outbox.entries.count
+        for entry in outbox.entries { drop(entry) }
     }
 
     /// Marks one of the phone's own files as changed. It is written 500 ms after the last change, and at once when the
@@ -114,6 +127,7 @@ extension AppModel {
             if let value = try? decode(data) { return value }
             try await env.files.write(data, to: StoredFile(file.area, file.path + ".bad"))
             try await env.files.remove(file)
+            launchWork.setAside.insert(file)
         } catch {
             launchWork.unreadable.insert(file)
         }

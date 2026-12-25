@@ -174,4 +174,40 @@ final class FakePaths: Reachability {
         #expect(await until { store.machine.state == .online })
         #expect(phone.model.phoneOnline)
     }
+
+    @Test func messagesOfALostListOfComputersAreDroppedAndSaid() async throws {
+        let phone = Phone(), file = Storage.outboxFile("a1")
+        try await phone.files.write(Data("{broken".utf8), to: Storage.computers)
+        try await phone.files.write(Data("abc".utf8), to: file)
+        var entry = OutboxEntry(id: "m1", computer: "c1", session: "codex:s1", text: "hi", createdAt: phone.clock.now)
+        entry.attachments = [OutboxAttachment(id: "a1", kind: .file, name: "a.txt", bytes: 3)]
+        try await phone.files.put([entry], at: Storage.outbox)
+        await phone.model.start()
+        #expect(phone.model.launch == .firstRun && phone.model.outbox.entries.isEmpty)
+        #expect(phone.model.lostNote == LegacyImport.lostPairingNote + " A message that waited to be sent is gone with it.")
+        await phone.model.saveNow()
+        #expect(try await phone.files.stored(Storage.outbox, as: [OutboxEntry].self) == [])
+        #expect(try await phone.files.read(file) == nil)
+    }
+
+    @Test func newSessionKeepsItsDraft() async {
+        let phone = Phone(), key = DraftStore.newSessionKey, composer = ComposerModel()
+        phone.model.drafts.texts = [key: "from before"]
+        phone.model.wireNewSession(composer, text: nil)
+        #expect(composer.text == "from before")
+        composer.text = "more"
+        #expect(phone.model.drafts.text(for: key) == "more")
+        let other = ComposerModel()
+        phone.model.wireNewSession(other, text: "Edited")
+        #expect(other.text == "Edited\n\nmore")
+        _ = other.take()
+        #expect(phone.model.drafts.text(for: key).isEmpty)
+    }
+
+    @Test func openComputerLeavesAnotherComputersPage() {
+        let router = Router()
+        router.computersPath = [.computer("c1")]
+        router.open(computer: "c2")
+        #expect(router.tab == .computers && router.computersPath == [.computer("c2")])
+    }
 }

@@ -324,6 +324,9 @@ public struct DraftAttachment: Sendable, Equatable, Identifiable {
         voice = .idle
     }
 
+    /// The composer left the screen: a recording that nobody can see or end stops, and nothing is sent.
+    public func left() async { if case .recording = voice { await cancelVoice() } }
+
     private func textChanged() {
         trigger = ComposerRules.trigger(in: text)
         notice = text.utf8.count > ComposerRules.maxTextBytes ? "This message is too long." : nil

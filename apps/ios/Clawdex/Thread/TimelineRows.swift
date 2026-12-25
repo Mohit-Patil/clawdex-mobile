@@ -134,9 +134,9 @@ private struct UserBubble: View {
         case .queuedOnBridge:
             queued("Sends when this run ends") {
                 if let queueID = user.queueID {
-                    if feed.head.can.steer { textButton("Send now") { await feed.editQueue(.steer(queueID)) } }
+                    if feed.head.can.steer { textButton("Send now") { BubbleNotes.shared.texts[id] = await feed.editQueue(.steer(queueID)) } }
                     if user.canEdit { textButton("Edit") { BubbleNotes.shared.texts[id] = await model.editQueued(queueID, in: feed.ref) } }
-                    textButton("Delete", cx.failed) { await feed.editQueue(.remove(queueID)) }
+                    textButton("Delete", cx.failed) { BubbleNotes.shared.texts[id] = await model.deleteQueued(queueID, in: feed.ref) }
                 } else {
                     waitingButtons
                 }
@@ -221,10 +221,11 @@ private struct FailureButtons: View {
                 button {
                     Task { BubbleNotes.shared.texts[row] = await model.trustFolder(agent: feed.summary.agentID, cwd: feed.summary.cwd, on: feed.ref.computer) { model.outbox.retry(id) } }
                 }
-            case .signIn: button { model.router.present(.signIn(feed.ref.computer, feed.summary.agentID)) }
-            case .restartAgent: button { model.router.present(.agentProblem(feed.ref.computer, feed.summary.agentID)) }
-            case .updateBridge: button { model.router.present(.bridgeUpdate(feed.ref.computer)) }
-            case .openComputer, .pairAgain: button { model.router.select(.computers, onlyComputer: feed.ref.computer) }
+            // What they open repairs the computer; the message is then sent from here.
+            case .signIn: button { model.router.present(.signIn(feed.ref.computer, feed.summary.agentID)) }; retry
+            case .restartAgent: button { model.router.present(.agentProblem(feed.ref.computer, feed.summary.agentID)) }; retry
+            case .updateBridge: button { model.router.present(.bridgeUpdate(feed.ref.computer)) }; retry
+            case .openComputer, .pairAgain: button { model.router.open(computer: feed.ref.computer) }
             case .copyDetails: button { Clipboard.copy(failure.detail ?? failure.text) }
             case .copyCommand(let command): button { Clipboard.copy(command) }
             case .retry, .tryAgain: button { model.outbox.retry(id) }
@@ -234,6 +235,7 @@ private struct FailureButtons: View {
         .foregroundStyle(cx.accent)
     }
 
+    private var retry: some View { Button { model.outbox.retry(id) } label: { BubbleButtonLabel(title: "Retry") } }
     private var label: String { failure.action.label ?? "Retry" }
     private func button(_ action: @escaping () -> Void) -> some View { Button(action: action) { BubbleButtonLabel(title: label) } }
 }

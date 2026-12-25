@@ -5,6 +5,13 @@ import Foundation
 public enum Wording {
     /// The app's page in the App Store, behind "Open App Store".
     public static let appStorePage = "https://apps.apple.com/app/id6759833757"
+    /// Edit or Delete on a queued message came too late.
+    static let alreadyStarted = "This message has already started."
+    /// Messages whose computer is no longer known, on the first screen.
+    static func neverSent(_ count: Int) -> String {
+        count == 1 ? "A message that waited to be sent is gone with it." : "\(count) messages that waited to be sent are gone with it."
+    }
+
     public static let backOnline = "Back online"
     public static let pairingKeyNotSaved = "This phone could not save the pairing key. Try again."
     public static let cameraIsOff = "Camera access is off. Allow it in Settings."

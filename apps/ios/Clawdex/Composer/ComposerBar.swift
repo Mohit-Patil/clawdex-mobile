@@ -74,6 +74,7 @@ struct ComposerBar: View {
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled { note = nil }
         }
+        .onDisappear { Task { await composer.left() } }
         .task(id: composer.sentAt) {
             await model.env.sleep(ComposerRules.stopGuard)
             if !Task.isCancelled { guarded = composer.sentAt }

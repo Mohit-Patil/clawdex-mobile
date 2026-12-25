@@ -230,4 +230,31 @@ import Testing
         await settle()
         #expect(sent(link).count == 1 && bench.model.outbox.entries.isEmpty)
     }
+
+    @Test func aQueuedMessageDeletedHereIsGone() async {
+        let bench = Bench(), link = online(bench), summary = bench.summary
+        let queue = ["m1", "m2"].map { QueueItem(id: QueueItemID("q" + $0), clientMessageID: $0, text: "hello", createdAt: summary.lastActivityAt) }
+        link.on(OpenSession.self) { _ in FeedOpening(summary: summary, head: SessionHead(queue: queue)) }
+        link.on(EditQueue.self) { _ in QueueReceipt(removed: true) }
+        answer(link, .removed)
+        await bench.model.feed(bench.ref)?.appear()
+        bench.model.outbox.entries = queue.compactMap(\.clientMessageID).map {
+            var entry = bench.entry($0)
+            entry.state = .queuedOnBridge
+            return entry
+        }
+        #expect(await bench.model.deleteQueued("qm1", in: bench.ref) == nil)
+        bench.store.apply(.feed("codex:s1", [.session(summary, SessionHead(queue: [queue[1]]))]))
+        await settle()
+        #expect(bench.model.outbox.entries.map(\.id) == ["m2"] && sent(link).isEmpty) // not sent again to learn that it was removed
+        link.on(EditQueue.self) { _ in QueueReceipt() }
+        #expect(await bench.model.deleteQueued("qm2", in: bench.ref) == Wording.alreadyStarted)
+        #expect(bench.model.outbox.entries.map(\.id) == ["m2"])
+        // "Clear" needs no word about a single message.
+        #expect(await bench.model.deleteQueued(in: bench.ref) == nil)
+        #expect(bench.model.outbox.entries.isEmpty)
+        bench.store.liveLink = nil
+        bench.store.link = .idle
+        #expect(await bench.model.deleteQueued("qm2", in: bench.ref) != nil)
+    }
 }
