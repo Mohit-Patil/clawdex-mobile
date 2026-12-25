@@ -135,5 +135,5 @@ fn access(
     }
     // Some agents switch to planning with an option of its own.
     let switch = profile.collaboration.as_ref()?;
-    (option == switch.option && value == switch.on).then_some(Access::Plan)
+    (option == switch.option && value == "plan").then_some(Access::Plan)
 }

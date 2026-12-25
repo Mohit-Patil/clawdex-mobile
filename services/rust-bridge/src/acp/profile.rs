@@ -69,7 +69,8 @@ pub struct AgentProfile {
     pub mode_access: &'static [(&'static str, Access)],
     /// Shipped apps: their approval policy, and the mode that stands for it.
     pub legacy_policy_mode: &'static [(&'static str, &'static str)],
-    /// Shipped apps: the switch between planning and working.
+    /// Shipped apps: the switch between planning and working. Not for OpenCode: the apps turn it on
+    /// by themselves after every question, and its sessions would stop working.
     pub collaboration: Option<LegacySwitch>,
     /// Shipped apps: the switch between the fast and the standard service.
     pub service_tier: Option<LegacySwitch>,
@@ -181,7 +182,8 @@ pub struct ReviewShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LegacySwitch {
     pub option: &'static str,
-    pub on: &'static str,
+    /// The words of the apps that turn it on. The value of the option has the same name.
+    pub on: &'static [&'static str],
     pub off: &'static str,
 }
 
@@ -349,12 +351,12 @@ static CODEX: AgentProfile = AgentProfile {
     ],
     collaboration: Some(LegacySwitch {
         option: "collaboration_mode",
-        on: "plan",
+        on: &["plan"],
         off: "default",
     }),
     service_tier: Some(LegacySwitch {
         option: "fast-mode",
-        on: "fast",
+        on: &["fast"],
         off: "off",
     }),
     slash: &[
@@ -395,11 +397,6 @@ static OPENCODE: AgentProfile = AgentProfile {
     subagent_tool: Some("subagent"),
     mode_option: Some("mode"),
     mode_access: &[("plan", Access::Plan)],
-    collaboration: Some(LegacySwitch {
-        option: "mode",
-        on: "plan",
-        off: "build",
-    }),
     slash: &[("thread/compact/start", "/compact")],
     sign_in_command: "opencode auth login",
     time_from_id: TimeFromId::OpenCode,
@@ -447,6 +444,12 @@ static CLAUDE: AgentProfile = AgentProfile {
 
 /// Recorded without a sign-in. What only a signed-in agent shows is not known.
 static CURSOR: AgentProfile = AgentProfile {
+    // The names of its modes are those of its command line.
+    collaboration: Some(LegacySwitch {
+        option: "mode",
+        on: &["plan", "ask"],
+        off: "agent",
+    }),
     sign_in_command: "cursor-agent login",
     errors: &[ErrorRule {
         code: -32000,

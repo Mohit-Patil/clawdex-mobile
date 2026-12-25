@@ -35,7 +35,7 @@
           "supports": {
             "reviewStart": false,
             "turnSteer": true,
-            "compact": false,
+            "compact": true,
             "fork": true
           }
         }

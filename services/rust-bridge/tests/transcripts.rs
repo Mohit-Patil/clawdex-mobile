@@ -35,6 +35,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "transcripts/shipped_app.rs"]
+mod shipped_app;
+
 const CWD: &str = "/work/project";
 
 /// A day after all recordings. Some ids tell when they were made only to somebody who knows about
@@ -257,6 +260,7 @@ fn check(name: &str) {
         let session = play(&golden.agent, played, &lines);
         let shown = shown["sessions"][at].as_object_mut().unwrap();
         shown.extend(session.shown());
+        session.app.check(&session.timeline);
     }
     if shown == expected {
         return;
@@ -329,6 +333,8 @@ struct Session {
     /// What the person sees otherwise than before when the bridge has only the ledger and the
     /// history, after any of the reads from the start.
     after_restart: Option<Vec<Value>>,
+    /// What a shipped app hears of all this.
+    app: shipped_app::App,
 }
 
 struct Reading {
@@ -362,6 +368,7 @@ impl Session {
             before: None,
             is_elsewhere: None,
             after_restart: None,
+            app: shipped_app::App::new(&empty_session(agent, id).row),
         }
     }
 
@@ -377,7 +384,9 @@ impl Session {
                 let first = || anchor(&self.timeline, turn).map(str::to_string);
                 record.anchor = record.anchor.take().or_else(first);
             }
-            self.timeline.commit();
+            if let Some(change) = self.timeline.commit() {
+                self.app.hear(&change);
+            }
         }
     }
 
@@ -570,6 +579,7 @@ impl Session {
         let empty = Timeline::new(self.empty.clone(), 0);
         self.before = Some(mem::replace(&mut self.timeline, empty));
         self.normalizer = Normalizer::default();
+        self.app = shipped_app::App::new(&self.empty.row);
     }
 
     /// The whole history has arrived.

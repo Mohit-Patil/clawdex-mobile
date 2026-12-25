@@ -308,13 +308,12 @@ fn the_switches_of_the_shipped_apps_are_options_of_the_agents() {
     for (agent, switch) in [
         ("codex", codex.collaboration),
         ("codex", codex.service_tier),
-        ("opencode", profile("opencode").collaboration),
     ] {
         let switch = switch.unwrap();
         let messages = recorded(agent);
         let values = values(&messages, switch.option);
         let values: Vec<_> = values.into_keys().collect();
-        let mut expected = [switch.on, switch.off];
+        let mut expected = [switch.on, &[switch.off]].concat();
         expected.sort();
         assert_eq!(values, expected, "{agent}");
     }
