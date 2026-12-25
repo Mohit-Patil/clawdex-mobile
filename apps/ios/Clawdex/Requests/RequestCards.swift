@@ -261,7 +261,8 @@ private struct EditBox: View {
     }
 
     private func header(_ file: FileChange) -> some View {
-        Button { model.router.showChanges(feed.ref, scope: request.turnID.map(ChangeScope.run) ?? .uncommitted, path: file.path) } label: {
+        // The edit is not on the disk yet: Changes knows nothing of it, the step does.
+        Button { if let item = request.aboutItem { model.router.present(.stepDetail(feed.ref, item)) } } label: {
             HStack(spacing: Space.x8) {
                 LetterBadge(change: file.change)
                 Text(verbatim: file.path).cxMonoSmall().foregroundStyle(cx.textPrimary).lineLimit(1).truncationMode(.head).accessibilityLabel(Text(verbatim: Wording.spokenPath(file.path)))
@@ -275,7 +276,7 @@ private struct EditBox: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the changes")
+        .accessibilityHint("Shows the whole diff")
     }
 }
 

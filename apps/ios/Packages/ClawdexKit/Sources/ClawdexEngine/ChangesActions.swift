@@ -122,12 +122,6 @@ extension AppModel {
 
     // MARK: One file
 
-    private struct FileContent {
-        var body: ChangesFileState.Body
-        var hasLineNumbers = true
-        var isCut = false
-    }
-
     private func readFile(_ path: String, in store: ChangesStore) async {
         guard let index = store.files.firstIndex(where: { $0.id == path }) else { return }
         switch store.files[index].body {
@@ -148,10 +142,7 @@ extension AppModel {
     private func show(_ content: FileContent, of path: String, in store: ChangesStore) {
         guard let index = store.files.firstIndex(where: { $0.id == path }) else { return }
         var file = store.files[index]
-        file.showsLineNumbers = content.hasLineNumbers
-        file.isCut = content.isCut
-        if content.body == .summaryOnly(ChangesRules.binary) { file.tag = "Binary" }
-        if file.body != content.body { file.body = content.body }
+        file.show(content)
         if file != store.files[index] { store.files[index] = file }
     }
 
@@ -171,9 +162,7 @@ extension AppModel {
                 patches.append(patch)
             }
         }
-        let parsed = patches.flatMap { UnifiedDiff.parse($0.text) }, hunks = parsed.flatMap(\.hunks)
-        if hunks.isEmpty { return FileContent(body: .summaryOnly(parsed.contains(where: \.isBinary) ? ChangesRules.binary : "No diff")) }
-        return FileContent(body: .loaded(hunks), hasLineNumbers: patches.allSatisfy(\.hasLineNumbers), isCut: patches.contains(where: \.tooLarge))
+        return ChangesRules.content(of: patches)
     }
 
     // MARK: Git
@@ -297,6 +286,22 @@ extension AppModel {
     private func viewedKey(of store: ChangesStore) -> String? { feed(store.ref).map { "\(store.ref.computer.rawValue)/\($0.summary.cwd)" } }
 }
 
+/// What was read of a file's patch.
+struct FileContent {
+    var body: ChangesFileState.Body
+    var hasLineNumbers = true
+    var isCut = false
+}
+
+extension ChangesFileState {
+    mutating func show(_ content: FileContent) {
+        showsLineNumbers = content.hasLineNumbers
+        isCut = content.isCut
+        if content.body == .summaryOnly(ChangesRules.binary) { tag = "Binary" }
+        if body != content.body { body = content.body }
+    }
+}
+
 extension ChangesStore {
     /// The line about what worked was read.
     public func clearResult() { lastResult = nil }
@@ -307,7 +312,14 @@ extension ChangesStore {
 extension ChangesRules {
     /// `load` is `.failed` with this for a folder without Git.
     public static let notARepository = "Not a Git repository"
-    static let binary = "Binary file"
+    static let binary = "Binary file", noDiff = "No diff"
+
+    static func content(of patches: [FileDiff]) -> FileContent {
+        let parsed = patches.flatMap { UnifiedDiff.parse($0.text) }, hunks = parsed.flatMap(\.hunks)
+        if hunks.isEmpty { return FileContent(body: .summaryOnly(parsed.contains(where: \.isBinary) ? binary : noDiff)) }
+        return FileContent(body: .loaded(hunks), hasLineNumbers: patches.allSatisfy(\.hasLineNumbers), isCut: patches.contains(where: \.tooLarge))
+    }
+
     static let maxViewed = 500
 
     static func counts(_ file: ChangedFile) -> String { "\(file.additions)-\(file.deletions)" }
