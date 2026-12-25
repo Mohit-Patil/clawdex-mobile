@@ -337,3 +337,53 @@ extension ChangesRules {
         return branch.hasPrefix(remote + "/") || branch.hasPrefix("origin/")
     }
 }
+
+extension ChangesRules {
+    /// The unchanged lines between two hunks. Nil when there are none, or when the hunks come from different patches.
+    public static func gap(between first: DiffHunk, and next: DiffHunk) -> Int? {
+        let lines = next.newStart - first.newStart - first.lines.count { $0.kind != .removed }
+        return lines > 0 ? lines : nil
+    }
+
+    /// The part of a line that differs from the one it replaces or that replaces it. Rule: only where one removed line is
+    /// followed by one added line; in a longer stretch nobody knows which line became which.
+    public static func changedPart(of index: Int, in hunk: DiffHunk) -> Range<Int>? {
+        func kind(_ index: Int) -> DiffLineKind? { hunk.lines.indices.contains(index) ? hunk.lines[index].kind : nil }
+        let removed = kind(index) == .added ? index - 1 : index
+        guard kind(removed) == .removed, kind(removed + 1) == .added, kind(removed - 1) != .removed, kind(removed + 2) != .added else { return nil }
+        let ranges = UnifiedDiff.changedRanges(old: hunk.lines[removed].text, new: hunk.lines[removed + 1].text)
+        return index == removed ? ranges?.old : ranges?.new
+    }
+
+    public static let cutDiff = "This diff is cut at 192 KB."
+
+    /// How VoiceOver reads a file's header: "upload.ts, in src/routes, modified, 11 added, 2 removed, not viewed".
+    public static func spoken(_ file: ChangesFileState) -> String {
+        let change = switch file.file.change {
+        case .add: "added"
+        case .modify: "modified"
+        case .delete: "deleted"
+        case .rename: "renamed"
+        }
+        let words = [Wording.spokenPath(file.file.path), change, file.tag?.lowercased(), "\(file.file.additions) added", "\(file.file.deletions) removed", file.isViewed ? "viewed" : "not viewed"]
+        return words.compactMap { $0 }.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }.joined(separator: ", ")
+    }
+}
+
+extension SessionFeed {
+    /// "Ask" in Changes: a mention of the file goes to the end of the draft; with a line, a quote of it.
+    public func ask(about path: String, line: DiffLine? = nil) {
+        let path = pathFromFolder(path), text = composer.text
+        let gap = text.isEmpty || text.last?.isWhitespace == true ? "" : line == nil ? " " : "\n"
+        composer.text = text + gap + (line.map { ChangesRules.quote(path: path, line: $0.newNumber ?? $0.oldNumber, text: $0.text) } ?? "@\(path) ")
+        guard !composer.attachments.contains(where: { $0.kind == .mention && $0.path == path }) else { return }
+        composer.attach(DraftAttachment(id: "mention:\(path)", kind: .mention, name: path.split(separator: "/").last.map(String.init) ?? path, path: path))
+    }
+
+    /// Git names files from the repository's top folder, a mention from the session's folder.
+    private func pathFromFolder(_ path: String) -> String {
+        guard let git, git.topLevel != summary.cwd, git.files.contains(where: { $0.path == path }) else { return path }
+        let whole = "\(git.topLevel)/\(path)"
+        return whole.hasPrefix(summary.cwd + "/") ? String(whole.dropFirst(summary.cwd.count + 1)) : whole
+    }
+}

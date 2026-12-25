@@ -157,4 +157,20 @@ import Testing
         #expect(ChangesRules.file("a.ts", in: files) == "a.ts" && ChangesRules.file("/home/x/app/src/a.ts", in: files) == "app/src/a.ts")
         #expect(ChangesRules.file("b.ts", in: files) == nil)
     }
+
+    @Test func theWordTintNeedsOneLineForOneLine() {
+        let hunks = UnifiedDiff.parse("@@ -1,4 +1,4 @@\n x\n-let a = 1\n+let a = 2\n y\n@@ -10,2 +10,2 @@\n-let a = 1\n-let b = 1\n+let a = 2\n+let b = 2\n")[0].hunks
+        #expect((0..<4).map { ChangesRules.changedPart(of: $0, in: hunks[0]) } == [nil, 8..<9, 8..<9, nil])
+        #expect((0..<4).allSatisfy { ChangesRules.changedPart(of: $0, in: hunks[1]) == nil })
+        #expect(ChangesRules.gap(between: hunks[0], and: hunks[1]) == 6 && ChangesRules.gap(between: hunks[1], and: hunks[0]) == nil)
+    }
+
+    @Test func askingAboutAFileMentionsItInTheDraft() {
+        bench.store.git["/x"] = ChangeSet(cwd: "/x", files: [ChangedFile(path: "x/src/a.ts")], topLevel: "")
+        feed.composer.text = "Why?"
+        feed.ask(about: "x/src/a.ts")
+        #expect(feed.composer.text == "Why? @src/a.ts ") // Git named it from the repository's top folder
+        feed.ask(about: "src/a.ts", line: DiffLine(kind: .added, text: "  let a = 1", oldNumber: nil, newNumber: 7))
+        #expect(feed.composer.text == "Why? @src/a.ts @src/a.ts:7\n> let a = 1\n" && feed.composer.attachments.map(\.path) == ["src/a.ts"])
+    }
 }
