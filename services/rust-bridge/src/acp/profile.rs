@@ -310,6 +310,7 @@ static CODEX: AgentProfile = AgentProfile {
         verdict_paths: &["/rawOutput/review/status", "/rawInput/review/status"],
     }),
     plan_review_prefix: Some("plan-review:"),
+    retry_path: Some("/_meta/codex/error"),
     mode_option: Some("mode"),
     mode_access: &[
         ("read-only", Access::Ask),
