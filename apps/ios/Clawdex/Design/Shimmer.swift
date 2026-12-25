@@ -1,3 +1,4 @@
+import ClawdexKit
 import SwiftUI
 
 extension View {
@@ -10,9 +11,24 @@ extension View {
 /// Draws `cxShimmer`.
 struct Shimmer: ViewModifier {
     var isActive = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        // Seam body. The rows piece draws the band; this leaves the view as it is.
-        content
+        if isActive, !reduceMotion {
+            content.opacity(0.55).overlay {
+                // Where the band is follows from the clock, so a row that is drawn again does not start over.
+                TimelineView(.animation) { time in
+                    let phase = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Motion.shimmer) / Motion.shimmer
+                    content.mask {
+                        GeometryReader { space in
+                            Rectangle().frame(width: space.size.width / 3).offset(x: space.size.width * (phase * 4 - 1) / 3)
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+        } else {
+            content
+        }
     }
 }
