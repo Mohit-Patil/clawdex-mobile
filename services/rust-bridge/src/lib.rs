@@ -123,6 +123,22 @@ pub async fn run() {
             "query-token auth is enabled (BRIDGE_ALLOW_QUERY_TOKEN_AUTH=true); prefer Authorization headers instead"
         );
     }
+    let state_dir = match state_dir::StateDir::for_port(config.port) {
+        Ok(state_dir) => state_dir,
+        Err(error) => {
+            eprintln!("the bridge has no folder for its own files: {error}");
+            std::process::exit(1);
+        }
+    };
+    let paths = PathRules::new(
+        &config.workdir,
+        config.allow_outside_root_cwd,
+        &services::uploads::folder(&config.workdir),
+        services::files::private_paths(&config.workdir, &state_dir),
+    );
+    let uploads = services::uploads::Uploads::new(paths.root(), state_dir);
+    tokio::spawn(uploads.clone().sweep_daily());
+
     let hub = Arc::new(ClientHub::new());
     let backend = match RuntimeBackend::start(&config, hub.clone()).await {
         Ok(client) => client,
@@ -172,6 +188,8 @@ pub async fn run() {
         updater,
         preview,
         push,
+        paths,
+        uploads,
     });
 
     let app = Router::new()

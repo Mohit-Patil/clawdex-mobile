@@ -2096,8 +2096,7 @@ pub(crate) fn opencode_prompt_parts_from_turn_input(input: &[Value]) -> Vec<Valu
                         .and_then(|value| value.to_str())
                         .unwrap_or("image")
                         .to_string();
-                    let mime =
-                        infer_image_content_type_from_path(Path::new(&path)).unwrap_or("image/png");
+                    let mime = services::files::image_type(Path::new(&path)).unwrap_or("image/png");
                     if let Ok(url) = Url::from_file_path(&path) {
                         parts.push(json!({
                             "type": "file",
@@ -2641,5 +2640,5 @@ pub(crate) fn to_preview_like(value: &str) -> String {
         return collapsed;
     }
 
-    format!("{}...", &collapsed[..177])
+    format!("{}...", cut_utf8(&collapsed, 177))
 }

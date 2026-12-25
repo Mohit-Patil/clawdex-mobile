@@ -275,7 +275,7 @@ pub(crate) async fn handle_bridge_method(
             let request: FileSystemListRequest =
                 serde_json::from_value(params.unwrap_or_else(|| json!({})))
                     .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
-            let result = list_filesystem_entries(state, request).await?;
+            let result = list_filesystem_entries(&state.paths, request).await?;
             serde_json::to_value(result).map_err(|error| BridgeError::server(&error.to_string()))
         }
         "bridge/terminal/exec" => {
@@ -305,7 +305,7 @@ pub(crate) async fn handle_bridge_method(
             let request: AttachmentUploadRequest =
                 serde_json::from_value(params.unwrap_or_else(|| json!({})))
                     .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
-            let uploaded = save_uploaded_attachment(request, state).await?;
+            let uploaded = save_uploaded_attachment(request, &state.uploads).await?;
             serde_json::to_value(uploaded).map_err(|error| BridgeError::server(&error.to_string()))
         }
         "bridge/git/status" => {

@@ -1,4 +1,8 @@
-use crate::*;
+use crate::{
+    core::model::{EntryKind, FsListParams},
+    services::fs::read_folder,
+    *,
+};
 
 pub(crate) async fn list_workspace_roots(
     state: &Arc<AppState>,
@@ -84,89 +88,34 @@ pub(crate) async fn list_workspace_roots(
     })
 }
 
+/// `bridge/fs/list`. The app shows whatever is in the folder, so nothing is cut off.
 pub(crate) async fn list_filesystem_entries(
-    state: &Arc<AppState>,
+    paths: &PathRules,
     request: FileSystemListRequest,
 ) -> Result<FileSystemListResponse, BridgeError> {
-    let include_hidden = request.include_hidden.unwrap_or(false);
-    let directories_only = request.directories_only.unwrap_or(true);
     let include_git_repo = request.include_git_repo.unwrap_or(false);
-    let current_path =
-        resolve_browsable_directory(&state.config.workdir, request.path.as_deref()).await?;
-
-    let mut read_dir = fs::read_dir(&current_path)
-        .await
-        .map_err(|error| BridgeError::server(&format!("failed to read directory: {error}")))?;
-    let mut entries = Vec::new();
-
-    while let Some(entry) = read_dir
-        .next_entry()
-        .await
-        .map_err(|error| BridgeError::server(&format!("failed to read directory entry: {error}")))?
-    {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.is_empty() {
-            continue;
-        }
-
-        let hidden = name.starts_with('.');
-        if hidden && !include_hidden {
-            continue;
-        }
-
-        let entry_path = normalize_path(&entry.path());
-        let file_type = match entry.file_type().await {
-            Ok(file_type) => file_type,
-            Err(_) => continue,
-        };
-
-        let is_directory = if file_type.is_dir() {
-            true
-        } else if file_type.is_symlink() {
-            fs::metadata(&entry_path)
-                .await
-                .map(|metadata| metadata.is_dir())
-                .unwrap_or(false)
-        } else {
-            false
-        };
-        if directories_only && !is_directory {
-            continue;
-        }
-
-        let kind = if is_directory { "directory" } else { "file" }.to_string();
-        let is_git_repo = if include_git_repo && is_directory {
-            fs::metadata(entry_path.join(".git")).await.is_ok()
-        } else {
-            false
-        };
-
-        entries.push(FileSystemEntry {
-            name,
-            path: path_to_string(&entry_path),
-            kind,
-            hidden,
+    let params = FsListParams {
+        path: request.path.map(|path| path.trim().to_string()),
+        include_hidden: request.include_hidden,
+        directories_only: request.directories_only,
+    };
+    let folder = read_folder(paths, params, usize::MAX).await?;
+    let entries = folder.entries.into_iter().map(|entry| {
+        let is_directory = entry.kind == EntryKind::Directory;
+        FileSystemEntry {
+            name: entry.name,
+            path: entry.path,
+            kind: if is_directory { "directory" } else { "file" }.to_string(),
+            hidden: entry.hidden,
             selectable: is_directory,
-            is_git_repo,
-        });
-    }
-
-    entries.sort_by(|left, right| {
-        right.selectable.cmp(&left.selectable).then_with(|| {
-            left.name
-                .to_ascii_lowercase()
-                .cmp(&right.name.to_ascii_lowercase())
-                .then_with(|| left.name.cmp(&right.name))
-        })
+            is_git_repo: include_git_repo && entry.is_git_repo,
+        }
     });
-
-    let parent_path = current_path.parent().map(path_to_string);
-
     Ok(FileSystemListResponse {
-        bridge_root: path_to_string(&state.config.workdir),
-        path: path_to_string(&current_path),
-        parent_path,
-        entries,
+        bridge_root: folder.root,
+        path: folder.path,
+        parent_path: folder.parent_path,
+        entries: entries.collect(),
     })
 }
 
@@ -192,41 +141,70 @@ pub(crate) async fn normalize_existing_directory(base: &Path, raw_path: &str) ->
     Some(normalize_path(&canonical))
 }
 
-pub(crate) async fn resolve_browsable_directory(
-    base: &Path,
-    raw_path: Option<&str>,
-) -> Result<PathBuf, BridgeError> {
-    let trimmed = raw_path.map(str::trim).unwrap_or("");
-    let candidate = if trimmed.is_empty() {
-        base.to_path_buf()
-    } else {
-        let requested = PathBuf::from(trimmed);
-        if requested.is_absolute() {
-            requested
-        } else {
-            base.join(requested)
-        }
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::testing::Folder;
 
-    let canonical = fs::canonicalize(&candidate).await.map_err(|error| {
-        BridgeError::invalid_params(&format!(
-            "workspace directory is invalid or inaccessible ({}): {error}",
-            candidate.to_string_lossy()
-        ))
-    })?;
+    #[tokio::test]
+    async fn a_shipped_app_can_browse_folders() {
+        let root = Folder::new();
+        root.write("app/.git/HEAD", "x");
+        root.write(".cache/a", "x");
+        root.write("notes.txt", "x");
+        let rules = root.rules(true);
+        let list = |request: Value| {
+            let request = serde_json::from_value(request).unwrap();
+            list_filesystem_entries(&rules, request)
+        };
+        let entry = |name: &str, hidden: bool, is_git_repo: bool| {
+            let is_directory = name != "notes.txt";
+            json!({
+                "name": name,
+                "path": root.at(name),
+                "kind": if is_directory { "directory" } else { "file" },
+                "hidden": hidden,
+                "selectable": is_directory,
+                "isGitRepo": is_git_repo,
+            })
+        };
+        let folder = |entries: Value| {
+            json!({
+                "bridgeRoot": root.at(""),
+                "path": root.at(""),
+                "parentPath": root.at("").parent(),
+                "entries": entries,
+            })
+        };
+        let answer = list(json!({ "path": " " })).await.unwrap();
+        assert_eq!(json!(answer), folder(json!([entry("app", false, false)])));
 
-    let metadata = fs::metadata(&canonical).await.map_err(|error| {
-        BridgeError::server(&format!(
-            "failed to inspect workspace directory ({}): {error}",
-            canonical.to_string_lossy()
-        ))
-    })?;
+        let everything = json!({
+            "path": " app/.. ",
+            "includeHidden": true,
+            "directoriesOnly": false,
+            "includeGitRepo": true,
+        });
+        let answer = list(everything).await.unwrap();
+        let entries = json!([
+            entry(".cache", true, false),
+            entry("app", false, true),
+            entry("notes.txt", false, false),
+        ]);
+        assert_eq!(json!(answer), folder(entries));
 
-    if !metadata.is_dir() {
-        return Err(BridgeError::invalid_params(
-            "workspace directory must point to a folder",
-        ));
+        let error = list(json!({ "path": "gone" })).await.unwrap_err();
+        assert_eq!(error.message, "The folder gone does not exist.");
     }
 
-    Ok(normalize_path(&canonical))
+    #[tokio::test]
+    async fn a_shipped_app_gets_the_whole_folder() {
+        let root = Folder::new();
+        for number in 0..1_100 {
+            std::fs::create_dir(root.at(&number.to_string())).unwrap();
+        }
+        let rules = root.rules(true);
+        let answer = list_filesystem_entries(&rules, FileSystemListRequest::default());
+        assert_eq!(answer.await.unwrap().entries.len(), 1_100);
+    }
 }

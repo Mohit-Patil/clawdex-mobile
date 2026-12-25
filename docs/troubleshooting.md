@@ -119,7 +119,7 @@ Also update Expo Go on your phone.
 
 - Ensure mobile app has file/photo permissions
 - File limit is `20 MB` per upload
-- Uploads persist under `BRIDGE_WORKDIR/.clawdex-mobile-attachments`
+- Uploads lie under `BRIDGE_WORKDIR/.clawdex-mobile-attachments`, one folder per month. The bridge deletes them after 30 days
 - Ensure `BRIDGE_WORKDIR` is writable
 
 ## Worklets/Reanimated mismatch

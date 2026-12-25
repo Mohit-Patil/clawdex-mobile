@@ -1,4 +1,4 @@
-use crate::*;
+use crate::{services::uploads::Uploads, *};
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -13,6 +13,8 @@ pub(crate) struct AppState {
     pub(crate) updater: Arc<UpdateService>,
     pub(crate) preview: Arc<BrowserPreviewService>,
     pub(crate) push: Arc<PushService>,
+    pub(crate) paths: PathRules,
+    pub(crate) uploads: Uploads,
 }
 
 #[derive(Debug, Clone, Serialize)]

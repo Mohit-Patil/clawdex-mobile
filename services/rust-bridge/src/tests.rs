@@ -259,7 +259,7 @@ fn test_codex_backend(backend: &Arc<RuntimeBackend>) -> Arc<AppServerBridge> {
         .expect("expected codex backend in test")
 }
 
-async fn shutdown_test_backend(backend: &Arc<RuntimeBackend>) {
+pub(crate) async fn shutdown_test_backend(backend: &Arc<RuntimeBackend>) {
     if let Some(codex) = backend.codex_backend() {
         shutdown_test_bridge(&codex).await;
     }
@@ -291,7 +291,7 @@ async fn build_test_runtime_backend(
     })
 }
 
-async fn build_test_state() -> Arc<AppState> {
+pub(crate) async fn build_test_state() -> Arc<AppState> {
     let workdir = normalize_path(&env::temp_dir());
     let config = Arc::new(BridgeConfig {
         workdir: workdir.clone(),
@@ -322,8 +322,12 @@ async fn build_test_state() -> Arc<AppState> {
     ));
     let queue = BridgeQueueService::new(backend.clone(), hub.clone());
     let push = PushService::load(&config.workdir, "Clawdex".to_string()).await;
+    let state_dir = state_dir::StateDir::at(tempfile::tempdir().unwrap().path()).unwrap();
+    let uploads = services::uploads::folder(&workdir);
 
     Arc::new(AppState {
+        paths: PathRules::new(&workdir, config.allow_outside_root_cwd, &uploads, []),
+        uploads: services::uploads::Uploads::new(&workdir, state_dir),
         config,
         started_at: Instant::now(),
         hub,
@@ -1159,6 +1163,13 @@ fn opencode_message_projection_builds_turns_for_mobile_contract() {
 }
 
 #[test]
+fn opencode_preview_is_cut_between_letters() {
+    // 177 bytes would end in the middle of the 89th letter.
+    let preview = to_preview_like(&"ü".repeat(200));
+    assert_eq!(preview, format!("{}...", "ü".repeat(88)));
+}
+
+#[test]
 fn opencode_message_projection_preserves_reasoning_and_tool_items_in_order() {
     let turns = opencode_messages_to_turns(
         "ses_1",
@@ -1702,41 +1713,6 @@ fn user_input_answer_validation_enforces_non_empty_ids_and_answers() {
 }
 
 #[test]
-fn decode_base64_payload_supports_standard_urlsafe_and_data_uri_inputs() {
-    assert_eq!(
-        decode_base64_payload("aGVsbG8=").expect("decode standard base64"),
-        b"hello".to_vec()
-    );
-    assert_eq!(
-        decode_base64_payload("data:text/plain;base64,aGVsbG8=").expect("decode data-uri base64"),
-        b"hello".to_vec()
-    );
-    assert_eq!(
-        decode_base64_payload("_w==").expect("decode url-safe base64"),
-        vec![255]
-    );
-}
-
-#[test]
-fn decode_base64_payload_rejects_invalid_payloads() {
-    assert!(decode_base64_payload("not@@base64").is_err());
-    assert!(decode_base64_payload("data:text/plain;base64,").is_err());
-}
-
-#[test]
-fn estimate_base64_decoded_size_matches_expected_values() {
-    assert_eq!(
-        estimate_base64_decoded_size("aGVsbG8=").unwrap_or_default(),
-        5
-    );
-    assert_eq!(
-        estimate_base64_decoded_size("data:text/plain;base64,aGVsbG8=").unwrap_or_default(),
-        5
-    );
-    assert_eq!(estimate_base64_decoded_size("YQ==").unwrap_or_default(), 1);
-}
-
-#[test]
 fn resolve_bridge_workdir_requires_absolute_existing_paths() {
     let temp_dir = env::temp_dir();
     let resolved = resolve_bridge_workdir(temp_dir.clone()).expect("resolve temp dir");
@@ -1764,48 +1740,6 @@ fn attachment_kind_normalization_uses_kind_then_mime_fallback() {
         normalize_attachment_kind(None, Some("application/pdf")),
         "file"
     );
-}
-
-#[test]
-fn attachment_file_name_building_sanitizes_and_infers_extension() {
-    assert_eq!(
-        build_attachment_file_name(None, Some("image/png"), "image"),
-        "image.png"
-    );
-    assert_eq!(
-        build_attachment_file_name(Some("../weird name?.txt"), None, "file"),
-        "weird_name_.txt"
-    );
-    assert_eq!(
-        build_attachment_file_name(Some("notes"), Some("application/json"), "file"),
-        "notes.json"
-    );
-}
-
-#[test]
-fn sanitize_filename_drops_path_segments_and_limits_length() {
-    assert_eq!(
-        sanitize_filename("../unsafe/..\\evil?.txt"),
-        "evil_.txt".to_string()
-    );
-    assert_eq!(sanitize_filename("..."), "attachment".to_string());
-    assert_eq!(sanitize_filename(&"a".repeat(120)).len(), 96);
-}
-
-#[test]
-fn sanitize_path_segment_keeps_safe_characters_only() {
-    assert_eq!(
-        sanitize_path_segment(" ../Thread 01/.. "),
-        "Thread_01".to_string()
-    );
-    assert_eq!(sanitize_path_segment(&"a".repeat(80)).len(), 64);
-}
-
-#[test]
-fn infer_extension_from_mime_handles_supported_and_unknown_values() {
-    assert_eq!(infer_extension_from_mime(Some("image/JPEG")), Some("jpg"));
-    assert_eq!(infer_extension_from_mime(Some("text/plain")), Some("txt"));
-    assert_eq!(infer_extension_from_mime(Some("application/zip")), None);
 }
 
 #[test]
@@ -1889,34 +1823,6 @@ fn normalize_path_collapses_current_and_parent_components() {
     assert_eq!(
         normalize_path(Path::new("a/b/../c/./d")),
         PathBuf::from("a/c/d")
-    );
-}
-
-#[test]
-fn resolve_local_image_path_requires_absolute_paths() {
-    assert_eq!(
-        resolve_local_image_path("/tmp/../tmp/example.png").unwrap(),
-        PathBuf::from("/tmp/example.png")
-    );
-    assert_eq!(
-        resolve_local_image_path("relative/example.png").unwrap_err(),
-        "Image path must be absolute"
-    );
-}
-
-#[test]
-fn infer_image_content_type_from_path_supports_common_extensions() {
-    assert_eq!(
-        infer_image_content_type_from_path(Path::new("/tmp/example.png")),
-        Some("image/png")
-    );
-    assert_eq!(
-        infer_image_content_type_from_path(Path::new("/tmp/example.JPG")),
-        Some("image/jpeg")
-    );
-    assert_eq!(
-        infer_image_content_type_from_path(Path::new("/tmp/example.txt")),
-        None
     );
 }
 

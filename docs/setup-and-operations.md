@@ -209,7 +209,7 @@ npm run teardown -- --yes
 | `BRIDGE_OPENCODE_SERVER_USERNAME` | basic-auth username passed to opencode server |
 | `BRIDGE_OPENCODE_SERVER_PASSWORD` | basic-auth password passed to opencode server |
 | `BRIDGE_WORKDIR` | absolute working directory for terminal/git |
-| `BRIDGE_ALLOW_OUTSIDE_ROOT_CWD` | allow terminal/git `cwd` outside `BRIDGE_WORKDIR` |
+| `BRIDGE_ALLOW_OUTSIDE_ROOT_CWD` | allow apps to use folders outside `BRIDGE_WORKDIR`: as terminal/git `cwd`, in the folder list and for images |
 
 ### Mobile runtime (`apps/mobile/.env`, generated/updated)
 

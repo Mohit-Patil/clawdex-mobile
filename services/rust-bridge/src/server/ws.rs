@@ -19,7 +19,9 @@ pub(crate) async fn ws_handler(
 
     let client_metadata = ClientConnectionMetadata::from_query(&query);
 
-    ws.on_upgrade(move |socket| handle_socket(socket, state, client_metadata))
+    // An attachment of 20 MiB has 27 MiB in base64. The default is 16 MiB.
+    ws.max_frame_size(32 * 1024 * 1024)
+        .on_upgrade(move |socket| handle_socket(socket, state, client_metadata))
         .into_response()
 }
 
