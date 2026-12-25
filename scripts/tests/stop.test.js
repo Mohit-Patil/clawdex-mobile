@@ -184,9 +184,9 @@ describe("clawdex stop", { concurrency: 4 }, () => {
   test("agents and editors in this folder keep running", async (t) => {
     const computer = await createComputer(t);
     const agent = path.join(computer.bin, "opencode");
-    fs.symlinkSync(path.join(computer.bin, "sleep"), agent);
+    fs.symlinkSync(process.execPath, agent); // `sleep` under another name ends at once on Ubuntu 26.04
     const programs = [
-      startProgram(computer, agent, ["60"], computer.workspace),
+      startProgram(computer, agent, ["-e", "setTimeout(() => {}, 60_000)"], computer.workspace),
       startProgram(computer, path.join(computer.bin, "sh"), ["-c", "sleep 60; : codex-rust-bridge"], computer.workspace),
     ];
 
