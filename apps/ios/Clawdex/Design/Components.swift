@@ -372,57 +372,6 @@ struct Skeleton: View {
     }
 }
 
-/// The card of a grouped screen: rows on `bgCard`, radius 22, 16 from the sides (UI spec 5.13).
-struct GroupedCard<Content: View>: View {
-    @ViewBuilder var content: Content
-    @Environment(\.cx) private var cx
-
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .background(cx.bgCard, in: .rect(cornerRadius: Radius.group))
-            .padding(.horizontal, Space.page)
-    }
-}
-
-/// One row of a grouped card: icon tile, label, optional second line, optional value, optional chevron.
-struct GroupedRow: View {
-    var symbol: String?
-    let title: String
-    var subtitle: String?
-    var value: String?
-    /// Draws the value in mono (addresses, versions).
-    var valueIsCode = false
-    var chevron = false
-    @Environment(\.cx) private var cx
-
-    var body: some View {
-        HStack(spacing: Space.x12) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 18))
-                    .foregroundStyle(cx.textSecondary)
-                    .frame(width: 30, height: 30)
-                    .background(cx.bgRaised, in: .rect(cornerRadius: Radius.tile(side: 30)))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: Space.x2) {
-                Text(title).font(CxFont.row).foregroundStyle(cx.textPrimary)
-                if let subtitle { Text(subtitle).font(CxFont.label).foregroundStyle(cx.textMuted) }
-            }
-            Spacer(minLength: Space.x8)
-            if let value {
-                if valueIsCode { Text(value).cxMonoSmall().foregroundStyle(cx.textMuted) } else { Text(value).font(CxFont.row).foregroundStyle(cx.textMuted) }
-            }
-            if chevron { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(cx.textFaint).accessibilityHidden(true) }
-        }
-        .padding(.vertical, Space.x8)
-        .padding(.horizontal, Space.x14)
-        .frame(minHeight: 52)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// A text field: 46 high, radius 14, `bgRaised`; an error shows as a red outline and a line under it (UI spec 5.5).
 struct CxTextField: View {
     let placeholder: String

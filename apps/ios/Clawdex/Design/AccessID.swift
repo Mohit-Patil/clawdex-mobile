@@ -25,6 +25,7 @@ enum AccessID {
     static let signInSheet = "signIn.sheet"
     static let planSheet = "plan.sheet"
     static let stepDetailSheet = "stepDetail.sheet"
+    static let agentProblemSheet = "agentProblem.sheet"
     static let previewSheet = "preview.sheet"
     static let computersList = "computers.list"
     static let computerDetail = "computer.detail"

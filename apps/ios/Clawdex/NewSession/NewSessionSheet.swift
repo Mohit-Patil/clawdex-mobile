@@ -350,16 +350,6 @@ private struct NewSessionCard: View {
     }
 }
 
-private struct SymbolTile: View {
-    let symbol: String
-    @Environment(\.cx) private var cx
-
-    var body: some View {
-        Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(cx.textSecondary).frame(width: 30, height: 30)
-            .background(cx.bgRaised, in: .rect(cornerRadius: Radius.tile(side: 30))).accessibilityHidden(true)
-    }
-}
-
 /// A row of the card: what it sets, what is set, and a second line about it.
 private struct FormRow<Tile: View, Detail: View>: View {
     let title: String
