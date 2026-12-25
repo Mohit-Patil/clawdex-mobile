@@ -9,6 +9,7 @@ use tokio::{process::Command, task::spawn_blocking, time::timeout};
 
 pub mod content;
 pub mod files;
+pub mod front;
 pub mod fs;
 pub mod git;
 pub(crate) mod http;
