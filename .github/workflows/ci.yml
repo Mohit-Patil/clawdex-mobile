@@ -85,7 +85,7 @@ jobs:
         run: cargo fmt --check
 
       - name: Rust test
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
 
   menu-app:
     name: Mac menu app
