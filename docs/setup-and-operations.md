@@ -250,7 +250,7 @@ These variables of version 5 have no effect any more: `BRIDGE_OPENCODE_HOST`, `B
 
 | Place | Content |
 |---|---|
-| `.env.secure`, `.bridge.log` | Settings and log, in the folder in which you ran `clawdex init` |
+| `.env.secure`, `.bridge.log` | Settings and log, in the folder in which you ran `clawdex init`. In a Git repository the bridge adds them to `.git/info/exclude`, because the token is in them |
 | `~/.clawdex/bridge-<port>/` | What the bridge remembers: names and archive marks of chats, times of turns, trusted folders, devices for notifications. No text of your chats |
 | `~/.clawdex/agents/` | The adapters of Codex and Claude |
 | `~/.clawdex/agents.json` | Agents of your own, if you add some |

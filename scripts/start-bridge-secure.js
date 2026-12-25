@@ -355,6 +355,35 @@ function buildFromSource(env, profile) {
   }
 }
 
+/**
+ * The token is in these files, and the folder is often a repository, where "stage all" on the phone
+ * or an agent would publish it. The list that this changes belongs to the computer: Git never
+ * commits it.
+ */
+function keepOutOfGit(workspace) {
+  const asked = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], {
+    cwd: workspace,
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  if (asked.status !== 0) {
+    return; // It is no repository, or there is no Git.
+  }
+  const list = path.resolve(workspace, asked.stdout.trim());
+  try {
+    const before = fs.existsSync(list) ? fs.readFileSync(list, "utf8") : "";
+    const lines = before.split(/\r?\n/);
+    const missing = [ENV_FILE, ".bridge.log", ".bridge.pid"].filter((name) => !lines.includes(name));
+    if (missing.length > 0) {
+      fs.mkdirSync(path.dirname(list), { recursive: true });
+      const start = before && !before.endsWith("\n") ? "\n" : "";
+      fs.appendFileSync(list, `${start}${missing.join("\n")}\n`);
+    }
+  } catch (error) {
+    console.error(`warning: Git may commit ${ENV_FILE}, which has the token: ${error.message}`);
+  }
+}
+
 /** The bridge program and the folder it runs in. */
 function resolveLaunch(workspace, env, isDev) {
   if (isDev) {
@@ -394,6 +423,7 @@ async function main(args) {
     throw new Error(`${envFile} not found. Run 'clawdex init', or 'npm run secure:setup' in a checkout.`);
   }
 
+  keepOutOfGit(workspace);
   const env = bridgeEnvironment(workspace);
   const isDev = args.includes("--dev") || env.BRIDGE_RUN_MODE === "dev";
   const launch = resolveLaunch(workspace, env, isDev);

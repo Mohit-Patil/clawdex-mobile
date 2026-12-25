@@ -56,6 +56,22 @@ describe("the launcher in the background", { concurrency: 4 }, () => {
     assert.equal(log.mode & 0o777, 0o600, "the pairing code in the log has the token");
   });
 
+  test("keeps the token out of the repository that it works in", async (t) => {
+    const computer = await createComputer(t);
+    const git = (...args) => computer.run(path.join(computer.bin, "git"), args);
+    await git("init");
+    computer.write(".git/info/exclude", "notes.txt");
+    computer.write("notes.txt", "");
+    computer.write("main.rs", "");
+
+    await launch(computer);
+    await launch(computer, ["--prepare-only"]);
+    await git("add", "--all");
+
+    assert.equal((await git("ls-files")).output, "main.rs\n");
+    assert.equal(computer.read(".git/info/exclude"), "notes.txt\n.env.secure\n.bridge.log\n.bridge.pid\n");
+  });
+
   test("starts no second bridge", async (t) => {
     const computer = await createComputer(t);
     await launch(computer);
