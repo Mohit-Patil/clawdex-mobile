@@ -19,9 +19,14 @@ public final class ScriptedLink: BridgeLink {
 
     private let state: Mutex<State>
     private let stream: AsyncStream<LinkEvent>
+    /// The sample computer this link belongs to. Nil for a link of a test.
+    private let world: SampleWorld?
 
     /// `openings`: what `OpenSession` answers, by session.
-    public init(openings: [SessionID: FeedOpening] = [:]) {
+    public convenience init(openings: [SessionID: FeedOpening] = [:]) { self.init(openings: openings, world: nil) }
+
+    init(openings: [SessionID: FeedOpening] = [:], world: SampleWorld?) {
+        self.world = world
         let (stream, continuation) = AsyncStream<LinkEvent>.makeStream()
         self.stream = stream
         state = Mutex(State(openings: openings, continuation: continuation))
@@ -58,7 +63,9 @@ public final class ScriptedLink: BridgeLink {
     /// The link's one stream of events; `emit` feeds it.
     public func events() -> AsyncStream<LinkEvent> { stream }
 
-    /// Answers a call. Order: a failure set with `fail`, then an answer set with `on`, then the built-in sample answers.
+    /// Answers a call. Order: a failure set with `fail`, then an answer set with `on`, then the sample computer's answer.
+    /// A link without a sample computer knows only the calls a connection makes by itself. What cannot be done throws
+    /// `.unsupported` with one sentence.
     public func call<C: BridgeCall>(_ call: C) async throws -> C.Reply {
         let name = String(describing: C.self)
         if let failure = state.withLock({ state -> BridgeError? in
@@ -66,6 +73,8 @@ public final class ScriptedLink: BridgeLink {
             return state.failures[name]
         }) { throw failure }
         if let scripted = state.withLock({ $0.replies[name] }) { return try cast(try scripted(call)) }
+        if state.withLock({ $0.continuation == nil }) { throw BridgeError(.offline) }
+        if let world { return try cast(try world.answer(call)) }
         switch call {
         case let call as OpenSession:
             guard let opening = state.withLock({ $0.openings[call.session] }) else { throw BridgeError(.sessionGone, message: "This sample session does not exist.") }
@@ -81,10 +90,7 @@ public final class ScriptedLink: BridgeLink {
         case is LoadBridgeStatus:
             return try cast(DemoFixtures.studioStatus)
         default:
-            // Seam body. The samples piece adds the rest: SendMessage (plays a short run), StopTurn, AnswerRequest, CreateSession,
-            // ForkSession, LoadEarlier, LoadSessions, LoadBody, LoadChanges, LoadFileDiff, RunGit, ListBranches, ListFolder,
-            // SearchFiles, ChangeAgent, FindPreviews. What a sample cannot do keeps throwing `.unsupported` with this sentence.
-            throw BridgeError(.unsupported, message: "Sample sessions cannot do this. Pair a computer to try it.")
+            throw SampleWorld.refusal
         }
     }
 
@@ -102,16 +108,19 @@ public final class ScriptedLink: BridgeLink {
     }
 }
 
-/// Opens scripted links. The hello is the sample world's.
+/// Opens links to the sample computer. One factory is one computer: what happened there stays for its next link.
 public struct ScriptedLinkFactory: BridgeLinkFactory {
-    public init() {}
+    private let world: SampleWorld
 
-    /// Answers with a new `ScriptedLink` and the sample world's hello.
+    /// `sleep` paces the runs. `deviceID`: this phone's id, so that a closed request says that it was answered here.
+    public init(now: @escaping @Sendable () -> Date = { Date() }, sleep: @escaping @Sendable (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) },
+                deviceID: String = DemoFixtures.deviceID) {
+        world = SampleWorld(now: now, sleep: sleep, deviceID: deviceID)
+    }
+
+    /// Answers with a new link and the sample computer's hello.
     public func open(_ endpoint: Endpoint, token: String, resume: Cursor?) async throws -> (link: any BridgeLink, hello: Hello) {
-        let sessions = DemoFixtures.studioSessions()
-        let hello = Hello(bridge: DemoFixtures.studioBridge, agents: DemoFixtures.agents, sessions: sessions,
-                          openRequests: [DemoFixtures.commandRequest, DemoFixtures.storageQuestion, DemoFixtures.migrateQuestion])
-        let openings = Dictionary(sessions.map { ($0.id, FeedOpening(summary: $0, head: DemoFixtures.head())) }, uniquingKeysWith: { first, _ in first })
-        return (ScriptedLink(openings: openings), hello)
+        let link = ScriptedLink(world: world)
+        return (link, world.connect(link, resume: resume))
     }
 }
