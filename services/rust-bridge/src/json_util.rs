@@ -58,3 +58,25 @@ pub(crate) fn read_bool(value: Option<&Value>) -> Option<bool> {
 pub(crate) fn now_iso() -> String {
     Utc::now().to_rfc3339()
 }
+
+/// The longest start of `text` with at most `max` bytes. It never cuts a character in two.
+pub(crate) fn cut_utf8(text: &str, max: usize) -> &str {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_falls_between_characters() {
+        assert_eq!(cut_utf8("grüße", 20), "grüße");
+        assert_eq!(cut_utf8("grüße", 4), "grü");
+        assert_eq!(cut_utf8("grüße", 3), "gr");
+        assert_eq!(cut_utf8("🙂", 3), "");
+    }
+}

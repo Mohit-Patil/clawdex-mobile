@@ -70,7 +70,7 @@ mod protocol;
 mod push;
 mod queue;
 mod server;
-mod services;
+pub mod services;
 mod state;
 pub mod state_dir;
 pub mod testing;

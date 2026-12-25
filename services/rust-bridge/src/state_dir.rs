@@ -245,7 +245,8 @@ fn set_aside(path: &Path) {
     }
 }
 
-fn home_dir() -> io::Result<PathBuf> {
+/// The home folder of the person who runs the bridge.
+pub(crate) fn home_dir() -> io::Result<PathBuf> {
     let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(variable)
         .filter(|value| !value.is_empty())
