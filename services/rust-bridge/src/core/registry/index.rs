@@ -42,8 +42,8 @@ pub struct Index {
     state: StateDir,
     /// The marks changed.
     marked: Notify,
-    /// Held while the marks are written.
-    saving: Mutex<()>,
+    /// The marks as the file has them.
+    saved: Mutex<Marks>,
 }
 
 #[derive(Default)]
@@ -86,8 +86,9 @@ struct Entry {
 /// What changes the list.
 impl Index {
     pub fn new(hub: Hub, ledger: Arc<Ledger>, state: StateDir) -> Self {
+        let marks: Marks = state.read(StateFile::Marks);
         let held = Held {
-            marks: state.read(StateFile::Marks),
+            marks: marks.clone(),
             ..Held::default()
         };
         Self {
@@ -96,7 +97,7 @@ impl Index {
             held: Mutex::new(held),
             state,
             marked: Notify::new(),
-            saving: Mutex::new(()),
+            saved: Mutex::new(marks),
         }
     }
 

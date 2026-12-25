@@ -106,11 +106,33 @@ fn a_mark_that_cannot_be_written_holds_while_the_bridge_runs() {
     let computer = Computer::new();
     let bridge = computer.start();
     // Nothing can take the place of a folder with something in it.
-    fs::create_dir_all(computer.folder.path().join("marks.json/in-the-way")).unwrap();
+    let in_the_way = computer.folder.path().join("marks.json");
+    fs::create_dir_all(in_the_way.join("a file")).unwrap();
     bridge.index.listed(&agent(), vec![listed(1, NOW)]);
     bridge.index.set_archived(&id(1), true).unwrap();
     bridge.index.save_marks();
     assert!(bridge.index.row(&id(1)).unwrap().archived);
+
+    // Later it can.
+    fs::remove_dir_all(in_the_way).unwrap();
+    bridge.index.save_marks();
+    assert_eq!(stored(&computer)["sessions"]["agent:1"]["archived"], true);
+}
+
+#[test]
+fn a_bridge_that_ends_does_not_undo_what_the_next_one_wrote() {
+    let computer = Computer::new();
+    let archive = |bridge: &Bridge, archived| {
+        bridge.index.listed(&agent(), vec![listed(1, NOW)]);
+        bridge.index.set_archived(&id(1), archived).unwrap();
+        bridge.index.save_marks();
+    };
+    let old = computer.start();
+    archive(&old, true);
+    let new = computer.start();
+    archive(&new, false);
+    old.index.save_marks();
+    assert_eq!(stored(&computer)["sessions"]["agent:1"], json!({}));
 }
 
 #[tokio::test(start_paused = true)]

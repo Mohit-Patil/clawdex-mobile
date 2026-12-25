@@ -10,7 +10,7 @@ use crate::{
         },
         error::{CoreError, Result},
         model::{
-            AgentView, Delivery, ErrorCode, Lock, OptionCategory, OptionValue, SendResult,
+            AgentId, AgentView, Delivery, ErrorCode, Lock, OptionCategory, OptionValue, SendResult,
             SessionId,
         },
     },
@@ -102,10 +102,9 @@ impl Registry {
             });
         }
 
-        self.agents.folder_ok(&agent.id, &new.cwd)?;
-        let conn = self.agents.conn(&agent.id).await?;
         let cwd = new.cwd.to_string_lossy().into_owned();
-        let params = json!({ "cwd": cwd, "mcpServers": [] });
+        let params = self.folder_params(&agent.id, &cwd, None)?;
+        let conn = self.agents.conn(&agent.id).await?;
         let result = conn.call("session/new", params, MAKE).await;
         let result = result.map_err(|error| failed(&agent, error))?;
         let (id, own_id) = id_in(&agent, &result)?;
@@ -182,13 +181,12 @@ impl Registry {
         }
         let original = self.index.row(&from).ok_or_else(no_session)?;
         let agent = self.agents.view(&agent_id).ok_or_else(no_agent)?;
-        self.agents.folder_ok(&agent_id, Path::new(&original.cwd))?;
+        let params = self.folder_params(&agent_id, &original.cwd, Some(own_id))?;
         let conn = self.agents.conn(&agent_id).await?;
         if !conn.init().fork {
             let sentence = format!("{} cannot copy a chat.", agent.name);
             return Err(CoreError::new(ErrorCode::NotSupported, sentence));
         }
-        let params = json!({ "sessionId": own_id, "cwd": original.cwd, "mcpServers": [] });
         let result = conn.call("session/fork", params, MAKE).await;
         let result = result.map_err(|error| failed(&agent, error))?;
         let (id, own_id) = id_in(&agent, &result)?;
@@ -227,6 +225,23 @@ impl Registry {
         }
         let is_there = self.index.row(&id).is_some() || !self.ledger.turns(&id).is_empty();
         Ok(is_there.then_some(id))
+    }
+
+    /// The params of `session/new`, `session/load`, `session/resume` and `session/fork`: the calls
+    /// that give the agent a folder. Nobody else makes them, because the settings in a folder can
+    /// start programs on this computer. The error is `folder_untrusted`.
+    pub fn folder_params(
+        &self,
+        agent_id: &AgentId,
+        cwd: &str,
+        own_id: Option<&str>,
+    ) -> Result<Value> {
+        self.agents.folder_ok(agent_id, Path::new(cwd))?;
+        let mut params = json!({ "cwd": cwd, "mcpServers": [] });
+        if let Some(own_id) = own_id {
+            params["sessionId"] = own_id.into();
+        }
+        Ok(params)
     }
 
     /// Puts the approval mode that the person chose for new sessions of the agent before the

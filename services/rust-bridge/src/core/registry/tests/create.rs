@@ -8,7 +8,7 @@ use crate::{
         model::{OptionCategory, SessionOrigin},
     },
 };
-use std::path::PathBuf;
+use std::{fs, path::PathBuf};
 
 fn codex() -> AgentId {
     AgentId("codex".to_string())
@@ -40,12 +40,12 @@ fn new(create_id: &str, message_id: Option<&str>) -> CreateSession {
     }
 }
 
-fn mode(option: OptionRef, value: &str) -> OptionChange {
+fn change(option: OptionRef, value: &str) -> OptionChange {
     OptionChange {
         option,
         value: OptionValue::Choice(value.to_string()),
         only_if: None,
-        required: true,
+        required: false,
     }
 }
 
@@ -65,7 +65,7 @@ async fn create(bridge: &Bridge, conn: &FakeConn, new: CreateSession, own_id: &s
 async fn a_new_session_is_in_the_list_and_gets_its_options_before_its_message() {
     let bridge = Bridge::start();
     let conn = run(&bridge);
-    let options = vec![mode(OptionRef::Id("model".to_string()), "model-b")];
+    let options = vec![change(OptionRef::Id("model".to_string()), "model-b")];
     let reply = bridge.registry.create(CreateSession {
         options,
         ..new("c_1", Some("m_1"))
@@ -100,9 +100,9 @@ async fn the_mode_that_the_person_chose_for_new_sessions_holds_unless_one_is_nam
     let conn = run(&bridge);
     let read_only = Some("read-only".to_string());
     bridge.agents.set_default_mode(&codex(), read_only).unwrap();
-    let model = mode(OptionRef::Id("model".to_string()), "model-b");
-    let by_kind = mode(OptionRef::First(OptionCategory::Mode), "agent");
-    let default = "First(Mode)=Choice(\"read-only\")";
+    let model = change(OptionRef::Id("model".to_string()), "model-b");
+    let by_kind = change(OptionRef::First(OptionCategory::Mode), "agent");
+    let default = "First(Mode)=Choice(\"read-only\")!";
     for (number, (options, applied)) in [
         (vec![], default.to_string()),
         (
@@ -145,8 +145,9 @@ async fn a_session_that_does_not_take_its_options_is_closed_again() {
     assert_eq!(bridge.asked(), expected);
     assert_eq!(bridge.registry.row(&id("s")), None);
 
-    // Another attempt with the same id makes a session.
-    bridge.listed("codex", &[]);
+    // A list that was under way still has it. Another attempt makes another session.
+    bridge.listed("codex", &["s"]);
+    assert_eq!(bridge.registry.row(&id("s")), None);
     let made = create(&bridge, &conn, new("c_1", Some("m_1")), "s2").await;
     assert_eq!((made.id, made.duplicate), (id("s2"), false));
 }
@@ -194,7 +195,7 @@ async fn a_repeat_gets_the_first_session_from_the_next_bridge_too() {
 
     let bridge = bridge.again();
     let conn = run(&bridge);
-    let options = vec![mode(OptionRef::First(OptionCategory::Mode), "read-only")];
+    let options = vec![change(OptionRef::First(OptionCategory::Mode), "read-only")];
     let reply = tokio::spawn(bridge.registry.create(CreateSession {
         options,
         ..new("c_1", Some("m_1"))
@@ -235,6 +236,36 @@ async fn a_session_that_the_agent_forgot_is_made_again_unless_it_had_a_turn() {
     let again = bridge.registry.create(new("c_1", None)).await.unwrap();
     assert_eq!(again.id, id("s3"));
     conn.expect_nothing().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_state_folder_that_is_broken_or_gone_stops_nobody() {
+    let bridge = Bridge::start();
+    let conn = run(&bridge);
+    create(&bridge, &conn, new("c_1", Some("m_1")), "s1").await;
+    let bridge = bridge.again();
+    let folder = bridge.folder.path();
+    for file in ["marks.json", "creates.jsonl"] {
+        fs::write(folder.join(file), "{\"v\":1,\0").unwrap();
+    }
+
+    let bridge = bridge.again();
+    let conn = run(&bridge);
+    bridge.listed("codex", &["s1"]);
+    assert!(bridge.session("codex:s1").rename("New").await.is_ok());
+    // What it no longer knows it does again.
+    let made = create(&bridge, &conn, new("c_1", None), "s2").await;
+    assert_eq!((made.id, made.duplicate), (id("s2"), false));
+
+    // Again when the marks were just being written into it.
+    while bridge.folder.path().exists() {
+        let _ = fs::remove_dir_all(bridge.folder.path());
+    }
+    create(&bridge, &conn, new("c_2", None), "s3").await;
+    let again = bridge.registry.create(new("c_2", None)).await.unwrap();
+    assert_eq!((again.id, again.duplicate), (id("s3"), true));
+    bridge.registry.set_archived(&id("s3"), true).unwrap();
+    assert!(bridge.registry.row(&id("s3")).unwrap().archived);
 }
 
 #[tokio::test(start_paused = true)]

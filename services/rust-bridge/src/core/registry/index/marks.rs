@@ -48,12 +48,17 @@ impl Index {
         }
     }
 
-    /// Also for the moment before the bridge ends.
+    /// Also for the moment before the bridge ends. It leaves the file alone when it has nothing new:
+    /// the next bridge may already be there.
     pub fn save_marks(&self) {
-        let _one_at_a_time = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         let marks = self.held().marks.clone();
-        if let Err(error) = self.state.write(StateFile::Marks, &marks) {
-            eprintln!("cannot write the marks of the sessions: {error}");
+        if *saved == marks {
+            return;
+        }
+        match self.state.write(StateFile::Marks, &marks) {
+            Ok(()) => *saved = marks,
+            Err(error) => eprintln!("cannot write the marks of the sessions: {error}"),
         }
     }
 }

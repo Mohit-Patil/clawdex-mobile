@@ -150,10 +150,13 @@ impl Registry {
         let has_turns = |id: &SessionId| !self.ledger.turns(id).is_empty();
         let rows = sessions.iter();
         let rows = rows.filter_map(|row| listed::read(&agent_id, profile, row, has_turns, now));
-        self.index.listed(&agent_id, rows.collect());
+        let rows = rows.collect();
 
-        self.let_in(&agent_id, no_session);
-        for (id, held) in &self.sessions().loaded {
+        // Held for all of it: no call overtakes those that waited for this list.
+        let mut sessions = self.sessions();
+        self.index.listed(&agent_id, rows);
+        self.let_in(&mut sessions, &agent_id, no_session);
+        for (id, held) in &sessions.loaded {
             if id.parse().is_some_and(|(agent, _)| agent == agent_id) {
                 held.session.row_changed();
             }
@@ -182,17 +185,11 @@ impl Registry {
             return answered(Err(no_session()));
         };
         let mut sessions = self.sessions();
-        let mut early = sessions.early.get(&agent_id).into_iter().flatten();
-        let is_behind = early.any(|early| early.id == *id);
-        if !is_behind {
-            // In this order a list that arrives just now is not overlooked.
-            let list = self.first_list(&agent_id);
-            if let Some(session) = self.loaded(&mut sessions, id) {
-                return call(&*session);
-            }
-            if let Some(list) = list {
-                return answered(Err(list.err().unwrap_or_else(no_session)));
-            }
+        if let Some(session) = self.loaded(&mut sessions, id) {
+            return call(&*session);
+        }
+        if let Some(list) = self.first_list(&agent_id) {
+            return answered(Err(list.err().unwrap_or_else(no_session)));
         }
 
         let (tx, reply) = oneshot::channel();
@@ -237,19 +234,24 @@ impl Registry {
 
     async fn wait_for_early(self: Arc<Self>, agent_id: AgentId) {
         let list = self.wait_for_first_list(&agent_id).await;
-        self.let_in(&agent_id, || list.err().unwrap_or_else(no_session));
+        let why_not = || list.err().unwrap_or_else(no_session);
+        self.let_in(&mut self.sessions(), &agent_id, why_not);
     }
 
     /// The calls that waited for the first list of the agent go on. `why_not` is the answer to those
     /// for a session that is still not there.
-    fn let_in(&self, agent_id: &AgentId, why_not: impl FnOnce() -> CoreError) {
-        let mut sessions = self.sessions();
+    fn let_in(
+        &self,
+        sessions: &mut Sessions,
+        agent_id: &AgentId,
+        why_not: impl FnOnce() -> CoreError,
+    ) {
         let Some(early) = sessions.early.remove(agent_id) else {
             return;
         };
         let error = why_not();
         for Early { id, call } in early {
-            match self.loaded(&mut sessions, &id) {
+            match self.loaded(sessions, &id) {
                 Some(session) => call(Ok(&*session)),
                 None => call(Err(error.clone())),
             }

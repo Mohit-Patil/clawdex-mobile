@@ -132,7 +132,10 @@ impl FakeSession {
 
 fn shown(options: &[OptionChange]) -> String {
     let options = options.iter();
-    let options = options.map(|change| format!(" {:?}={:?}", change.option, change.value));
+    let options = options.map(|change| {
+        let must = if change.required { "!" } else { "" };
+        format!(" {:?}={:?}{must}", change.option, change.value)
+    });
     options.collect()
 }
 
