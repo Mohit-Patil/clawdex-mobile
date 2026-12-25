@@ -53,6 +53,7 @@ mod approvals;
 mod attachments;
 mod backend;
 mod config;
+pub mod core;
 mod engine;
 mod error;
 mod github_auth;
