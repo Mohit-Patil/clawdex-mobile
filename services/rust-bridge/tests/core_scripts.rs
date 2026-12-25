@@ -515,7 +515,10 @@ impl Desk {
         let mut refused = String::new();
         let mut expected: Vec<&str> = Vec::new();
         let mut is_sent = false;
+        let mut said = "";
         for step in script["steps"].as_array().unwrap() {
+            let text = step.pointer("/send/params/update/content/text");
+            said = text.and_then(Value::as_str).unwrap_or(said);
             if let Some(method) = step["expect"].as_str() {
                 if method != "session/new" && self.session.is_none() {
                     self.find();
@@ -549,7 +552,10 @@ impl Desk {
                         self.send(Delivery::Steer).await.unwrap();
                     }
                     "session/cancel" | "session/close" => {
-                        self.until("words", |_, it| !it.items.is_empty()).await;
+                        // On a slow computer the agent's last words are still on their way.
+                        let is_shown =
+                            |it: &Whole| it.items.iter().any(|item| item.text.contains(said));
+                        self.until("words", |_, it| is_shown(it)).await;
                         within(self.session.as_ref().unwrap().stop()).await.unwrap();
                     }
                     _ => {}
