@@ -104,7 +104,9 @@ fn a_huge_session_opens_and_can_be_read_to_its_start() {
 #[test]
 fn a_part_can_be_read_to_its_end_whatever_is_in_it() {
     let mut timeline = timeline();
-    let (text, output, input) = (awkward(700_000), awkward(5 * 1_048_576), awkward(20_000));
+    // As JSON the end of the text is six times as long.
+    let text = awkward(700_000) + &"\u{1b}".repeat(200_000);
+    let (output, input) = (awkward(5 * 1_048_576), awkward(20_000));
     timeline.put_item(answer("a", &text));
     timeline.put_item(call("c", ToolKind::Execute));
     for piece in pieces(&output, 1_000_000) {
@@ -116,6 +118,12 @@ fn a_part_can_be_read_to_its_end_whatever_is_in_it() {
     };
     tool.input = Some(input.clone());
     timeline.put_item(mcp);
+    // Put back with the start that it shows, it still has all of its input.
+    let shown = timeline.item("m").unwrap().clone();
+    timeline.put_item(Item {
+        status: ItemStatus::Done,
+        ..shown
+    });
     timeline.commit();
 
     let read = |id: &str, part: Part, limit: u64| {
@@ -125,7 +133,8 @@ fn a_part_can_be_read_to_its_end_whatever_is_in_it() {
         while let Some(offset) = next {
             let chunk = timeline.part(id, part, None, offset, limit).unwrap();
             assert!(frame(&chunk) <= FRAME_BYTES);
-            assert!(chunk.text.len() as u64 <= limit && !chunk.text.is_empty());
+            let most = limit.min(DIFF_BYTES as u64);
+            assert!(chunk.text.len() as u64 <= most && !chunk.text.is_empty());
             let start = *start.get_or_insert(chunk.offset);
             assert_eq!(chunk.offset, start + read.len() as u64);
             read.push_str(&chunk.text);

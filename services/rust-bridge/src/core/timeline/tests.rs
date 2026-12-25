@@ -4,7 +4,7 @@ mod facts;
 
 use super::*;
 use crate::core::{
-    hub::OUTPUT_HEAD_BYTES,
+    hub::{OUTPUT_HEAD_BYTES, PATCH_BYTES},
     model::{
         ChangeKind, FileChange, ItemStatus, Ms, Opened, ToolKind, ToolOutput, TurnOrigin, TurnState,
     },
@@ -333,6 +333,10 @@ fn an_output_shows_its_end_and_keeps_its_start_and_the_last_mebibyte() {
     assert!(timeline.commit().is_none());
     timeline.set_output("c", &format!("{all}end"));
     assert_eq!(told(&mut timeline), ["c@3200000+3"]);
+    // Another one that only ends like it.
+    timeline.set_output("c", &format!("?{}end", &all[1..]));
+    assert_eq!(told(&mut timeline), ["c"]);
+    timeline.set_output("c", &all);
 
     let mut done = timeline.item("c").unwrap().clone();
     done.status = ItemStatus::Done;
@@ -390,7 +394,9 @@ fn the_files_of_a_turn_are_those_of_its_edits_that_are_done() {
 
     let large = "+line\n".repeat(DIFF_BYTES);
     timeline.set_patches("e2", vec![patch("a.rs", &large)]);
-    step(&mut timeline);
+    let (_, content) = step(&mut timeline);
+    let shown = content[0].patch.as_ref().unwrap();
+    assert!(shown.len() <= PATCH_BYTES && shown.ends_with("\n+line\n"));
     assert_eq!(timeline.patches("e2")[0].patch.len(), DIFF_BYTES);
     assert_eq!(timeline.patches("e2")[0].change.too_large, Some(true));
 }
