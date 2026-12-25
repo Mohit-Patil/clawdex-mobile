@@ -195,7 +195,7 @@ fn the_folder_of_a_command() {
 fn the_places_that_a_call_works_on() {
     let places = json!([{ "path": "src/a.rs", "line": 7 }, { "path": "/tmp/b.rs" }, { "line": 1 }]);
     let call = Live::new("generic").call(json!({ "kind": "read", "locations": places }));
-    let relative = Path::new(CWD).join("src/a.rs");
+    let relative = format!("{CWD}/src/a.rs");
     let expected = json!([{ "path": relative, "line": 7 }, { "path": "/tmp/b.rs" }]);
     assert_eq!(call["tool"]["locations"], expected);
 }
