@@ -1,0 +1,448 @@
+//! The answers to `session.open`, `session.history` and `item.read`.
+
+use super::*;
+use crate::core::model::{
+    Choice, ErrorCode, Location, OptionValue, Part, PlanBody, PlanEntry, PlanEntryStatus,
+    QueueItem, Request, RequestChanged, RequestState, ShownBlock, SlashCommand, SyncMode, UserBody,
+    UserIntent, UserOrigin,
+};
+
+/// What goes over the socket: an answer with the longest id that a client may use for its call.
+fn frame<T: Serialize>(result: &T) -> usize {
+    let frame = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "x".repeat(64),
+        "result": result,
+    });
+    serde_json::to_string(&frame).unwrap().len()
+}
+
+fn ids(items: &[Item]) -> Vec<&str> {
+    items.iter().map(|item| item.id.as_str()).collect()
+}
+
+/// `count` answers `i0`, `i1` and so on in the turn `t_1`, committed.
+fn session_of(count: usize) -> Timeline {
+    let mut timeline = timeline();
+    timeline.put_turn(turn("t_1"));
+    for number in 0..count {
+        timeline.put_item(answer(&format!("i{number}"), "A line of text."));
+    }
+    timeline.commit();
+    timeline
+}
+
+/// A request to approve something, from the examples of the protocol.
+fn approval(id: &str) -> Item {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../contracts/v2/request.changed.notification.json");
+    let example: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let changed: RequestChanged =
+        serde_json::from_value(example["frame"]["params"].clone()).unwrap();
+    let request = Request {
+        id: id.to_string(),
+        state: RequestState::Open,
+        ..changed.request
+    };
+    item(id, ItemBody::Request { request }, "")
+}
+
+#[test]
+fn a_huge_session_opens_and_can_be_read_to_its_start() {
+    let mut timeline = timeline();
+    for number in 0..10_000 {
+        if number % 20 == 0 {
+            timeline.put_turn(turn(&format!("t_{number}")));
+        }
+        let id = format!("i{number}");
+        let mut item = match number % 3 {
+            0 => call(&id, ToolKind::Execute),
+            _ => answer(&id, &awkward(number % 2_000)),
+        };
+        item.turn_id = Some(format!("t_{}", number / 20 * 20));
+        timeline.put_item(item);
+        if number % 3 == 0 {
+            timeline.append_output(&id, &awkward(number % 3_000));
+        }
+    }
+    let huge = awkward(5 * 1_048_576);
+    timeline.put_item(answer("text", &huge));
+    timeline.put_item(call("output", ToolKind::Execute));
+    timeline.append_output("output", &huge);
+    timeline.commit();
+
+    let opened = timeline.open(None, 60);
+    assert_eq!(opened.mode, SyncMode::Snapshot);
+    assert!(frame(&opened) <= FRAME_BYTES);
+    let mut pages = vec![(opened.turns, opened.items)];
+    let mut before = opened.before;
+    while let Some(cursor) = before {
+        let page = timeline.page_before(&cursor, PAGE_ITEMS).unwrap();
+        assert!(frame(&page) <= FRAME_BYTES);
+        assert!((1..=PAGE_ITEMS).contains(&page.items.len()));
+        pages.push((page.turns, page.items));
+        before = page.before;
+    }
+
+    // Every item once and in its order, each page with the turns of its items.
+    let read: Vec<Item> = pages.iter().rev().flat_map(|page| page.1.clone()).collect();
+    assert_eq!(read, timeline.items());
+    for (turns, items) in &pages {
+        let mut named: Vec<_> = items
+            .iter()
+            .filter_map(|item| item.turn_id.as_ref())
+            .collect();
+        named.dedup();
+        named.retain(|id| *id != "t_1"); // The last two items: nobody made their turn.
+        let turns: Vec<_> = turns.iter().map(|turn| &turn.id).collect();
+        assert_eq!(turns, named);
+    }
+}
+
+#[test]
+fn a_part_can_be_read_to_its_end_whatever_is_in_it() {
+    let mut timeline = timeline();
+    let (text, output, input) = (awkward(700_000), awkward(5 * 1_048_576), awkward(20_000));
+    timeline.put_item(answer("a", &text));
+    timeline.put_item(call("c", ToolKind::Execute));
+    for piece in pieces(&output, 1_000_000) {
+        timeline.append_output("c", piece);
+    }
+    let mut mcp = call("m", ToolKind::Mcp);
+    let ItemBody::Tool { tool } = &mut mcp.body else {
+        unreachable!()
+    };
+    tool.input = Some(input.clone());
+    timeline.put_item(mcp);
+    timeline.commit();
+
+    let read = |id: &str, part: Part, limit: u64| {
+        let mut read = String::new();
+        let mut next = Some(0);
+        let mut start = None;
+        while let Some(offset) = next {
+            let chunk = timeline.part(id, part, None, offset, limit).unwrap();
+            assert!(frame(&chunk) <= FRAME_BYTES);
+            assert!(chunk.text.len() as u64 <= limit && !chunk.text.is_empty());
+            let start = *start.get_or_insert(chunk.offset);
+            assert_eq!(chunk.offset, start + read.len() as u64);
+            read.push_str(&chunk.text);
+            assert!(chunk.next_offset.is_some() || chunk.bytes == start + read.len() as u64);
+            next = chunk.next_offset;
+        }
+        (start.unwrap() as usize, read)
+    };
+    for limit in [1_000, 196_608, u64::MAX] {
+        assert_eq!(read("a", Part::Text, limit), (0, text.clone()));
+        assert_eq!(read("m", Part::Input, limit), (0, input.clone()));
+        let (dropped, end) = read("c", Part::Output, limit);
+        assert!(end.len() >= KEEP_BYTES && output.ends_with(&end));
+        assert_eq!(dropped, output.len() - end.len());
+    }
+}
+
+#[test]
+fn a_part_starts_at_the_next_character_that_is_there() {
+    let mut timeline = timeline();
+    timeline.put_item(answer("a", "a\u{20ac}b"));
+    timeline.put_item(call("c", ToolKind::Execute));
+    timeline.commit();
+
+    let text = |offset, limit| {
+        let chunk = timeline.part("a", Part::Text, None, offset, limit).unwrap();
+        (chunk.offset, chunk.text, chunk.next_offset, chunk.bytes)
+    };
+    assert_eq!(text(0, 9), (0, "a\u{20ac}b".to_string(), None, 5));
+    assert_eq!(text(2, 9), (4, "b".to_string(), None, 5));
+    assert_eq!(text(99, 9), (5, String::new(), None, 5));
+    // However little is asked for, the answer goes on.
+    assert_eq!(text(1, 0), (1, "\u{20ac}b".to_string(), None, 5));
+
+    let chunk = timeline.part("c", Part::Output, None, 0, 9).unwrap();
+    assert_eq!((chunk.bytes, chunk.dropped), (0, Some(0)));
+}
+
+#[test]
+fn a_patch_is_read_by_its_path() {
+    let mut timeline = timeline();
+    timeline.put_item(call("e", ToolKind::Edit));
+    let mut large = patch("large.rs", &"+\n".repeat(DIFF_BYTES));
+    large.line_numbers = false;
+    timeline.set_patches(
+        "e",
+        vec![patch("a.rs", "@@\n+a\n"), large, patch("no.rs", "")],
+    );
+    timeline.commit();
+
+    let diff = |path: Option<&str>| timeline.part("e", Part::Diff, path, 0, u64::MAX);
+    let small = diff(Some("a.rs")).unwrap();
+    assert_eq!(
+        (small.text.as_str(), small.bytes, small.next_offset),
+        ("@@\n+a\n", 6, None)
+    );
+    assert_eq!(
+        (small.too_large, small.line_numbers),
+        (Some(false), Some(true))
+    );
+    assert_eq!((small.path.as_deref(), small.dropped), (Some("a.rs"), None));
+    let large = diff(Some("large.rs")).unwrap();
+    assert_eq!(
+        (large.too_large, large.line_numbers),
+        (Some(true), Some(false))
+    );
+    assert_eq!(large.bytes, DIFF_BYTES as u64);
+
+    let unknown = |path: Option<&str>| diff(path).unwrap_err().data;
+    for path in [None, Some("no.rs"), Some("b.rs")] {
+        assert_eq!(unknown(path).code, ErrorCode::NotFound);
+        assert_eq!(unknown(path).what.as_deref(), Some("part"));
+    }
+    let what = |id: &str, part| timeline.part(id, part, None, 0, 9).unwrap_err().data.what;
+    assert_eq!(what("x", Part::Text).as_deref(), Some("item"));
+    assert_eq!(what("e", Part::Input).as_deref(), Some("part"));
+    assert_eq!(what("e", Part::Output).as_deref(), Some("part"));
+}
+
+#[test]
+fn who_comes_back_gets_what_changed_or_everything_when_that_is_too_much() {
+    let mut timeline = session_of(300);
+    let first = timeline.rev();
+    timeline.append_text("i7", " More.");
+    timeline.commit();
+    let mut done = turn("t_1");
+    done.state = TurnState::Completed;
+    timeline.put_turn(done);
+    timeline.commit();
+
+    let opened = timeline.open(Some(first), 60);
+    assert_eq!((opened.mode, opened.rev), (SyncMode::Delta, first + 2));
+    assert_eq!(ids(&opened.items), ["i7"]);
+    assert_eq!((opened.turns.len(), opened.before), (1, None));
+    let now = timeline.open(Some(first + 2), 60);
+    assert_eq!(
+        (now.mode, now.turns.len(), now.items.len()),
+        (SyncMode::Delta, 0, 0)
+    );
+
+    // A value from before this timeline, one that it never had, and too many changes.
+    for have in [None, Some(first - 2), Some(first + 3), Some(first - 1)] {
+        let opened = timeline.open(have, 60);
+        assert_eq!(opened.mode, SyncMode::Snapshot, "{have:?}");
+        assert_eq!((opened.items.len(), opened.turns.len()), (60, 1));
+        assert_eq!(opened.items.last(), timeline.items().last());
+        assert!(opened.before.is_some());
+    }
+    for (asked, given) in [(0, 1), (3, 3), (1_000, PAGE_ITEMS)] {
+        assert_eq!(timeline.open(None, asked).items.len(), given);
+    }
+
+    // Few changes, but large ones.
+    for number in 0..5 {
+        timeline.put_item(answer(
+            &format!("i{number}"),
+            &"x".repeat(INLINE_TEXT_BYTES),
+        ));
+        timeline.commit();
+    }
+    assert_eq!(timeline.open(Some(first + 6), 60).mode, SyncMode::Delta);
+    assert_eq!(timeline.open(Some(first + 2), 60).mode, SyncMode::Snapshot);
+}
+
+#[test]
+fn an_open_request_is_in_every_snapshot() {
+    let mut timeline = session_of(5);
+    timeline.put_item(approval("r_1"));
+    timeline.put_item(approval("r_2"));
+    let mut ended = approval("r_3");
+    let ItemBody::Request { request } = &mut ended.body else {
+        unreachable!()
+    };
+    request.state = RequestState::Answered;
+    timeline.put_item(ended);
+    for number in 5..15 {
+        timeline.put_item(answer(&format!("i{number}"), ""));
+    }
+    timeline.commit();
+
+    let opened = timeline.open(None, 3);
+    assert_eq!(ids(&opened.items), ["r_1", "r_2", "i12", "i13", "i14"]);
+    let older = timeline.page_before(&opened.before.unwrap(), 9).unwrap();
+    assert_eq!(ids(&older.items)[..2], ["r_2", "r_3"]);
+}
+
+#[test]
+fn a_cursor_is_good_until_the_items_it_was_made_for_are_gone() {
+    let mut timeline = session_of(10);
+    let cursor = timeline.open(None, 4).before.unwrap();
+    timeline.put_item(answer("i10", ""));
+    timeline.commit();
+    let page = timeline.page_before(&cursor, 4).unwrap();
+    assert_eq!(ids(&page.items), ["i2", "i3", "i4", "i5"]);
+
+    let refused = |timeline: &Timeline, cursor: &str| {
+        let error = timeline.page_before(cursor, 4).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidParams);
+    };
+    for wrong in ["", ".", "1", "1.", "1.x", "1.99", "2.3", "-1.3", "i3"] {
+        refused(&timeline, wrong);
+    }
+    timeline.replace(session_of(10), "rebuilt");
+    timeline.commit();
+    refused(&timeline, &cursor);
+}
+
+#[test]
+fn a_session_without_end_keeps_its_newest_items() {
+    let mut timeline = timeline();
+    let mut cursor = None;
+    for number in 0..KEEP_ITEMS + KEEP_ITEMS / 4 {
+        let id = format!("t_{}", number / 100);
+        if number % 100 == 0 {
+            timeline.put_turn(turn(&id));
+        }
+        let mut item = answer(&format!("i{number}"), "");
+        item.turn_id = Some(id);
+        timeline.put_item(item);
+        if number % 50 == 0 {
+            timeline.commit();
+        }
+        if number == 150 {
+            cursor = timeline.open(None, 100).before;
+        }
+    }
+    timeline.commit();
+
+    let (held, last) = (timeline.items().len(), KEEP_ITEMS + KEEP_ITEMS / 4 - 1);
+    assert!((KEEP_ITEMS..=KEEP_ITEMS * 11 / 10).contains(&held));
+    assert_eq!(timeline.items().last().unwrap().id, format!("i{last}"));
+    assert!(timeline.item("i150").is_none() && timeline.turn("t_1").is_none());
+    let first = &timeline.items()[0];
+    assert_eq!(timeline.item(&first.id), Some(first));
+    assert_eq!(timeline.turns()[0].id, *first.turn_id.as_ref().unwrap());
+    let turn = &timeline.turns()[1];
+    assert_eq!(timeline.turn(&turn.id), Some(turn));
+
+    // Who reads on from an item that is gone comes to the start of the history.
+    let page = timeline.page_before(&cursor.unwrap(), 100).unwrap();
+    assert_eq!((page.items.len(), page.before), (0, None));
+    timeline.append_text(&format!("i{last}"), "x");
+    assert_eq!(told(&mut timeline), [format!("i{last}@0+1")]);
+}
+
+#[test]
+fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
+    let long = awkward(300_000);
+    let mut timeline = timeline();
+    let files: Vec<_> = (0..5_000)
+        .map(|n| patch(&format!("src/file_{n}.rs"), "@@\n"))
+        .collect();
+
+    let mut user = answer("user", &long);
+    let content = vec![ShownBlock::Text { text: long.clone() }; 50];
+    user.body = ItemBody::User {
+        user: UserBody {
+            message_id: None,
+            intent: UserIntent::Turn,
+            origin: UserOrigin::Client,
+            content: content.clone(),
+        },
+    };
+    let mut edit = call("edit", ToolKind::Edit);
+    edit.title = long.clone();
+    edit.status = ItemStatus::Done;
+    let ItemBody::Tool { tool } = &mut edit.body else {
+        unreachable!()
+    };
+    tool.command = Some(long.clone());
+    tool.input = Some(long.clone());
+    let location = |n| Location {
+        path: format!("/home/me/project/src/file_{n}.rs"),
+        line: Some(n),
+    };
+    tool.locations = (0..5_000).map(location).collect();
+    let mut plan = answer("plan", &long);
+    let entry = PlanEntry {
+        text: "A step".to_string(),
+        status: PlanEntryStatus::Pending,
+    };
+    plan.body = ItemBody::Plan {
+        plan: PlanBody {
+            entries: Some(vec![entry; 5_000]),
+            markdown: Some(long.clone()),
+        },
+    };
+    let mut ask = approval("ask");
+    let ItemBody::Request { request } = &mut ask.body else {
+        unreachable!()
+    };
+    request.title = long.clone();
+    request.detail.command = Some(long.clone());
+    request.detail.paths = Some(vec!["src/main.rs".to_string(); 5_000]);
+
+    timeline.put_turn(turn("t_1"));
+    for item in [user, edit, plan, ask] {
+        let id = item.id.clone();
+        timeline.put_item(item);
+        if id == "edit" {
+            timeline.append_output("edit", &long);
+            timeline.set_patches("edit", files.clone());
+        }
+        let session = timeline.session_mut();
+        session.options[0].choices = Some(
+            (0..5_000)
+                .map(|n| Choice {
+                    value: format!("provider/model-{n}"),
+                    label: format!("Provider / Model {n}"),
+                    description: None,
+                    group: None,
+                    access: None,
+                })
+                .collect(),
+        );
+        session.options[0].value = OptionValue::Choice("provider/model-4711".to_string());
+        let command = |n| SlashCommand {
+            name: format!("command-{n}"),
+            description: long.clone(),
+            hint: None,
+        };
+        session.commands = (0..100).map(command).collect();
+        let message = |n| QueueItem {
+            id: format!("q_{n}"),
+            turn_id: format!("t_{n}"),
+            message_id: None,
+            content: vec![ShownBlock::Text { text: long.clone() }],
+            created_at: NOW,
+        };
+        session.queue.items = (0..100).map(message).collect();
+        timeline.commit();
+
+        // Whatever does not come with the session comes with the page before it.
+        let opened = timeline.open(None, 1);
+        assert!(frame(&opened) <= FRAME_BYTES, "{id}");
+        let item = opened.items.first().cloned().unwrap_or_else(|| {
+            let page = timeline.page_before(&opened.before.unwrap(), 1).unwrap();
+            assert!(frame(&page) <= FRAME_BYTES, "{id}");
+            page.items[0].clone()
+        });
+        assert_eq!(item.id, id);
+        let session = opened.session;
+        assert_eq!(
+            (session.commands.len(), session.queue.items.len()),
+            (100, 100)
+        );
+        let choices = session.options[0].choices.as_ref().unwrap();
+        assert!(choices.len() > 500 && choices[0].value == "provider/model-4711");
+    }
+    assert!(!timeline.turn("t_1").unwrap().files.is_empty());
+    // What the session is told is not what it holds.
+    assert_eq!(
+        timeline.session().options[0]
+            .choices
+            .as_ref()
+            .unwrap()
+            .len(),
+        5_000
+    );
+    let text = |item: &Item| item.title.clone();
+    assert!(text(timeline.item("edit").unwrap()).ends_with('\u{2026}'));
+}

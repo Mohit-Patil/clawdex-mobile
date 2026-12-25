@@ -1,5 +1,11 @@
+mod answers;
+mod clients;
+
 use super::*;
-use crate::core::model::{ChangeKind, Ms, TurnOrigin, TurnState};
+use crate::core::{
+    hub::OUTPUT_HEAD_BYTES,
+    model::{ChangeKind, Ms, Opened, ToolKind, ToolOutput, TurnOrigin, TurnState},
+};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -86,6 +92,24 @@ fn patch(path: &str, text: &str) -> FilePatch {
         patch: text.to_string(),
         line_numbers: true,
     }
+}
+
+/// A text of this length with everything that makes a cut difficult.
+fn awkward(length: usize) -> String {
+    let line = "\u{1b}[31m\"quoted\"\\\n\u{20ac}\u{1f600} plain text ";
+    let mut text = line.repeat(length / line.len() + 1);
+    text.truncate(cut::raw_start(&text, length).len());
+    text
+}
+
+fn pieces(mut text: &str, size: usize) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    while !text.is_empty() {
+        let piece = cut::raw_start(text, size);
+        pieces.push(piece);
+        text = &text[piece.len()..];
+    }
+    pieces
 }
 
 fn step(timeline: &mut Timeline) -> (SessionEvents, Vec<ItemContent>) {

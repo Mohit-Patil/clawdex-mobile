@@ -4,18 +4,24 @@
 //! the events, counts `rev` and keeps to the limits, for live updates, for a history that is read
 //! again and for the changes of the bridge itself.
 
+mod answers;
+mod content;
 mod cut;
+mod limits;
 #[cfg(test)]
 mod tests;
 
+pub use content::FilePatch;
+
 use super::{
-    error::Result,
-    hub::{Change, ItemContent, OUTPUT_HEAD_BYTES, PATCH_BYTES},
+    hub::{Change, ItemContent},
     model::{
-        DeltaField, FileChange, HistoryPage, Item, ItemBody, ItemStatus, Opened, Part, PartChunk,
-        Rev, SessionDetail, SessionEvent, SessionEvents, ToolBody, ToolKind, ToolOutput, Turn,
+        DeltaField, FileChange, Item, ItemBody, ItemStatus, Rev, SessionDetail, SessionEvent,
+        SessionEvents, ToolBody, Turn,
     },
 };
+use content::{show_start, Output, Rest};
+use limits::LIST_BYTES;
 use serde::Serialize;
 use std::{
     collections::{hash_map::Entry, HashMap},
@@ -34,8 +40,10 @@ pub const INPUT_BYTES: usize = 8_192;
 pub const OUTPUT_TAIL_BYTES: usize = 8_192;
 /// What is kept of the text and of the output of an item: of a text the start, of an output the end.
 pub const KEEP_BYTES: usize = 1_048_576;
-/// Largest patch per file.
+/// Largest patch per file. Also the most of a text, an output or a patch in one answer.
 pub const DIFF_BYTES: usize = 196_608;
+/// Items of one session in memory. The oldest go first.
+pub const KEEP_ITEMS: usize = 20_000;
 
 /// Left for what stands around an answer or a change in its frame.
 const ENVELOPE_BYTES: usize = 1_024;
@@ -53,6 +61,8 @@ pub struct Timeline {
     items: Vec<Item>,
     /// For the item at the same place: what it does not show.
     rest: Vec<Rest>,
+    /// Items that were here before the first one.
+    first: u64,
     turn_at: HashMap<String, usize>,
     item_at: HashMap<String, usize>,
     /// What this step changed, in the order in which it was first touched.
@@ -60,16 +70,6 @@ pub struct Timeline {
     changes: HashMap<Place, How>,
     /// Why the clients have to open the session again.
     reset: Option<String>,
-}
-
-/// The patch of one file of an edit.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FilePatch {
-    pub change: FileChange,
-    /// Empty when the agent named the file and sent no diff.
-    pub patch: String,
-    /// False when the positions in the hunks are not those in the file.
-    pub line_numbers: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,28 +86,6 @@ enum How {
     Text(u64),
     /// Its output grew from this length.
     Output(u64),
-}
-
-/// The content of an item that the item does not show.
-#[derive(Debug, Clone, PartialEq, Default)]
-struct Rest {
-    /// The whole text, when the item shows only its start.
-    text: Option<String>,
-    /// The whole input, when the item shows only its start.
-    input: Option<String>,
-    output: Output,
-    patches: Vec<FilePatch>,
-}
-
-/// What a command printed.
-#[derive(Debug, Clone, PartialEq, Default)]
-struct Output {
-    /// Length of all of it.
-    bytes: u64,
-    /// Its end, at least `KEEP_BYTES` when there is more.
-    end: String,
-    /// Its start, once it is no longer in `end`.
-    start: String,
 }
 
 /// What it holds.
@@ -167,6 +145,7 @@ impl Timeline {
             turns: Vec::new(),
             items: Vec::new(),
             rest: Vec::new(),
+            first: 0,
             turn_at: HashMap::new(),
             item_at: HashMap::new(),
             touched: Vec::new(),
@@ -212,7 +191,8 @@ impl Timeline {
     /// `text` and `tool.input` may have any length; the item then shows their start. An item that
     /// was read from here and is put back with the text it showed keeps the whole one. `rev`,
     /// `text_bytes`, `truncated`, `tool.output` and `tool.files` are set here: what the given item
-    /// says about them does not count.
+    /// says about them does not count. Of other texts and lists that are far too long the item keeps
+    /// the start.
     pub fn put_item(&mut self, mut item: Item) {
         let at = match self.item_at.get(&item.id) {
             Some(&at) => {
@@ -349,6 +329,7 @@ impl Timeline {
         self.turns = with.turns;
         self.items = with.items;
         self.rest = with.rest;
+        self.first = with.first;
         self.turn_at = with.turn_at;
         self.item_at = with.item_at;
         self.touched = with.touched;
@@ -368,8 +349,10 @@ impl Timeline {
     /// session again.
     pub fn commit(&mut self) -> Option<Change> {
         self.count_files();
-        let session = (self.session != self.committed).then(|| SessionEvent::Session {
-            session: Box::new(self.session.clone()),
+        let session = (self.session != self.committed).then(|| {
+            let mut session = Box::new(self.session.clone());
+            limits::session(&mut session);
+            SessionEvent::Session { session }
         });
         if self.touched.is_empty() && session.is_none() && self.reset.is_none() {
             return None;
@@ -398,6 +381,7 @@ impl Timeline {
         let (mut events, content) =
             changed.unwrap_or_else(|reason| (vec![SessionEvent::Reset { reason }], Vec::new()));
         events.extend(session);
+        self.drop_oldest();
         Some(Change::Session {
             events: SessionEvents {
                 session_id: self.session.row.id.clone(),
@@ -448,6 +432,26 @@ impl Timeline {
         }
     }
 
+    /// Keeps to `KEEP_ITEMS`. It lets some more come together, because it moves everything.
+    fn drop_oldest(&mut self) {
+        if self.items.len() <= KEEP_ITEMS + KEEP_ITEMS / 10 {
+            return;
+        }
+        let gone = self.items.len() - KEEP_ITEMS;
+        self.items.drain(..gone);
+        self.rest.drain(..gone);
+        self.first += gone as u64;
+        let used = self.items.iter().filter_map(|item| {
+            let turn = item.turn_id.as_ref()?;
+            self.turn_at.get(turn).copied()
+        });
+        self.turns.drain(..used.min().unwrap_or(0));
+        let turns = self.turns.iter().enumerate();
+        self.turn_at = turns.map(|(at, turn)| (turn.id.clone(), at)).collect();
+        let items = self.items.iter().enumerate();
+        self.item_at = items.map(|(at, item)| (item.id.clone(), at)).collect();
+    }
+
     /// Sets the `files` of the turns that changed or have an edit that changed.
     fn count_files(&mut self) {
         let mut files: HashMap<String, Vec<FileChange>> = HashMap::new();
@@ -476,7 +480,8 @@ impl Timeline {
             }
         }
         for at in 0..self.turns.len() {
-            if let Some(files) = files.remove(&self.turns[at].id) {
+            if let Some(mut files) = files.remove(&self.turns[at].id) {
+                limits::fit(&mut files, LIST_BYTES);
                 if self.turns[at].files != files {
                     self.turns[at].files = files;
                     self.touch(Place::Turn(at), How::Whole);
@@ -576,134 +581,10 @@ impl How {
     }
 }
 
-impl Rest {
-    /// Cuts what `item` shows and keeps the whole of it. `held` is the same item as it was until
-    /// now. Returns whether its text or its input is another one.
-    fn take_over(&mut self, item: &mut Item, held: Option<&Item>) -> bool {
-        let shown = held.map(|held| &held.text);
-        let mut new = keep(&mut item.text, shown, &mut self.text, INLINE_TEXT_BYTES);
-        item.text_bytes = self.text.as_ref().unwrap_or(&item.text).len() as u64;
-        item.truncated = self.text.is_some();
-        if let ItemBody::Tool { tool: call } = &mut item.body {
-            match &mut call.input {
-                Some(input) => {
-                    let shown = held.and_then(tool).and_then(|tool| tool.input.as_ref());
-                    new |= keep(input, shown, &mut self.input, INPUT_BYTES);
-                }
-                None => self.input = None,
-            }
-            call.output = self.output.shown(call.kind);
-            call.files = self.files();
-        }
-        new
-    }
-
-    fn files(&self) -> Option<Vec<FileChange>> {
-        let files: Vec<_> = self
-            .patches
-            .iter()
-            .map(|file| file.change.clone())
-            .collect();
-        (!files.is_empty()).then_some(files)
-    }
-
-    /// See `ItemContent::patch`.
-    fn joined_patch(&self) -> Option<String> {
-        let mut joined = String::new();
-        for file in &self.patches {
-            joined.push_str(&file.patch);
-            if !joined.is_empty() && !joined.ends_with('\n') {
-                joined.push('\n');
-            }
-            if joined.len() > PATCH_BYTES {
-                let lines = cut::raw_start(&joined, PATCH_BYTES).rfind('\n');
-                joined.truncate(lines.map_or(0, |at| at + 1));
-                break;
-            }
-        }
-        (!joined.is_empty()).then_some(joined)
-    }
-}
-
-impl Output {
-    fn push(&mut self, more: &str) {
-        self.bytes += more.len() as u64;
-        self.end.push_str(more);
-        // Some more than has to be kept, so that a long output is not moved with every piece.
-        if self.end.len() > KEEP_BYTES + KEEP_BYTES / 4 {
-            if self.start.is_empty() {
-                self.start = cut::start(&self.end, OUTPUT_HEAD_BYTES).to_string();
-            }
-            let gone = self.end.len() - cut::raw_end(&self.end, KEEP_BYTES).len();
-            self.end.drain(..gone);
-            self.end.shrink_to(2 * KEEP_BYTES);
-        }
-    }
-
-    /// Bytes at the start that are no longer kept.
-    fn dropped(&self) -> u64 {
-        self.bytes - self.end.len() as u64
-    }
-
-    /// What comes after everything that was printed until now, when `output` starts with it.
-    fn continued_by<'a>(&self, output: &'a str) -> Option<&'a str> {
-        let kept = output.get(self.dropped() as usize..self.bytes as usize)?;
-        (kept == self.end && output.starts_with(&self.start))
-            .then(|| &output[self.bytes as usize..])
-    }
-
-    /// What a tool call shows. A command always has an output, another tool when there is one.
-    fn shown(&self, kind: ToolKind) -> Option<ToolOutput> {
-        if self.bytes == 0 && kind != ToolKind::Execute {
-            return None;
-        }
-        let tail = cut::end(&self.end, OUTPUT_TAIL_BYTES);
-        Some(ToolOutput {
-            bytes: self.bytes,
-            tail: tail.to_string(),
-            truncated: (tail.len() as u64) < self.bytes,
-        })
-    }
-
-    /// See `ItemContent::output_head`.
-    fn hidden_start(&self) -> Option<String> {
-        let start = match self.dropped() {
-            0 => cut::start(&self.end, OUTPUT_HEAD_BYTES),
-            _ => &self.start,
-        };
-        let shown = cut::end(&self.end, OUTPUT_TAIL_BYTES).len() as u64;
-        (shown < self.bytes).then(|| start.to_string())
-    }
-}
-
 fn tool(item: &Item) -> Option<&ToolBody> {
     match &item.body {
         ItemBody::Tool { tool } => Some(tool),
         _ => None,
-    }
-}
-
-/// Leaves in `text` what an item shows of it, and puts the whole into `rest` when that is more.
-/// `shown` is what the item showed until now: given again, it stands for the whole. Returns whether
-/// it is another text.
-fn keep(text: &mut String, shown: Option<&String>, rest: &mut Option<String>, max: usize) -> bool {
-    text.truncate(cut::raw_start(text, KEEP_BYTES).len());
-    if let Some(shown) = shown {
-        if text == shown || rest.as_ref() == Some(text) {
-            text.clone_from(shown);
-            return false;
-        }
-    }
-    *rest = None;
-    show_start(text, rest, max);
-    true
-}
-
-fn show_start(text: &mut String, rest: &mut Option<String>, max: usize) {
-    let start = cut::start(text, max);
-    if start.len() < text.len() {
-        let start = start.to_string();
-        *rest = Some(mem::replace(text, start));
     }
 }
 
@@ -738,32 +619,4 @@ fn json_len<T: Serialize>(value: &T) -> usize {
     // Only a word that is not known cannot be written, and the bridge makes none.
     let _ = serde_json::to_writer(&mut count, value);
     count.0
-}
-
-/// Answers to the clients. Each fits into one frame. The session commits first, so that they show a
-/// state that has a number.
-#[allow(unused_variables, clippy::todo)]
-impl Timeline {
-    /// `session.open`: what changed after `have` when it is known here and at most 200 turns and
-    /// items did, else the newest items and every open request.
-    pub fn open(&self, have: Option<Rev>, limit: usize) -> Opened {
-        todo!()
-    }
-
-    /// `session.history`. The error is an unknown cursor (`invalid_params`).
-    pub fn page_before(&self, cursor: &str, limit: usize) -> Result<HistoryPage> {
-        todo!()
-    }
-
-    /// `item.read`, cut at the end of a character. `path` names the file for `Part::Diff`.
-    pub fn part(
-        &self,
-        item_id: &str,
-        part: Part,
-        path: Option<&str>,
-        offset: u64,
-        limit: u64,
-    ) -> Result<PartChunk> {
-        todo!()
-    }
 }
