@@ -602,47 +602,307 @@ public enum TimelineDeriver {
     ///    set, with the context's loading and failure marks.
     public static func rows(_ state: FeedState, waitingOnPhone: [UserRow] = [], folds: FoldChoices = FoldChoices(),
                             context: RowContext = RowContext(), blocks: (Item) -> ProseBlocks = { ProseBlocks($0) }) -> [TimelineRow] {
-        // Seam body: rules 1 and 4 for text only, and rule 8, so a thread shows something. The deriver piece
-        // implements the rest; the demo scenes hold rows that obey these rules.
-        var rows: [TimelineRow] = []
+        var children: [ItemID: [Item]] = [:]
+        for item in state.items { if let parent = item.parent { children[parent, default: []].append(item) } }
+        let turns = Dictionary(state.turns.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
+        var chunks: [(turn: TurnID?, items: [Item])] = []
+        var places: [TurnID: Int] = [:]
         for item in state.items where item.parent == nil {
-            switch item.content {
-            case .user(let message):
-                let id = message.clientMessageID.map { "m:\($0)" } ?? "u:\(item.id)"
-                rows.append(TimelineRow(id: id, .user(UserRow(text: item.text, attachments: message.attachments, at: item.at, isSteer: message.isSteer))))
-            case .assistant:
-                rows += ProseRow.rows(item.id, blocks(item), isTruncated: item.isTruncated)
-            case .notice(let notice):
-                rows.append(TimelineRow(id: "n:\(item.id)", .notice(text: item.text, level: notice.level, retryAt: notice.retryAt)))
-            case .unknown:
-                rows.append(TimelineRow(id: "x:\(item.id)", .unknown(title: item.title, text: item.text)))
-            default:
-                continue
+            if let turn = item.turnID, let place = places[turn] {
+                chunks[place].items.append(item)
+            } else {
+                if let turn = item.turnID { places[turn] = chunks.count }
+                chunks.append((item.turnID, [item]))
             }
         }
-        var places: [String: Int] = [:]
-        for (index, row) in rows.enumerated() { places[row.id] = index }
-        for queued in state.head.queue {
-            let id = queued.clientMessageID.map { "m:\($0)" } ?? "q:\(queued.id)"
-            guard places[id] == nil else { continue }
-            places[id] = rows.count
-            rows.append(TimelineRow(id: id, .user(UserRow(text: queued.text, attachments: queued.attachments, at: queued.createdAt, delivery: .queuedOnBridge, queueID: queued.id))))
-        }
-        for (index, row) in waitingOnPhone.enumerated() {
-            let id = "m:\(row.outboxID ?? String(index))"
-            if let place = places[id] {
-                if case .user(var shown) = rows[place].content, shown.outboxID == nil {
-                    shown.outboxID = row.outboxID
-                    rows[place].content = .user(shown)
-                }
-                continue
+
+        var rows: [TimelineRow] = []
+        for chunk in chunks {
+            var run = RunBuilder(turn: chunk.turn.flatMap { turns[$0] }, isLoose: chunk.turn == nil, context: context, children: children)
+            var items = chunk.items[...]
+            while let first = items.first, case .user(let message) = first.content {
+                rows.append(userRow(first, message))
+                run.hasMessage = true
+                items = items.dropFirst()
             }
-            places[id] = rows.count
-            rows.append(TimelineRow(id: id, .user(row)))
+            for item in items { run.add(item) }
+            run.flush()
+            if let id = chunk.turn {
+                rows += run.rows(id, items: chunk.items, isLast: id == state.turns.last?.id, agent: state.summary.agentID, folds: folds, blocks: blocks)
+            } else {
+                rows += run.parts.flatMap { $0.rows(blocks) }
+            }
         }
+        if let turn = state.turns.last(where: { !$0.isSettled && places[$0.id] == nil }) {
+            rows.append(TimelineRow(id: "working", .working(label: turn.state == .stopping ? "Stopping" : "Thinking")))
+        }
+        // One sign of work is enough, and a row id must not come twice.
+        if let last = rows.lastIndex(where: { $0.id == "working" }) {
+            rows = rows.enumerated().filter { $0.element.id != "working" || $0.offset == last }.map(\.element)
+        }
+        addWaiting(state.head.queue, waitingOnPhone, to: &rows)
         if state.earlier != nil || rows.count > context.rowLimit {
             rows = [TimelineRow(id: "earlier", .earlier(isLoading: context.isLoadingEarlier, failed: context.earlierFailed))] + rows.suffix(context.rowLimit)
         }
         return rows
+    }
+
+    private static func userRow(_ item: Item, _ message: UserMessage) -> TimelineRow {
+        TimelineRow(id: message.clientMessageID.map { "m:\($0)" } ?? "u:\(item.id)",
+                    .user(UserRow(text: item.text, attachments: message.attachments, at: item.at, isSteer: message.isSteer)))
+    }
+
+    /// Rule 1, second half: the bridge's queue and the phone's outbox, each message once.
+    private static func addWaiting(_ queue: [QueueItem], _ waitingOnPhone: [UserRow], to rows: inout [TimelineRow]) {
+        guard !queue.isEmpty || !waitingOnPhone.isEmpty else { return }
+        var places: [String: Int] = [:]
+        for (index, row) in rows.enumerated() { places[row.id] = index }
+        func add(_ id: String, _ row: UserRow) {
+            if let place = places[id], case .user(var shown) = rows[place].content {
+                shown.queueID = shown.queueID ?? row.queueID
+                shown.outboxID = shown.outboxID ?? row.outboxID
+                if shown.outboxID != nil { shown.canEdit = true }
+                rows[place].content = .user(shown)
+            } else {
+                places[id] = rows.count
+                rows.append(TimelineRow(id: id, .user(row)))
+            }
+        }
+        for item in queue {
+            var row = UserRow(text: item.text, attachments: item.attachments, at: item.createdAt, delivery: .queuedOnBridge, queueID: item.id)
+            row.canEdit = !item.isTruncated && item.attachments.allSatisfy { $0.kind == .mention }
+            add(item.clientMessageID.map { "m:\($0)" } ?? "q:\(item.id)", row)
+        }
+        for (index, row) in waitingOnPhone.enumerated() { add("m:\(row.outboxID ?? String(index))", row) }
+    }
+
+    /// What an item, or neighbours that merged, puts into the list.
+    private struct Part {
+        enum Content { case row(TimelineRow), text(Item) }
+        var content: Content
+        /// A closed fold hides it.
+        var folds: Bool
+        /// How many steps of the run it stands for.
+        var steps = 0
+
+        func rows(_ blocks: (Item) -> ProseBlocks) -> [TimelineRow] {
+            switch content {
+            case .row(let row): [row]
+            case .text(let item): ProseRow.rows(item.id, blocks(item), isTruncated: item.isTruncated)
+            }
+        }
+    }
+
+    /// Collects the parts of one run in item order, then draws them with the fold and what follows the run.
+    private struct RunBuilder {
+        let turn: Turn?
+        /// An item without a turn: nothing ended, so a step of it can still run.
+        let isLoose: Bool
+        let context: RowContext
+        let children: [ItemID: [Item]]
+        var hasMessage = false
+        var parts: [Part] = []
+        /// Reads and searches that wait to become one row.
+        private var group: [(item: Item, tool: ToolCall)] = []
+        private var hasOpenRequest = false
+        /// The name of the last step the end of the turn cut off.
+        private var cutOff: String?
+        /// The place in `parts` of the newest edit, and its item.
+        private var newestEdit: (place: Int, item: ItemID)?
+        private var retries = false
+
+        init(turn: Turn?, isLoose: Bool, context: RowContext, children: [ItemID: [Item]]) {
+            self.turn = turn
+            self.isLoose = isLoose
+            self.context = context
+            self.children = children
+        }
+
+        private var isSettled: Bool { !isLoose && (turn?.isSettled ?? true) }
+
+        mutating func add(_ item: Item) {
+            switch item.content {
+            case .user(let message):
+                put(TimelineDeriver.userRow(item, message))
+            case .assistant:
+                guard item.text.contains(where: { !$0.isWhitespace }) else { return }
+                flush()
+                parts.append(Part(content: .text(item), folds: true))
+            case .thought:
+                guard context.showReasoning else { return }
+                put(TimelineRow(id: "s:\(item.id)", .step(StepRow(items: [item.id], kind: .think, verb: "Thought", isRunning: item.status == .running && !isSettled))), folds: true)
+            case .tool(let tool):
+                guard item.status != .pending else { return }
+                add(item, tool)
+            case .plan:
+                return
+            case .request(let request):
+                guard request.state != .open else { hasOpenRequest = true; return }
+                let closed = RequestRules.closedText(request, thisDevice: context.deviceID)
+                put(TimelineRow(id: "req:\(request.id)", .request(text: closed.text, allowed: closed.allowed)))
+            case .notice(let notice):
+                retries = notice.retryAt != nil
+                put(TimelineRow(id: "n:\(item.id)", .notice(text: item.text, level: notice.level, retryAt: notice.retryAt)))
+            case .unknown:
+                put(TimelineRow(id: "x:\(item.id)", .unknown(title: item.title, text: item.text)))
+            }
+        }
+
+        private mutating func put(_ row: TimelineRow, folds: Bool = false, steps: Int = 0) {
+            flush()
+            parts.append(Part(content: .row(row), folds: folds, steps: steps))
+        }
+
+        private mutating func add(_ item: Item, _ tool: ToolCall) {
+            let result = result(item, tool)
+            if result == .cutOff { cutOff = tool.command ?? tool.files.first?.path ?? tool.locations.first?.path ?? item.title }
+            switch tool.kind {
+            case .read, .search:
+                group.append((item, tool))
+            case .agent:
+                let made = children[item.id] ?? []
+                let status = result == .cutOff ? .interrupted : item.status
+                put(TimelineRow(id: "sub:\(item.id)", .subagent(SubagentRow(item: item.id, title: item.title, status: status, lastLine: made.last?.title ?? "", steps: made.count))), folds: true, steps: 1)
+            default:
+                var row = StepRow(items: [item.id], kind: tool.kind, verb: item.title, result: result, isRunning: isRunning(item))
+                switch tool.kind {
+                case .execute:
+                    row.verb = "Ran"
+                    row.target = tool.command ?? item.title
+                case .edit:
+                    row.path = tool.files.first?.path ?? tool.locations.first?.path
+                    row.verb = tool.files.count > 1 ? "Edited \(Wording.count(tool.files.count, "file"))" : "Edited"
+                    if tool.files.count <= 1 { row.target = row.path.map { $0.split(separator: "/").last.map(String.init) ?? $0 } ?? item.title }
+                case .fetch:
+                    row.verb = "Fetched"
+                    row.target = item.title
+                default: break
+                }
+                put(TimelineRow(id: "s:\(item.id)", .step(row)), folds: true, steps: 1)
+                if tool.kind == .edit { newestEdit = (parts.count - 1, item.id) }
+            }
+        }
+
+        private func isRunning(_ item: Item) -> Bool { item.status == .running && !isSettled }
+
+        private func result(_ item: Item, _ tool: ToolCall) -> StepResult? {
+            switch item.status {
+            case .failed: .failed(tool.exitCode.map { "exit \($0)" } ?? "failed")
+            case .declined: .failed("declined")
+            case .interrupted: .cutOff
+            case .running: isSettled ? .cutOff : nil
+            case .pending: nil
+            case .done:
+                switch tool.kind {
+                case .edit: .counts(additions: tool.files.reduce(0) { $0 + $1.additions }, deletions: tool.files.reduce(0) { $0 + $1.deletions })
+                case .execute: .passed
+                default: nil
+                }
+            }
+        }
+
+        /// Turns the waiting reads and searches into one row.
+        mutating func flush() {
+            guard let first = group.first else { return }
+            let reads = group.filter { $0.tool.kind == .read }
+            let files = reads.reduce(0) { $0 + max(1, $1.tool.locations.count) }
+            let searches = group.count - reads.count
+            let times = searches == 1 ? "once" : searches == 2 ? "twice" : "\(searches) times"
+            var row = StepRow(items: group.map(\.item.id), kind: first.tool.kind, verb: "", isRunning: group.contains { isRunning($0.item) })
+            if group.count == 1 {
+                row.verb = searches == 1 ? "Searched" : files > 1 ? "Read \(files) files" : "Read"
+                if files <= 1 { row.target = searches == 1 ? first.item.title : first.tool.locations.first?.path ?? first.item.title }
+                row.result = result(first.item, first.tool)
+            } else if searches == 0 {
+                row.verb = "Read \(files) files"
+            } else {
+                row.verb = files == 0 ? "Searched \(times)" : "Read \(Wording.count(files, "file")) and searched \(times)"
+            }
+            parts.append(Part(content: .row(TimelineRow(id: "s:\(first.item.id)", .step(row))), folds: true, steps: group.count))
+            group = []
+        }
+
+        /// The rows of the run after its message.
+        func rows(_ id: TurnID, items: [Item], isLast: Bool, agent: AgentID, folds: FoldChoices, blocks: (Item) -> ProseBlocks) -> [TimelineRow] {
+            let answer = (turn?.finalItem).flatMap { final in items.first { $0.id == final } } ?? items.last { $0.content == .assistant }
+            var parts = parts
+            for index in parts.indices {
+                if case .text(let item) = parts[index].content, item.id == answer?.id { parts[index].folds = false }
+            }
+            if !isSettled, let newestEdit, let lines = context.previews[newestEdit.item], case .row(var row) = parts[newestEdit.place].content,
+               case .step(var step) = row.content {
+                step.diffPreview = lines
+                row.content = .step(step)
+                parts[newestEdit.place].content = .row(row)
+            }
+
+            var rows: [TimelineRow] = []
+            let steps = max(turn?.steps ?? 0, parts.reduce(0) { $0 + $1.steps })
+            if steps > 0 {
+                let foldID = "fold:\(id)"
+                let state: FoldState = switch turn?.state {
+                case .starting?, .running?, .stopping?: hasOpenRequest ? .waiting : .running
+                case .failed?: .failed
+                case .interrupted?: .stopped
+                case .completed?, nil: .finished
+                }
+                let byTurn = !isSettled || (isLast && (state == .failed || state == .stopped))
+                let isExpanded = folds.open[foldID] ?? (byTurn || context.stepsOpen)
+                rows.append(TimelineRow(id: foldID, .fold(FoldRow(turn: id, state: state, startedAt: turn?.startedAt, endedAt: turn?.endedAt, steps: steps, isExpanded: isExpanded))))
+                if !isExpanded {
+                    parts.removeAll(where: \.folds)
+                } else if folds.open[foldID] == nil, !context.stepsOpen, !folds.whole.contains(foldID) {
+                    let foldable = parts.indices.filter { parts[$0].folds }
+                    if foldable.count > TimelineDeriver.runningTail {
+                        let firstShown = foldable[foldable.count - TimelineDeriver.runningTail]
+                        parts = parts.enumerated().filter { !$0.element.folds || $0.offset >= firstShown }.map(\.element)
+                        rows.append(TimelineRow(id: "more:\(id)", .hiddenSteps(turn: id, count: max(0, steps - parts.reduce(0) { $0 + $1.steps }))))
+                    }
+                }
+            }
+            for part in parts { rows += part.rows(blocks) }
+
+            guard isSettled else {
+                let isBusy = rows.contains { row in
+                    switch row.content {
+                    case .prose(let prose): prose.isStreaming
+                    case .step(let step): step.isRunning
+                    case .subagent(let agent): agent.status == .running
+                    default: false
+                    }
+                }
+                if !hasOpenRequest, !isBusy {
+                    rows.append(TimelineRow(id: "working", .working(label: turn?.state == .stopping ? "Stopping" : retries ? "Waiting to retry" : "Thinking")))
+                }
+                return rows
+            }
+            if let turn, !turn.files.isEmpty, turn.state != .failed {
+                rows.append(TimelineRow(id: "files:\(id)", .files(FilesRow(turn: id, files: turn.files, branch: context.branch, canCommit: context.canCommit))))
+            }
+            if let answer, !answer.text.isEmpty {
+                let seconds: Double? = if let start = turn?.startedAt, let end = turn?.endedAt { end.timeIntervalSince(start) } else { nil }
+                rows.append(TimelineRow(id: "foot:\(id)", .footer(FooterRow(turn: id, copyText: answer.text, endedAt: turn?.endedAt, seconds: seconds))))
+            }
+            if let turn, turn.state == .failed { rows.append(errorRow(turn, agent: agent)) }
+            return rows
+        }
+
+        private func errorRow(_ turn: Turn, agent: AgentID) -> TimelineRow {
+            let error = turn.error ?? TurnError(code: .other, message: "")
+            let copy = Wording.failure(BridgeError(error.code, message: error.message, retryable: error.retryable, retryAt: error.retryAt),
+                                       agent: context.agentName, computer: context.computerName)
+            var actions: [ErrorAction] = []
+            switch copy.action {
+            case .signIn where !context.agentReady: actions = [.signIn(agent)]
+            case .restartAgent where !context.agentReady: actions = [.restartAgent(agent)]
+            case .openComputer: actions = [.openComputer]
+            case .updateBridge: actions = [.updateBridge]
+            default: break
+            }
+            if turn.clientMessageID != nil || hasMessage { actions.append(.tryAgain) }
+            actions.append(.copyDetails)
+            return TimelineRow(id: "err:\(turn.id)", .error(ErrorRow(turn: turn.id, title: copy.text, explanation: Wording.failedRun(cutOffStep: cutOff, changedFiles: turn.files.count),
+                                                                      detail: error.message.isEmpty ? nil : error.message, actions: actions)))
+        }
     }
 }
