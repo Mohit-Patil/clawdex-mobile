@@ -1,0 +1,227 @@
+import ClawdexDemo
+import ClawdexDomain
+@testable import ClawdexEngine
+import Foundation
+import Synchronization
+import Testing
+
+@MainActor struct OutboxDrainTests {
+    /// Puts the bench's computer online by hand.
+    private func online(_ bench: Bench) -> ScriptedLink {
+        let link = ScriptedLink()
+        bench.store.liveLink = link
+        bench.store.link = .online
+        bench.store.sessions = [bench.summary]
+        bench.store.agents = [Agent(id: "codex", name: "Codex")]
+        return link
+    }
+
+    private func answer(_ link: ScriptedLink, _ outcome: SendReceipt.Outcome = .started) {
+        link.on(SendMessage.self) { _ in SendReceipt(outcome: outcome, turn: "t1") }
+    }
+
+    private func sent(_ link: ScriptedLink) -> [SendMessage] { link.calls.compactMap { $0 as? SendMessage } }
+
+    private func handshake(_ bench: Bench, isNew: Bool = false) {
+        bench.model.afterHandshake(bench.store, Hello(bridge: BridgeInfo(bridgeID: "b1", instanceID: "i", version: "6.0.0"), isNewInstance: isNew))
+    }
+
+    private func file(_ id: String) -> OutboxAttachment { OutboxAttachment(id: id, kind: .file, name: "\(id).txt", bytes: 3) }
+
+    @Test func sendsOncePerId() async {
+        let bench = Bench(), link = online(bench)
+        answer(link)
+        bench.model.outbox.add(bench.entry("m1"))
+        bench.model.drain()
+        await settle()
+        bench.model.drain()
+        await settle()
+        #expect(sent(link).map(\.message.clientMessageID) == ["m1"] && bench.model.outbox.entries.isEmpty && bench.model.draining.isEmpty)
+    }
+
+    @Test func keepsOrderPerSession() async {
+        let bench = Bench(), link = online(bench)
+        answer(link)
+        bench.model.outbox.entries = [bench.entry("m2", at: 2), bench.entry("m1", at: 1), bench.entry("m3", at: 3)]
+        bench.model.drain()
+        await settle()
+        #expect(sent(link).map(\.message.clientMessageID) == ["m1", "m2", "m3"])
+    }
+
+    @Test func anAttachmentThatIsGoneFailsTheMessage() async {
+        let bench = Bench(), link = online(bench)
+        var entry = bench.entry("m1")
+        entry.attachments = [file("a1")]
+        bench.model.outbox.add(entry)
+        await settle()
+        #expect(bench.model.outbox.entries.map(\.state) == [.failed(FailureCopy(text: "An attachment of this message is no longer on this phone.", action: .none))])
+        #expect(link.calls.isEmpty)
+    }
+
+    @Test func uploadsComeFirstAndOnce() async throws {
+        let bench = Bench(), link = online(bench)
+        link.on(UploadFile.self) { UploadID("up-\($0.id)") }
+        link.fail("SendMessage", with: BridgeError(.sessionActiveElsewhere))
+        for id in ["a1", "a2"] { try await bench.files.write(Data("abc".utf8), to: Storage.outboxFile(id)) }
+        var entry = bench.entry("m1")
+        entry.attachments = [file("a1"), file("a2"), OutboxAttachment(id: "a3", kind: .mention, name: "x.ts", path: "src/x.ts")]
+        bench.model.outbox.add(entry)
+        await settle()
+        #expect(link.received == ["UploadFile", "UploadFile", "SendMessage"])
+        #expect(sent(link)[0].message.attachments.map(\.upload) == ["up-a1", "up-a2", nil])
+        // The bridge has lost the files: Retry uploads them again.
+        link.fail("SendMessage", with: BridgeError(.uploadNotFound))
+        bench.model.outbox.retry("m1", force: true)
+        await settle()
+        #expect(link.received.count == 4 && bench.model.outbox.entries[0].attachments.allSatisfy { $0.upload == nil })
+        link.fail("SendMessage", with: nil)
+        answer(link)
+        bench.model.outbox.retry("m1")
+        await settle()
+        #expect(link.received.count == 7 && bench.model.outbox.entries.isEmpty)
+        #expect(try await bench.files.read(Storage.outboxFile("a1")) == nil)
+    }
+
+    @Test func aQueuedReceiptWaitsForItsTurn() async {
+        let bench = Bench(), link = online(bench), summary = bench.summary
+        answer(link, .queued)
+        link.on(OpenSession.self) { _ in FeedOpening(summary: summary, head: SessionHead(queue: [QueueItem(id: "q1", clientMessageID: "m1", text: "hello", createdAt: summary.lastActivityAt)])) }
+        await bench.model.feed(bench.ref)?.appear()
+        bench.model.outbox.add(bench.entry("m1"))
+        await settle()
+        bench.model.settle(bench.store)
+        #expect(bench.model.outbox.entries.map(\.state) == [.queuedOnBridge])
+        // Its turn starts: the computer's own copy takes over.
+        bench.store.apply(.feed("codex:s1", [.session(summary, SessionHead()), .turn(Turn(id: "t2", state: .running, clientMessageID: "m1"))]))
+        #expect(bench.model.outbox.entries.isEmpty && sent(link).count == 1)
+    }
+
+    @Test func aRemovedReceiptFailsUnderANewId() async {
+        let bench = Bench(), link = online(bench)
+        answer(link, .removed)
+        bench.model.outbox.add(bench.entry("m1"))
+        await settle()
+        let entry = bench.model.outbox.entries.first
+        #expect(entry?.state == .failed(FailureCopy(text: "Removed from the queue on another device.", action: .retry)) && entry?.id == "id1" && entry?.tried == false)
+    }
+
+    @Test func aLostLinkSendsAgainAfterTheNextHandshake() async {
+        let bench = Bench()
+        bench.links.prepare { $0.fail("SendMessage", with: BridgeError(.timeout)) }
+        bench.store.handle(.start)
+        await settle()
+        bench.model.outbox.add(bench.entry("m1"))
+        await settle()
+        #expect(sent(bench.links.links[0]).count == 1 && bench.store.liveLink == nil && bench.model.outbox.entries.map(\.state) == [.waiting])
+        bench.links.prepare { link in link.on(SendMessage.self) { _ in SendReceipt(outcome: .started, turn: "t1", duplicate: true) } }
+        await bench.clock.advance(1)
+        #expect(sent(bench.links.links[1]).map(\.message.clientMessageID) == ["m1"] && bench.model.outbox.entries.isEmpty)
+        #expect(bench.model.banner == AppBanner(title: "Back online", text: "1 queued message sent."))
+        await bench.clock.advance(2)
+        #expect(bench.model.banner == nil)
+    }
+
+    @Test func anyOtherFailureStaysFailed() async {
+        let bench = Bench(), link = online(bench)
+        link.fail("SendMessage", with: BridgeError(.sessionActiveElsewhere))
+        bench.model.outbox.entries = [bench.entry("m1"), bench.entry("m2", at: 1)]
+        bench.model.drain()
+        await settle()
+        handshake(bench)
+        await settle()
+        let copy = Wording.failure(BridgeError(.sessionActiveElsewhere), agent: "Codex", computer: "studio-mac")
+        #expect(sent(link).count == 1 && bench.model.outbox.entries.map(\.state) == [.failed(copy), .waiting])
+        // "Send anyway"
+        link.fail("SendMessage", with: nil)
+        answer(link)
+        bench.model.outbox.retry("m1", force: true)
+        await settle()
+        #expect(sent(link).map(\.force) == [false, true, false] && bench.model.outbox.entries.isEmpty)
+    }
+
+    @Test func aStaleEntryIsNotSentAgain() async {
+        let bench = Bench(), link = online(bench)
+        var entry = bench.entry("m1", at: -90_000)
+        entry.tried = true
+        bench.model.outbox.add(entry)
+        await settle()
+        #expect(link.calls.isEmpty && bench.model.outbox.entries.map(\.id) == ["id1"])
+        #expect(bench.model.outbox.entries.map(\.state) == [.failed(FailureCopy(text: "This message waited too long to be sent again by itself.", action: .retry))])
+    }
+
+    @Test func createsTheSessionThenSendsTheRest() async {
+        let bench = Bench(), link = online(bench), at = bench.clock.now
+        link.on(CreateSession.self) { call in
+            SessionCreated(opening: FeedOpening(summary: SessionSummary(id: "codex:real", agentID: call.agent, title: "", cwd: call.cwd, lastActivityAt: at)),
+                           receipt: SendReceipt(outcome: .started, turn: "t1"))
+        }
+        answer(link)
+        let old = SessionRef(computer: "c1", session: "client-1"), new = SessionRef(computer: "c1", session: "codex:real")
+        bench.model.outbox.entries = [bench.entry("m1", session: "client-1", create: NewSessionPlan(agent: "codex", cwd: "/x", options: ["mode": .text("auto")], modeShown: true)),
+                                      bench.entry("m2", session: "client-1", at: 1)]
+        bench.model.drafts.set("and then", for: DraftStore.key(old))
+        bench.model.router.open(old)
+        bench.model.drain()
+        await settle()
+        let created = link.calls.compactMap { $0 as? CreateSession }
+        #expect(created.map(\.clientSessionID) == ["client-1"] && created[0].first?.clientMessageID == "m1" && created[0].options == ["mode": .text("auto")])
+        #expect(sent(link).map(\.session) == ["codex:real"] && bench.model.outbox.entries.isEmpty && !link.received.contains("LoadControls"))
+        #expect(bench.model.router.selectedSession == new && bench.model.feed(new)?.composer.text == "and then")
+        #expect(bench.store.pending.isEmpty && bench.store.session("codex:real") != nil)
+    }
+
+    @Test func aSessionWhoseModeWasNotShownAsksFirst() async {
+        let bench = Bench(), link = online(bench)
+        bench.model.outbox.add(bench.entry("m1", session: "client-1", create: NewSessionPlan(agent: "codex", cwd: "/x")))
+        await settle()
+        #expect(bench.model.outbox.entries.map(\.state) == [.failed(FailureCopy(text: "This session starts in Auto on studio-mac.", action: .start))])
+        #expect(link.received == ["LoadControls"])
+        link.fail("CreateSession", with: BridgeError(.optionRejected))
+        bench.model.startHeld("m1")
+        await settle()
+        #expect(link.calls.compactMap { $0 as? CreateSession }.map(\.options) == [["mode": .text("auto")]])
+    }
+
+    @Test func anUntrustedFolderOffersTrust() async {
+        let bench = Bench(), link = online(bench)
+        link.fail("LoadControls", with: BridgeError(.folderUntrusted, untrusted: UntrustedFolder(root: "/x", files: [".codex/config.toml"])))
+        bench.model.outbox.add(bench.entry("m1", session: "client-1", create: NewSessionPlan(agent: "codex", cwd: "/x")))
+        await settle()
+        guard case .failed(let copy)? = bench.model.outbox.entries.first?.state else { Issue.record("not failed"); return }
+        #expect(copy.action == .trustFolder && copy.text.contains(".codex/config.toml"))
+    }
+
+    @Test func aNewBridgeInstanceMarksQueuedMessagesUnconfirmed() async {
+        let bench = Bench(), link = online(bench), summary = bench.summary
+        // The bridge first still reads the session, then says what it knows of it.
+        let reads = Mutex(0)
+        link.on(OpenSession.self) { _ in
+            guard reads.withLock({ $0 += 1; return $0 }) > 1 else { return FeedOpening(summary: summary, head: SessionHead(history: .loading)) }
+            return FeedOpening(summary: summary, head: SessionHead(queue: [QueueItem(id: "q", clientMessageID: "queued", text: "", createdAt: summary.lastActivityAt)]),
+                               turns: [Turn(id: "t1", state: .completed, clientMessageID: "ran")])
+        }
+        bench.model.outbox.entries = ["ran", "queued", "lost"].enumerated().map { index, id in
+            var entry = bench.entry(id, at: Double(index))
+            entry.state = .queuedOnBridge
+            return entry
+        }
+        handshake(bench, isNew: true)
+        await settle()
+        #expect(bench.model.outbox.entries.map(\.state) == [.unconfirmed, .unconfirmed, .unconfirmed] && sent(link).isEmpty)
+        await bench.clock.advance(2)
+        #expect(bench.model.outbox.entries.map(\.id) == ["queued", "lost"])
+        #expect(bench.model.outbox.entries.map(\.state) == [.queuedOnBridge, .failed(FailureCopy(text: "Not sent. The bridge restarted first.", action: .retry))])
+        #expect(link.received.filter { $0 == "LeaveSession" }.count == 2)
+    }
+
+    @Test func aHandshakeMakesSendingEntriesWaitAgain() async {
+        let bench = Bench(), link = online(bench)
+        answer(link)
+        var entry = bench.entry("m1")
+        entry.state = .sending // as a stopped app left it on disk
+        bench.model.outbox.entries = [entry]
+        handshake(bench)
+        await settle()
+        #expect(sent(link).count == 1 && bench.model.outbox.entries.isEmpty)
+    }
+}
