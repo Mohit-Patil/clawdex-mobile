@@ -5,7 +5,6 @@ use crate::{
     acp::agent::InitInfo,
     core::{
         api::{Guard, Outgoing, QueueChange, Whole},
-        hub::Change,
         model::{
             AgentView, Disposition, HistoryPage, Item, ItemBody, ItemStatus, Lock, Opened,
             OptionValue, Part, PartChunk, Problem, QueueView, ResolveAction, SendResult,
@@ -25,7 +24,6 @@ const NOW: Ms = 1_798_190_400_000;
 /// The registry with agents and sessions that do nothing by themselves.
 struct Bridge {
     folder: Arc<TempDir>,
-    hub: Hub,
     agents: Arc<FakeAgents>,
     registry: Arc<Registry>,
     sessions: Arc<Script>,
@@ -77,14 +75,13 @@ impl Bridge {
         let time = AtomicI64::new(NOW);
         let registry = Registry::start(
             agents.clone(),
-            hub.clone(),
+            hub,
             StateDir::at(folder.path()).unwrap(),
             Arc::new(move || time.fetch_add(1, Ordering::Relaxed)),
             Box::new(load),
         );
         Self {
             folder,
-            hub,
             agents,
             registry,
             sessions,
@@ -322,16 +319,18 @@ async fn calls_before_the_first_list_wait_for_it_and_keep_their_order() {
 #[tokio::test(start_paused = true)]
 async fn a_call_waits_for_an_agent_that_starts_and_says_why_it_does_not() {
     let bridge = Bridge::start();
-    bridge.set_agent("codex", |view| view.state = AgentState::Starting);
     let waits = tokio::spawn(bridge.session("codex:a").release());
-    bridge.hub.publish(Change::Agents(Vec::new()));
+    use AgentState::{Checking, Starting, Stopped};
+    for state in [Checking, Stopped, Starting] {
+        bridge.set_agent("codex", |view| view.state = state);
+        tokio::task::yield_now().await;
+        assert!(!waits.is_finished());
+    }
     let problem = Problem {
         code: ErrorCode::AgentCrashed,
         message: "Codex stopped.".to_string(),
         action: None,
     };
-    tokio::task::yield_now().await;
-    assert!(!waits.is_finished());
     bridge.set_agent("codex", |view| {
         view.state = AgentState::Crashed;
         view.problem = Some(problem);

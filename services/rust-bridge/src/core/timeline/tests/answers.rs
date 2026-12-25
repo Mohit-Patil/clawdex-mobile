@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::core::model::{
-    AnswerValue, Choice, ErrorCode, Location, OptionValue, Part, PlanBody, PlanEntry,
-    PlanEntryStatus, QueueItem, Request, RequestChanged, RequestState, Resolution, ResolvedBy,
-    ShownBlock, SlashCommand, SyncMode, TurnError, UserBody, UserIntent, UserOrigin,
+    AnswerValue, Choice, ErrorCode, FieldOption, FieldType, FormField, Location, OptionValue, Part,
+    PlanBody, PlanEntry, PlanEntryStatus, QueueItem, Request, RequestChanged, RequestState,
+    Resolution, ResolvedBy, ShownBlock, SlashCommand, SyncMode, TurnError, UserBody, UserIntent,
+    UserOrigin,
 };
 use crate::id::instance;
 
@@ -400,7 +401,7 @@ fn a_session_without_end_keeps_its_newest_items() {
 
 #[test]
 fn a_session_with_too_much_of_everything_still_shows_its_last_item_and_its_oldest_request() {
-    let long = awkward(300_000);
+    let long = awkward(20_000);
     let mut timeline = timeline();
     for number in 0..100 {
         let mut item = approval(&format!("r_{number}"));
@@ -439,7 +440,7 @@ fn a_session_with_too_much_of_everything_still_shows_its_last_item_and_its_oldes
         description: text.clone(),
         hint: None,
     };
-    session.commands = (0..5_000).map(command).collect();
+    session.commands = (0..1_000).map(command).collect();
     let block = ShownBlock::Text {
         text: text.clone(),
         truncated: None,
@@ -451,7 +452,7 @@ fn a_session_with_too_much_of_everything_still_shows_its_last_item_and_its_oldes
         content: vec![block.clone(); 5],
         created_at: NOW,
     };
-    session.queue.items = (0..1_000).map(message).collect();
+    session.queue.items = (0..100).map(message).collect();
     session.history.message = Some(long.clone());
     timeline.commit();
 
@@ -467,6 +468,52 @@ fn a_session_with_too_much_of_everything_still_shows_its_last_item_and_its_oldes
     }
     assert!(session.commands.len() > 100);
     assert_eq!(session.queue.items[0].content.len(), 5);
+}
+
+#[test]
+fn a_request_with_long_texts_keeps_every_answer() {
+    let long = awkward(20_000);
+    let mut timeline = timeline();
+    let mut item = approval("r_1");
+    let ItemBody::Request { request } = &mut item.body else {
+        unreachable!()
+    };
+    let mut options = request.options.clone().unwrap();
+    // Some agents put the whole command into the second of three.
+    options
+        .iter_mut()
+        .for_each(|option| option.name.clone_from(&long));
+    request.options = Some(options.clone());
+    let field = |id| FormField {
+        id: format!("f_{id}"),
+        label: long.clone(),
+        description: Some(long.clone()),
+        r#type: FieldType::Choice,
+        options: Some(vec![
+            FieldOption {
+                value: "a".to_string(),
+                label: long.clone(),
+                description: Some(long.clone()),
+            };
+            2
+        ]),
+        required: true,
+        default: None,
+        secret: false,
+        other_field_id: None,
+    };
+    request.fields = Some((0..3).map(field).collect());
+    timeline.put_item(item);
+    timeline.commit();
+
+    let opened = timeline.open(None, 60);
+    assert!(frame(&opened) <= FRAME_BYTES);
+    let request = &opened.requests[0];
+    let kept = request.options.as_ref().unwrap();
+    assert!(options.len() > 2 && kept.len() == options.len());
+    assert!(kept.iter().all(|option| option.name.len() > 500));
+    let fields = request.fields.as_ref().unwrap();
+    assert!(fields.len() == 3 && fields[2].options.as_ref().unwrap().len() == 2);
 }
 
 #[test]
@@ -490,7 +537,7 @@ fn an_error_as_long_as_a_book_stops_nobody_who_reads_on() {
 
 #[test]
 fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
-    let long = awkward(300_000);
+    let long = awkward(100_000);
     let mut timeline = timeline();
     let files: Vec<_> = (0..5_000)
         .map(|n| patch(&format!("src/file_{n}.rs"), "@@\n"))

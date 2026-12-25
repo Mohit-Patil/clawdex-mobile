@@ -68,6 +68,7 @@ pub fn turn(turn: &mut Turn) {
     }
 }
 
+/// The texts get shorter before a list does: without its last option nobody could say no.
 fn request(request: &mut Request) {
     shorten(&mut request.title, LINE_BYTES);
     shorten_if(&mut request.detail.command, INPUT_BYTES);
@@ -75,9 +76,20 @@ fn request(request: &mut Request) {
         fit(paths, INPUT_BYTES);
     }
     if let Some(options) = &mut request.options {
+        for option in options.iter_mut() {
+            shorten(&mut option.name, LINE_BYTES);
+        }
         fit(options, INPUT_BYTES);
     }
     if let Some(fields) = &mut request.fields {
+        for field in fields.iter_mut() {
+            shorten(&mut field.label, LINE_BYTES);
+            shorten_if(&mut field.description, BLOCK_TEXT_BYTES);
+            for option in field.options.iter_mut().flatten() {
+                shorten(&mut option.label, LINE_BYTES);
+                shorten_if(&mut option.description, LINE_BYTES);
+            }
+        }
         fit(fields, LIST_BYTES);
     }
     let answers = request.resolution.as_mut();
