@@ -28,7 +28,11 @@ struct ClawdexApp: App {
                 .onOpenURL { url in model.open(url) }
                 .reviewPrompt(due: model.reviewDue) { model.reviewAsked() }
                 // One entry for every phase, so a quick trip to the background and back runs in order.
-                .onChange(of: phase) { _, new in model.phaseChanged(new == .active ? .active : new == .background ? .background : .inactive) }
+                // A demo scene is a still: its computers exist nowhere, and connecting them would show them offline.
+                .onChange(of: phase) { _, new in
+                    guard !Self.showsScene else { return }
+                    model.phaseChanged(new == .active ? .active : new == .background ? .background : .inactive)
+                }
         }
         .commands { AppCommands(model: model) }
     }
@@ -56,6 +60,8 @@ struct AppCommands: Commands {
 extension ClawdexApp {
     /// The app only carries the hosted tests: it must not import, connect or write next to them.
     private static let hostsTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    private static let showsScene = DemoLaunch.scene(arguments: ProcessInfo.processInfo.arguments) != nil
 
     /// A demo launch gets its scene in the appearance the arguments ask for; any other launch gets the real services.
     private static func makeModel() -> AppModel {

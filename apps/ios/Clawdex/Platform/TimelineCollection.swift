@@ -302,7 +302,7 @@ private final class TimelineColumnLayout: UICollectionViewLayout {
 #if DEBUG
 /// For `ScrollProbeTests`: looks at the list in every frame, because a wrong place that is put right in the next frame is a jump
 /// all the same. Ten times a second it writes one line to a file: pinned, the first row in view, how far below the top of
-/// the view that row begins, its height, and the furthest the text moved up in one frame since the start.
+/// the view that row begins, its height, the furthest the text moved up in one frame since the start, and how much is below the view.
 private final class TimelineProbe: NSObject {
     private weak var list: TimelineColumnView?
     private let path: String
@@ -341,7 +341,7 @@ private final class TimelineProbe: NSObject {
         }
         frames += 1
         guard frames % 6 == 0, let first else { return }
-        try? "\(column.isPinned) \(first.id) \(first.y) \(first.height) \(up)".write(toFile: path, atomically: true, encoding: .utf8)
+        try? "\(column.isPinned) \(first.id) \(first.y) \(first.height) \(up) \(column.total - view.bottom)".write(toFile: path, atomically: true, encoding: .utf8)
     }
 }
 #endif
