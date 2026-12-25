@@ -16,6 +16,15 @@ struct TimelineList: View {
         let look = TimelineLook(model: model, cx: cx, layout: layout, textSize: textSize)
         GeometryReader { space in
             TimelineCollection(rows: feed.rows, feed: feed, insets: space.safeAreaInsets, look: look, list: list).ignoresSafeArea()
+                // The system's soft edge only blurs: a line of text behind the folder's name stayed readable.
+                .overlay(alignment: .top) {
+                    LinearGradient(stops: [.init(color: cx.bgScreen, location: 0), .init(color: cx.bgScreen, location: 0.8), .init(color: cx.bgScreen.opacity(0), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: space.safeAreaInsets.top + Space.x16)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         // A message that was sent brings the list back to its end, wherever the person had scrolled to.
         .onChange(of: feed.sends) { list.goToEnd() }

@@ -17,7 +17,7 @@ struct ClawdexApp: App {
             RootView()
                 .environment(model)
                 .cxTheme(model.settings.value.appearance)
-                .task { if model.launch == .loading { await model.start() } }
+                .task { if model.launch == .loading, !Self.hostsTests { await model.start() } }
                 .task { await model.runDemoScript() }
                 .task {
                     SessionOnScreen.current = { [model] in
@@ -54,6 +54,9 @@ struct AppCommands: Commands {
 }
 
 extension ClawdexApp {
+    /// The app only carries the hosted tests: it must not import, connect or write next to them.
+    private static let hostsTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     /// A demo launch gets its scene in the appearance the arguments ask for; any other launch gets the real services.
     private static func makeModel() -> AppModel {
         let arguments = ProcessInfo.processInfo.arguments

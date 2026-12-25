@@ -166,7 +166,11 @@ struct QuestionCard: View {
 
     // MARK: - The answers
 
-    private func answer(_ choice: RequestChoice) { Task { await feed.answer(request.id, choice) } }
+    private func answer(_ choice: RequestChoice) {
+        // The card takes the composer's place: a tap that was meant for Send must not answer.
+        guard RequestRules.acceptsTaps(arrivedAt: feed.arrivedAt[request.id] ?? .distantPast, now: model.env.now()) else { return }
+        Task { await feed.answer(request.id, choice) }
+    }
 
     private func isChosen(_ option: QuestionOption, of field: QuestionField) -> Bool {
         switch answers[field.id] {
