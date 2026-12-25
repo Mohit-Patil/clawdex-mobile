@@ -9,8 +9,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Notifications that are kept.
+/// The newest notifications are kept: at most this many, and at most this many bytes of them. One
+/// answer holds them all, and a phone may have to load it over a slow network.
 const KEPT: usize = 2_000;
+const KEPT_BYTES: usize = 1_048_576;
 
 #[derive(Debug)]
 pub struct Replay {
@@ -20,18 +22,21 @@ pub struct Replay {
 #[derive(Debug)]
 struct Ring {
     next_id: u64,
-    /// The newest frames. Their ids are the ones right before `next_id`.
-    frames: VecDeque<Value>,
+    /// The newest frames, each with the length of its text. Their ids are the ones right before
+    /// `next_id`.
+    frames: VecDeque<(Value, usize)>,
+    /// The sum of these lengths.
+    bytes: usize,
 }
 
 /// Result of `bridge/events/replay`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReplayPage {
+pub struct ReplayResult {
     pub events: Vec<Value>,
-    /// There are later events than these.
+    /// Always false, see `Replay::after`.
     pub has_more: bool,
-    /// `null` before the first notification.
+    /// `null` when none is kept.
     pub earliest_event_id: Option<u64>,
     pub latest_event_id: u64,
 }
@@ -45,6 +50,7 @@ impl Replay {
             ring: Mutex::new(Ring {
                 next_id: start + 1,
                 frames: VecDeque::new(),
+                bytes: 0,
             }),
         }
     }
@@ -54,24 +60,33 @@ impl Replay {
     pub fn append(&self, method: &'static str, params: Value) -> Arc<str> {
         let mut ring = self.ring.lock().unwrap();
         let frame = json!({"method": method, "eventId": ring.next_id, "params": params});
-        let text = frame.to_string().into();
+        let text: Arc<str> = frame.to_string().into();
         ring.next_id += 1;
-        if ring.frames.len() == KEPT {
-            ring.frames.pop_front();
+        ring.bytes += text.len();
+        ring.frames.push_back((frame, text.len()));
+        while ring.frames.len() > KEPT || ring.bytes > KEPT_BYTES {
+            let Some((_, length)) = ring.frames.pop_front() else {
+                break;
+            };
+            ring.bytes -= length;
         }
-        ring.frames.push_back(frame);
         text
     }
 
-    /// The first `limit` notifications with an id above `after` that are still kept.
-    pub fn after(&self, after: u64, limit: usize) -> ReplayPage {
+    /// All notifications with an id above `after` that are still kept, however few the app asks
+    /// for. In pages it would lose some: it goes on after the newest notification that it saw, and
+    /// a live one can arrive before the first page. What is not kept any more it does not miss:
+    /// when it connects again, it reads the list and the open thread, and the open requests are
+    /// sent to it once more.
+    pub fn after(&self, after: u64) -> ReplayResult {
         let ring = self.ring.lock().unwrap();
         let earliest = ring.next_id - ring.frames.len() as u64;
         let seen = after.saturating_add(1).saturating_sub(earliest);
         let seen = usize::try_from(seen).unwrap_or(usize::MAX);
-        ReplayPage {
-            events: ring.frames.iter().skip(seen).take(limit).cloned().collect(),
-            has_more: ring.frames.len() > seen.saturating_add(limit),
+        let missed = ring.frames.iter().skip(seen);
+        ReplayResult {
+            events: missed.map(|(frame, _)| frame.clone()).collect(),
+            has_more: false,
             earliest_event_id: (!ring.frames.is_empty()).then_some(earliest),
             latest_event_id: ring.next_id - 1,
         }
@@ -93,9 +108,9 @@ mod tests {
         replay
     }
 
-    fn ids(page: &ReplayPage) -> Vec<u64> {
+    fn ids(result: &ReplayResult) -> Vec<u64> {
         let id = |event: &Value| event["eventId"].as_u64().unwrap();
-        page.events.iter().map(id).collect()
+        result.events.iter().map(id).collect()
     }
 
     #[test]
@@ -128,51 +143,74 @@ mod tests {
         );
         replay.append("turn/started", result["events"][1]["params"].clone());
 
-        let page = replay.after(FIRST + 40, 200);
+        let missed = replay.after(FIRST + 40);
 
-        assert_eq!(&serde_json::to_value(page).unwrap(), result);
+        assert_eq!(&serde_json::to_value(missed).unwrap(), result);
     }
 
     #[test]
-    fn a_page_says_whether_there_is_more() {
-        let replay = filled(5);
+    fn one_answer_holds_everything_that_was_missed() {
+        let missed = filled(450).after(FIRST);
 
-        let page = replay.after(FIRST, 2);
-        assert_eq!(ids(&page), [FIRST + 1, FIRST + 2]);
-        assert!(page.has_more);
-
-        let page = replay.after(FIRST + 2, 2);
-        assert_eq!(ids(&page), [FIRST + 3, FIRST + 4]);
-        assert!(!page.has_more);
+        assert_eq!(ids(&missed), (FIRST + 1..FIRST + 450).collect::<Vec<_>>());
+        assert!(!missed.has_more);
     }
 
     #[test]
     fn an_app_that_saw_everything_gets_nothing() {
         for after in [FIRST + 4, FIRST + 1_000, u64::MAX] {
-            let page = filled(5).after(after, 200);
-            assert!(page.events.is_empty() && !page.has_more, "{after}");
-            assert_eq!(page.latest_event_id, FIRST + 4);
+            let missed = filled(5).after(after);
+            assert!(missed.events.is_empty(), "{after}");
+            assert_eq!(missed.latest_event_id, FIRST + 4);
         }
     }
 
     #[test]
     fn before_the_first_notification_the_latest_id_is_still_above_those_of_the_last_start() {
-        let page = Replay::new(BOOT).after(0, 200);
+        let missed = Replay::new(BOOT).after(0);
 
-        assert_eq!(page.earliest_event_id, None);
-        assert_eq!(page.latest_event_id, FIRST - 1);
-        assert!(page.events.is_empty() && !page.has_more);
+        assert_eq!(missed.earliest_event_id, None);
+        assert_eq!(missed.latest_event_id, FIRST - 1);
+        assert!(missed.events.is_empty());
     }
 
     #[test]
     fn the_oldest_notifications_make_room() {
-        let replay = filled(KEPT + 10);
+        let missed = filled(KEPT + 10).after(0);
 
-        let page = replay.after(0, 3);
+        let last = FIRST + KEPT as u64 + 9;
+        assert_eq!(ids(&missed), (FIRST + 10..=last).collect::<Vec<_>>());
+        assert_eq!(missed.earliest_event_id, Some(FIRST + 10));
+        assert_eq!(missed.latest_event_id, last);
+    }
 
-        assert_eq!(ids(&page), [FIRST + 10, FIRST + 11, FIRST + 12]);
-        assert_eq!(page.earliest_event_id, Some(FIRST + 10));
-        assert_eq!(page.latest_event_id, FIRST + KEPT as u64 + 9);
-        assert_eq!(replay.after(0, usize::MAX).events.len(), KEPT);
+    #[test]
+    fn long_notifications_make_room_sooner() {
+        let replay = filled(5);
+        let third = json!({ "delta": "x".repeat(KEPT_BYTES / 3) });
+        for _ in 0..3 {
+            replay.append("item/commandExecution/outputDelta", third.clone());
+        }
+
+        let missed = replay.after(0);
+        assert_eq!(ids(&missed), [FIRST + 6, FIRST + 7]);
+        assert_eq!(missed.earliest_event_id, Some(FIRST + 6));
+
+        replay.append("thread/started", json!({}));
+        assert_eq!(replay.after(0).events.len(), 3);
+    }
+
+    #[test]
+    fn a_notification_that_is_longer_than_the_limit_is_sent_but_not_kept() {
+        let replay = filled(5);
+        let long = json!({ "delta": "x".repeat(KEPT_BYTES) });
+
+        let frame = replay.append("item/commandExecution/outputDelta", long);
+        assert!(frame.len() > KEPT_BYTES);
+        assert_eq!(replay.after(0).events.len(), 0);
+        assert_eq!(replay.after(0).latest_event_id, FIRST + 5);
+
+        replay.append("thread/started", json!({}));
+        assert_eq!(ids(&replay.after(0)), [FIRST + 6]);
     }
 }
