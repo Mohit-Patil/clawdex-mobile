@@ -11,6 +11,10 @@ use tokio::sync::mpsc;
 /// Our own number of a call to the agent.
 pub type CallId = i64;
 
+/// Codes that JSON-RPC itself gives to errors.
+pub(super) const METHOD_NOT_FOUND: i64 = -32601;
+pub(super) const INTERNAL_ERROR: i64 = -32603;
+
 /// The error an agent answered with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RpcError {
@@ -73,6 +77,17 @@ impl AgentRequest {
         }));
     }
 
+    /// Calls `also` when the request is answered.
+    pub(super) fn when_answered(mut self, also: impl FnOnce() + Send + 'static) -> Self {
+        if let Some(answer) = self.answer.take() {
+            self.answer = Some(Box::new(move |result| {
+                also();
+                answer(result);
+            }));
+        }
+        self
+    }
+
     fn send(&mut self, result: Result<Value, RpcError>) {
         if let Some(answer) = self.answer.take() {
             answer(result);
@@ -83,7 +98,7 @@ impl AgentRequest {
 impl Drop for AgentRequest {
     fn drop(&mut self) {
         self.send(Err(RpcError {
-            code: -32603,
+            code: INTERNAL_ERROR,
             message: "The client did not answer this request.".to_string(),
             data: None,
         }));
@@ -135,13 +150,15 @@ pub trait AgentConn: Send + Sync {
 
     fn profile(&self) -> &'static AgentProfile;
 
-    /// For callers that are not a session. The answer may overtake updates.
+    /// For callers that are not a session. The answer may overtake updates. Dropping the future
+    /// cancels the call at the agent.
     async fn call(&self, method: &str, params: Value, limit: Duration) -> Result<Value, AcpError>;
 
-    /// For sessions: returns at once. The answer or the timeout arrives as `AgentMsg::CallDone` in
-    /// the mailbox of `session`, after every update that the agent wrote before it. Without a
-    /// `limit` it waits for as long as the process lives (`session/prompt`). Every call gets exactly
-    /// one `CallDone`, before `Closed` when the process ends.
+    /// For sessions: returns at once. The answer arrives as `AgentMsg::CallDone` in the mailbox of
+    /// `session`, after every update that the agent wrote before it. A timeout arrives as soon as
+    /// the time is up. Without a `limit` it waits for as long as the process lives
+    /// (`session/prompt`). Every call gets exactly one `CallDone`, before `Closed` when the process
+    /// ends.
     fn call_ordered(
         &self,
         session: &str,
@@ -156,10 +173,12 @@ pub trait AgentConn: Send + Sync {
     /// sessions, in the order it was written. A full mailbox makes the agent wait.
     ///
     /// The first route of a session also gets what came for it before: the agents describe a new
-    /// session right behind the answer that names it, when nobody can have a route yet. When the
-    /// process has already ended, the mailbox gets `Closed` at once.
+    /// session right behind the answer that names it, when nobody can have a route yet. That is at
+    /// most 64 messages, and the mailbox must have room for them. When the process has already
+    /// ended, the mailbox gets `Closed` at once.
     fn route(&self, session: &str, mailbox: mpsc::Sender<AgentMsg>);
 
+    /// What is already under way can still arrive.
     fn unroute(&self, session: &str);
 }
 
@@ -167,7 +186,8 @@ pub trait AgentConn: Send + Sync {
 /// the child session that the message is about.
 #[derive(Debug)]
 pub enum AgentMsg {
-    /// `update` is `params.update` of a `session/update`.
+    /// `update` is `params.update` of a `session/update`, or all params of the profile's
+    /// `child_update_method`.
     Update {
         generation: u32,
         agent_session: String,
@@ -186,9 +206,11 @@ pub enum AgentMsg {
         call: CallId,
         result: Result<Value, AcpError>,
     },
-    /// The process is about to be stopped. The session ends its turn and answers what is open.
+    /// The process is about to be stopped. The session ends its turn, answers what is open and calls
+    /// `unroute`. The process is stopped when all sessions have, after two seconds at the latest.
     Stopping { generation: u32, reason: StopReason },
-    /// The process is gone. Nothing follows.
+    /// The process is gone. Only a call that was made too late, or whose time was up just then, can
+    /// still get its `CallDone`.
     Closed { generation: u32, reason: String },
 }
 

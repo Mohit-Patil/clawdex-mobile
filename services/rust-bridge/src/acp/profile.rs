@@ -1,6 +1,11 @@
 //! What differs between agents, as data. The bridge never asks which agent it talks to: it reads a
 //! field of the agent's profile (design, section 6.8).
 
+mod errors;
+
+pub use errors::{classify, FailedCall};
+
+use super::agent::INTERNAL_ERROR;
 use crate::core::model::{Access, ErrorCode};
 
 /// A JSON pointer.
@@ -125,7 +130,8 @@ pub struct LockShape {
     pub details_contain: Option<&'static str>,
 }
 
-/// A `cursor_update` whose cursor is `<start><turn id>` or `<end><turn id>`.
+/// A `cursor_update` whose cursor is `<start><turn id>` or `<end><turn id>`. The first turn of a
+/// session has no start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TurnMarker {
     pub start: &'static str,
@@ -206,12 +212,18 @@ pub enum RecordedTrust {
 }
 
 /// The profile with this name. An agent without its own gets the generic one.
-pub fn profile(_name: &str) -> &'static AgentProfile {
-    &GENERIC
+pub fn profile(name: &str) -> &'static AgentProfile {
+    match name {
+        "codex" => &CODEX,
+        "opencode" => &OPENCODE,
+        "claude" => &CLAUDE,
+        "cursor" => &CURSOR,
+        _ => &GENERIC,
+    }
 }
 
-/// What holds for an agent that nobody described.
-static GENERIC: AgentProfile = AgentProfile {
+/// What holds for an agent that nobody described. The others name only what differs from it.
+const GENERIC: AgentProfile = AgentProfile {
     history: HistorySource::Load,
     list_end: ListEnd::NullCursor,
     list_skip: &[],
@@ -256,3 +268,171 @@ static GENERIC: AgentProfile = AgentProfile {
     model_env: None,
     trust: None,
 };
+
+/// Recorded with the adapter 2.18.0.
+static CODEX: AgentProfile = AgentProfile {
+    history: HistorySource::Read,
+    list_skip: &[ListSkip::IdContains(":subagent:")],
+    lock_error: &[
+        LockShape {
+            code: -32600,
+            reason: Some("thread_active_writer"),
+            details_contain: None,
+        },
+        LockShape {
+            code: INTERNAL_ERROR,
+            reason: None,
+            details_contain: Some("active writer"),
+        },
+    ],
+    child_separator: Some(":subagent:"),
+    turn_marker: Some(TurnMarker {
+        start: "before:",
+        end: "after:",
+    }),
+    not_replayed: &[NotReplayed::ChecklistPlans],
+    close_stops_work: true,
+    activity_marker: Some("/_meta/codex/threadStatus/type"),
+    exit_code_paths: &["/_meta/terminal_exit/exit_code", "/rawOutput/exit_code"],
+    ends_turn: EndsTurn::Options(&["cancel", "revise_plan"]),
+    session_scope_options: &[
+        "allow_for_session",
+        "allow_session",
+        "allow_permissions_session",
+    ],
+    rule_options: &["accept_execpolicy_amendment"],
+    question_other_suffix: Some("_note"),
+    question_decline_ends_turn: Some(false),
+    secret_path: Some("/_meta/codex/isSecret"),
+    review: Some(ReviewShape {
+        id_prefix: "guardian_assessment:",
+        target_paths: &["/rawInput/targetItemId", "/rawOutput/targetItemId"],
+        verdict_paths: &["/rawOutput/review/status", "/rawInput/review/status"],
+    }),
+    plan_review_prefix: Some("plan-review:"),
+    mode_option: Some("mode"),
+    mode_access: &[
+        ("read-only", Access::Ask),
+        ("workspace-write", Access::Ask),
+        ("agent", Access::Auto),
+        ("agent-full-access", Access::Full),
+    ],
+    legacy_policy_mode: &[
+        ("never", "agent-full-access"),
+        ("untrusted", "read-only"),
+        ("on-request", "read-only"),
+        ("on-failure", "read-only"),
+    ],
+    collaboration: Some(LegacySwitch {
+        option: "collaboration_mode",
+        on: "plan",
+        off: "default",
+    }),
+    service_tier: Some(LegacySwitch {
+        option: "fast-mode",
+        on: "fast",
+        off: "off",
+    }),
+    slash: &[
+        ("review/start", "/review"),
+        ("thread/compact/start", "/compact"),
+    ],
+    device_code_suffix: Some("device-code"),
+    sign_in_command: "codex login",
+    time_from_id: TimeFromId::UuidV7,
+    trust: Some(TrustRule {
+        settings: &[".codex"],
+        recorded: RecordedTrust::CodexConfig,
+    }),
+    ..GENERIC
+};
+
+/// Recorded with OpenCode 2.6.7, and the errors also with OpenCode 1.
+static OPENCODE: AgentProfile = AgentProfile {
+    list_end: ListEnd::EmptyPage,
+    list_skip: &[
+        ListSkip::MetaKey("opencode/child-session"),
+        ListSkip::UntouchedTitle("New session - "),
+    ],
+    unknown_session: &[
+        (-32602, "session not found"),
+        (INTERNAL_ERROR, "OpenCode service failure"),
+    ],
+    exit_code_paths: &["/rawOutput/metadata/exit"],
+    strip_exit_code_block: true,
+    ends_turn: EndsTurn::EveryReject,
+    question_other_suffix: Some("_custom"),
+    question_decline_ends_turn: Some(true),
+    retry_path: Some("/_meta/opencode~1retry"),
+    goal_path: Some("/_meta/opencode~1goal"),
+    child_update_method: Some("opencode/session/child_update"),
+    subagent_tool: Some("subagent"),
+    mode_option: Some("mode"),
+    mode_access: &[("plan", Access::Plan)],
+    collaboration: Some(LegacySwitch {
+        option: "mode",
+        on: "plan",
+        off: "build",
+    }),
+    slash: &[("thread/compact/start", "/compact")],
+    sign_in_command: "opencode auth login",
+    time_from_id: TimeFromId::OpenCode,
+    ..GENERIC
+};
+
+/// Read in the source of the adapter. Nobody has recorded a session yet.
+static CLAUDE: AgentProfile = AgentProfile {
+    history: HistorySource::Read,
+    close_stops_work: true,
+    exit_code_paths: &["/_meta/terminal_exit/exit_code"],
+    question_other_suffix: Some("_custom"),
+    mode_option: Some("mode"),
+    mode_access: &[
+        ("default", Access::Ask),
+        ("acceptEdits", Access::Ask),
+        ("plan", Access::Plan),
+        ("auto", Access::Auto),
+        ("bypassPermissions", Access::Full),
+    ],
+    sign_in_command: "`claude` then `/login`",
+    trust: Some(TrustRule {
+        settings: &[
+            ".claude/settings.json",
+            ".claude/settings.local.json",
+            ".mcp.json",
+        ],
+        recorded: RecordedTrust::None,
+    }),
+    ..GENERIC
+};
+
+/// Recorded without a sign-in. What only a signed-in agent shows is not known.
+static CURSOR: AgentProfile = AgentProfile {
+    sign_in_command: "cursor-agent login",
+    errors: &[ErrorRule {
+        code: -32000,
+        text: "Authentication required",
+        means: ErrorCode::AgentSignedOut,
+    }],
+    login: Some(LoginStep {
+        method_id: "cursor_login",
+        env: &[("NO_OPEN_BROWSER", "1")],
+        unless_env: "CURSOR_API_KEY",
+    }),
+    pass_env: &["CURSOR_API_KEY"],
+    model_env: Some("CURSOR_MODEL"),
+    ..GENERIC
+};
+
+impl AgentProfile {
+    /// Whether the agent gets this variable of the bridge (design, section 6.7). Case does not
+    /// count, because it does not on Windows.
+    pub fn passes(&self, variable: &str) -> bool {
+        let name = variable.to_ascii_uppercase();
+        let kept_back = ["BRIDGE_", "CLAWDEX_", "CURSOR_", "OPENCODE_SERVER_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+            || ["EXPO_ACCESS_TOKEN", "CODEX_CLI_TIMEOUT_MS"].contains(&name.as_str());
+        !kept_back || self.pass_env.contains(&name.as_str())
+    }
+}

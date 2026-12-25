@@ -1,0 +1,6 @@
+{
+  "name": "never answers initialize",
+  "steps": [
+    {"ignore": "initialize"}
+  ]
+}

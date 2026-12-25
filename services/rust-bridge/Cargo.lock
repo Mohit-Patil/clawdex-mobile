@@ -166,6 +166,7 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "codex-rust-bridge",
  "futures-util",
  "getrandom 0.3.4",
  "libc",

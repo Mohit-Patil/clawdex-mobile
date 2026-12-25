@@ -1,0 +1,29 @@
+{
+  "name": "hostile",
+  "steps": [
+    {"garbage": "npm notice: a wrapper printed this to stdout"},
+    {"expect": "initialize", "reply": {"protocolVersion": 1, "agentInfo": {"name": "fake", "version": "1.0.0", "futureField": "kept?"}, "agentCapabilities": {"loadSession": true, "futureCapability": {"a": 1}, "sessionCapabilities": {"list": {}, "resume": {}, "futureThing": {}}, "_meta": {"steering": {"supported": true}}}, "authMethods": [{"id": "a", "name": "Known", "type": "terminal", "args": ["--login"]}, {"id": "b", "name": "Unknown", "type": "passkey", "challenge": "x"}], "_meta": {"vendor": {"x": 1}}}},
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": [{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "m1", "options": [{"value": "m1", "name": "M1", "futureOpt": 1}]}, {"id": "temp", "name": "Temperature", "category": "future_category", "type": "slider", "currentValue": 0.3, "min": 0, "max": 1}, {"id": "fast", "name": "Fast", "category": "model_config", "type": "boolean", "currentValue": false}], "_meta": {"newSession": true}}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "msg1", "futureField": "F1", "_meta": {"lvl": "update"}, "content": {"type": "text", "text": "M01", "futureContentField": "F2", "_meta": {"lvl": "content"}}}, "_meta": {"lvl": "params"}, "futureParam": "F3"}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "future_update", "foo": 1, "marker": "M02"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "_vendor_update", "bar": 2, "marker": "M03"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "M04", "kind": "teleport", "status": "paused", "content": [{"type": "hologram", "data": "x"}, {"type": "content", "content": {"type": "text", "text": "known"}}], "rawInput": {"big": 12345678901234567890, "f": 1.1, "nested": {"z": 1, "a": 2}}, "_meta": {"claudeCode": {"toolName": "X"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "title": "M05", "rawOutput": {"ok": true}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "video", "url": "https://x", "marker": "M06"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "plan", "entries": [{"content": "M07a", "priority": "high", "status": "pending"}, {"content": "M07b", "priority": "urgent", "status": "blocked"}]}}}},
+    {"send": {"method": "_vendor/ping", "params": {"marker": "M08"}}},
+    {"request": {"id": "abc-1", "method": "_vendor/ask", "params": {"marker": "M09"}}},
+    {"request": {"id": 77, "method": "session/future_request", "params": {"marker": "M10"}}},
+    {"request": {"id": 0, "method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1", "title": "M11"}, "options": [{"optionId": "y", "name": "Allow", "kind": "allow_once"}, {"optionId": "f", "name": "Forever", "kind": "allow_forever"}, {"optionId": "n", "name": "No", "kind": "reject_once"}], "_meta": {"perm": 1}}}},
+    {"send": {"method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "M12 no sessionId"}}}}},
+    {"garbage": "[{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"M13 batch\"}}}}]"},
+    {"garbage": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"M14 bad utf8 \u00ff\u00fe\"}}}}", "bytes": true},
+    {"garbage": "{\"jsonrpc\":\"2.0\",\"id\":9999,\"result\":{\"marker\":\"M15 unknown id\"}}"},
+    {"garbage": "{\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"M16 no jsonrpc member\"}}}}"},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "M17 {fill}"}}}}, "fill": 4194304},
+    {"sleepMs": 50},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "usage_update", "used": 10, "size": 100, "futureUsage": "M18"}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "budget_exhausted", "usage": {"inputTokens": 1}, "_meta": {"quota": {"q": 1}}}}
+  ]
+}

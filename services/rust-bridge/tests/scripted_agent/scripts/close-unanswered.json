@@ -1,0 +1,8 @@
+{
+  "name": "never answers session/close",
+  "initialize": {"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}, "resume": {}, "close": {}}}},
+  "steps": [
+    {"ignore": "session/close"},
+    {"expect": "session/prompt"}
+  ]
+}

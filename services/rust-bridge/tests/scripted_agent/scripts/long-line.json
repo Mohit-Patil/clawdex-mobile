@@ -1,0 +1,10 @@
+{
+  "name": "writes a line of 40 MiB",
+  "initialize": {"protocolVersion": 1},
+  "steps": [
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "{fill}"}}}}, "fill": 41943040},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "after the long line"}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

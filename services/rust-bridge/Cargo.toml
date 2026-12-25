@@ -2,6 +2,17 @@
 name = "codex-rust-bridge"
 version = "5.2.3"
 edition = "2021"
+default-run = "codex-rust-bridge"
+
+# The agent of the tests. It needs a feature that only tests turn on, so no build of the bridge has it.
+[[bin]]
+name = "scripted_agent"
+path = "tests/scripted_agent/agent.rs"
+required-features = ["scripted-agent"]
+test = false
+
+[features]
+scripted-agent = []
 
 [dependencies]
 async-trait = "0.1"
@@ -24,5 +35,6 @@ tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 toml = "0.9"
 
 [dev-dependencies]
+codex-rust-bridge = { path = ".", features = ["scripted-agent"] }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
