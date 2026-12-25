@@ -87,6 +87,27 @@ jobs:
       - name: Rust test
         run: cargo test --locked --no-fail-fast
 
+  command-line:
+    name: Command line - ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+          package-manager-cache: false
+
+      - name: Test
+        run: node --test scripts/tests/*.test.js
+
   menu-app:
     name: Mac menu app
     runs-on: macos-latest
