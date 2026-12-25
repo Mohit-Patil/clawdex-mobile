@@ -106,6 +106,9 @@ extension ComputerStore {
             return
         }
         let wasLive = liveLink != nil
+        // How the last job ended says nothing about this one.
+        status?.job = nil
+        status?.jobMessage = nil
         do { _ = try await call(ChangeBridge(action: action)) } catch {
             // The bridge can be gone before its answer is out. What became of it arrives with the next handshake.
             if wasLive, (error as? BridgeError)?.code == .offline { return }

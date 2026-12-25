@@ -37,8 +37,7 @@ import Testing
         var bridge = F.studioBridge, status = F.studioStatus, link = LinkState.online, start: BridgeUpdatePage.Start?
         func page() -> BridgeUpdatePage { .resolve(computer: "studio-mac", link: link, bridge: bridge, status: status, legacy: nil, wasTooOld: false, start: start) }
         #expect(page() == .ready("studio-mac runs 6.0.2. 6.0.3 is available.", canUpdate: true, canRestart: true))
-        status.job = .failed // of an earlier day
-        start = .init(.update, instance: bridge.instanceID, before: status)
+        start = .init(.update, instance: bridge.instanceID)
         #expect(page() == .working(.update, .starting))
         status.job = .running
         #expect(page() == .working(.update, .installing))

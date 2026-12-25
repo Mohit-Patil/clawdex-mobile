@@ -157,6 +157,8 @@ struct TextButtonStyle: ButtonStyle {
 struct SmallSheet<Content: View>: View {
     let title: String
     let id: String
+    /// False while something runs that must not be left alone.
+    var canClose = true
     @ViewBuilder var content: Content
     @Environment(\.cx) private var cx
     @Environment(\.dismiss) private var dismiss
@@ -171,8 +173,9 @@ struct SmallSheet<Content: View>: View {
             .background(cx.bgSheet)
             .navigationTitle(title)
             .toolbarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
+            .toolbar { if canClose { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } } }
         }
+        .interactiveDismissDisabled(!canClose)
         .presentationDetents([.medium, .large])
     }
 }

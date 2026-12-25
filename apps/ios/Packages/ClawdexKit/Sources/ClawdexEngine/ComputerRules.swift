@@ -171,14 +171,11 @@ public enum BridgeUpdatePage: Sendable, Equatable {
     public struct Start: Sendable, Equatable {
         public var action: BridgeAction
         public var instance: String?
-        /// The state before, until the bridge had time to answer: an old failure is not this one.
-        public var before: BridgeStatus?
         /// It took too long.
         public var isLate = false
-        public init(_ action: BridgeAction, instance: String?, before: BridgeStatus?) {
+        public init(_ action: BridgeAction, instance: String?) {
             self.action = action
             self.instance = instance
-            self.before = before
         }
     }
 
@@ -199,12 +196,16 @@ public enum BridgeUpdatePage: Sendable, Equatable {
         }
         if let start {
             if link.isOnline, let bridge, bridge.instanceID != start.instance { return now(bridge.version) }
-            if status?.job == .failed, status != start.before { return .failed(status?.jobMessage ?? "") }
+            if status?.job == .failed { return .failed(status?.jobMessage ?? "") }
             if start.isLate { return .failed(notBack) }
             if start.action == .restart || !link.isOnline || status?.isShuttingDown == true { return .working(start.action, .restarting) }
             return .working(.update, status?.job == .running ? .installing : .starting)
         }
-        guard link.isOnline else { return .offline }
+        switch link {
+        case .online: break
+        case .idle, .connecting: return .loading
+        case .waiting, .blocked: return .offline
+        }
         guard let status else { return .loading }
         if status.job == .running { return .working(.update, .installing) }
         if status.updateAvailable, !status.canUpdate { return .manual }
