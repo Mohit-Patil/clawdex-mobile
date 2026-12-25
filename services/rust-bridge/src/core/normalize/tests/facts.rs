@@ -1,6 +1,7 @@
 //! What an agent says about the session, and notices (sections 7.11 and 7.12).
 
 use super::*;
+use crate::core::model::ErrorCode;
 
 fn info(meta: Value) -> Value {
     json!({ "sessionUpdate": "session_info_update", "_meta": meta })
@@ -187,51 +188,121 @@ fn a_notice_of_the_agent() {
 
 #[test]
 fn a_compaction_is_one_notice() {
-    let compaction = |fields: Value| {
-        let mut update = json!({ "sessionUpdate": "compaction_update", "compactionId": "k1" });
+    let compaction = |id: &str, fields: Value| {
+        let mut update = json!({ "sessionUpdate": "compaction_update", "compactionId": id });
         update
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
         update
     };
-    let chunk = |text: &str| {
+    let chunk = |id: &str, text: &str| {
         json!({
             "sessionUpdate": "compaction_summary_chunk",
-            "compactionId": "k1",
+            "compactionId": id,
             "content": { "type": "text", "text": text },
         })
     };
     let code = json!({ "level": "info", "code": "compacted" });
     let mut live = Live::new("opencode");
-    live.update(compaction(json!({ "status": "in_progress" })));
+    live.update(compaction("k1", json!({ "status": "in_progress" })));
     assert_eq!(
-        notice(&live, "t1:x1"),
+        notice(&live, "k1"),
         json!(["running", "Compacting context", "", code])
     );
-    live.update(chunk("We fixed "));
-    live.update(chunk("the test."));
-    live.update(compaction(json!({ "status": "completed" })));
+    live.update(chunk("k1", "We fixed "));
+    live.update(chunk("k1", "the test."));
+    live.update(compaction("k1", json!({ "status": "completed" })));
     let shown = json!(["done", "Context compacted", "We fixed the test.", code]);
-    assert_eq!(notice(&live, "t1:x1"), shown);
+    assert_eq!(notice(&live, "k1"), shown);
 
-    live.update(compaction(json!({ "status": "in_progress" })));
+    live.update(compaction("k2", json!({ "status": "in_progress" })));
     live.update(compaction(
+        "k2",
         json!({ "status": "failed", "summary": null, "error": "Too long" }),
     ));
     let shown = json!(["failed", "Context not compacted", "Too long", code]);
-    assert_eq!(notice(&live, "t1:x2"), shown);
-    live.update(chunk("late"));
-    assert_eq!(notice(&live, "t1:x2"), shown);
+    assert_eq!(notice(&live, "k2"), shown);
+    live.update(chunk("k2", "late"));
+    assert_eq!(notice(&live, "k2"), shown);
 
     let summary = json!([{ "type": "text", "text": "All " }, { "type": "text", "text": "good." }]);
     live.update(compaction(
+        "k3",
         json!({ "status": "completed", "summary": summary }),
     ));
+    let shown = json!(["done", "Context compacted", "All good.", code]);
+    assert_eq!(notice(&live, "k3"), shown);
+
+    // Without an id nobody can say which one an update is about.
+    let update = json!({ "sessionUpdate": "compaction_update", "status": "completed" });
+    live.update(update);
+    assert_eq!(notice(&live, "t1:x1")[1], "Context compacted");
+}
+
+/// What the bridge itself says about a turn: the words of the table in section 7.12.
+#[test]
+fn what_the_bridge_says_about_a_turn() {
+    let error = |code: ErrorCode, message: &str| TurnError {
+        code,
+        message: message.to_string(),
+        retryable: false,
+        retry_at: None,
+    };
+    let crashed = "Agent stopped unexpectedly. Send again to restart it.";
+    let mode = TurnNotice::ModeNotApplied {
+        chosen: "bypassPermissions",
+        current: "default",
+    };
+    for (said, shown) in [
+        (
+            mode,
+            json!(["Mode not applied", "Agent did not accept mode \"bypassPermissions\". This turn runs in mode \"default\".", "warning", "mode_not_applied"]),
+        ),
+        (
+            TurnNotice::Failed(&error(ErrorCode::QuotaExceeded, "You reached the limit.")),
+            json!(["Turn failed", "You reached the limit.", "error", "quota_exceeded"]),
+        ),
+        (
+            TurnNotice::Failed(&error(ErrorCode::AgentCrashed, crashed)),
+            json!(["Agent stopped", crashed, "error", "agent_crashed"]),
+        ),
+        (
+            TurnNotice::StopForced,
+            json!(["Stop forced", "Agent did not confirm the stop. The bridge ended the turn.", "warning", "stop_forced"]),
+        ),
+    ] {
+        let mut live = Live::new("codex");
+        live.with_ctx(|_, timeline, ctx| turn_notice(timeline, ctx, said));
+        let item = live.item("t1:x1");
+        let notice = &item["notice"];
+        let is = json!([item["title"], item["text"], notice["level"], notice["code"]]);
+        assert_eq!((is, &item["status"]), (shown, &json!("done")));
+    }
+}
+
+/// The reason that the agent gave says more than the error of the call.
+#[test]
+fn a_turn_that_failed_says_why_only_once() {
+    let mut live = Live::new("codex");
+    let failed = json!({ "codex": { "threadStatus": { "type": "systemError" } } });
+    live.update(json!({ "sessionUpdate": "session_info_update", "_meta": failed }));
+    live.update(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "The model is overloaded." },
+    }));
+    let error = TurnError {
+        code: ErrorCode::QuotaExceeded,
+        message: "Internal error".to_string(),
+        retryable: false,
+        retry_at: None,
+    };
+    live.with_ctx(|_, timeline, ctx| turn_notice(timeline, ctx, TurnNotice::Failed(&error)));
     assert_eq!(
-        notice(&live, "t1:x3"),
-        json!(["done", "Context compacted", "All good.", code])
+        live.shown(),
+        ["t1:x1 notice done: The model is overloaded."]
     );
+    assert_eq!(live.item("t1:x1")["notice"]["code"], "quota_exceeded");
 }
 
 #[test]

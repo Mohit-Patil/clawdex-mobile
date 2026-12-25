@@ -1,6 +1,6 @@
 //! What the agent writes and thinks, and what a person writes in another client (section 7.2).
 
-use super::{facts::PROVIDER_ERROR, string, NoTurn, Step, StoreBlob};
+use super::{facts::PROVIDER_ERROR, message_item, string, NoTurn, Step, StoreBlob};
 use crate::core::model::{
     Item, ItemBody, ItemStatus, NoticeLevel, ShownBlock, UserBody, UserIntent, UserOrigin,
 };
@@ -158,14 +158,16 @@ impl Step<'_> {
 
     /// `user_message_chunk` while the agent works: somebody writes in another client.
     pub(super) fn user_text(&mut self, update: &Value) -> Result<(), NoTurn> {
-        let id = format!("{}:user", self.turn()?);
-        let held = self.timeline.item(&id).cloned();
-        if let Some(ItemBody::User { user }) = held.as_ref().map(|item| &item.body) {
+        let turn = self.turn()?;
+        let id = format!("{turn}:user");
+        let held = self.timeline.item(&id);
+        if let Some(ItemBody::User { user }) = held.map(|item| &item.body) {
             if user.origin == UserOrigin::Client {
                 // The agent repeats what came through the bridge.
                 return Ok(());
             }
         }
+        let at = held.map_or(Some(self.ctx.now), |item| item.created_at);
         let more = self.shown(update.get("content").unwrap_or(&Value::Null));
         if more.is_empty() {
             return Ok(());
@@ -176,17 +178,11 @@ impl Step<'_> {
             intent: UserIntent::Turn,
             origin: UserOrigin::Elsewhere,
             content: vec![ShownBlock::Text {
-                text: text.clone(),
+                text,
                 truncated: None,
             }],
         };
-        let mut item = held.unwrap_or_else(|| {
-            let user = user.clone();
-            self.new_item(id, "You", ItemStatus::Done, ItemBody::User { user })
-        });
-        item.text = text;
-        item.body = ItemBody::User { user };
-        self.put(item);
+        self.put(message_item(id, turn, user, at));
         Ok(())
     }
 
@@ -198,13 +194,17 @@ impl Step<'_> {
                 let uri = string(block, "uri").unwrap_or_default();
                 format!("[{}]({uri})", string(block, "name").unwrap_or(uri))
             }
-            Some("image") => self.image(block).unwrap_or_default(),
+            Some("image") => {
+                let image = self.image(block).map(|image| link_target(&image.path));
+                image.map_or(String::new(), |link| format!("![image]({link})"))
+            }
             _ => String::new(),
         }
     }
 
-    /// The name of the file is made from its content, so an image that comes twice is stored once.
-    fn image(&mut self, block: &Value) -> Option<String> {
+    /// Stores an image. The name of the file is made from its content, so an image that comes twice
+    /// is stored once.
+    pub(super) fn image(&mut self, block: &Value) -> Option<&StoreBlob> {
         let extension = match string(block, "mimeType")? {
             "image/png" => "png",
             "image/jpeg" => "jpg",
@@ -218,9 +218,8 @@ impl Step<'_> {
             .ctx
             .uploads
             .join(format!("{}.{extension}", &name[..16]));
-        let link = link_target(&path);
         self.blobs.push(StoreBlob { path, bytes });
-        Some(format!("![image]({link})"))
+        self.blobs.last()
     }
 }
 

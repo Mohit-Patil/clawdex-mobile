@@ -7,17 +7,21 @@
 //! what the bridge makes of the recordings now.
 
 use codex_rust_bridge::{
-    acp::profile::{profile, AgentProfile},
+    acp::{
+        agent::{AcpError, RpcError},
+        profile::{classify, profile, AgentProfile, FailedCall},
+    },
     core::{
         api::Answer,
         model::{
-            AgentId, EndReason, Item, ItemBody, ItemStatus, Ms, Request, RequestState, Resolution,
-            ResolveParams, ResolvedBy, SessionDetail, SessionId, ShownBlock, Turn, TurnOrigin,
-            TurnState, UserBody, UserIntent, UserOrigin,
+            AgentId, AgentView, EndReason, ItemBody, ItemStatus, Ms, Request, RequestState,
+            Resolution, ResolveParams, ResolvedBy, SessionDetail, SessionId, ShownBlock, Turn,
+            TurnError, TurnOrigin, TurnState, UserBody, UserIntent, UserOrigin,
         },
         normalize::{
-            answer_to_acp, end_request, end_turn, options_from, settle, Applied, Ctx, LedgerEnd,
-            Marker, Normalizer,
+            anchor, answer_to_acp, end_request, end_turn, merge_replay, message_item, options_from,
+            settle, text_hash, turn_notice, AgentUpdate, Applied, Ctx, LedgerEnd, LedgerSteer,
+            LedgerTurn, Marker, Normalizer, TurnNotice,
         },
         timeline::Timeline,
     },
@@ -27,11 +31,18 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use similar::{ChangeTag, TextDiff};
 use std::{
-    env, fs,
+    env, fs, mem,
     path::{Path, PathBuf},
 };
 
 const CWD: &str = "/work/project";
+
+/// A day after all recordings. Some ids tell when they were made only to somebody who knows about
+/// when that was.
+const DAY_OF_READING: Ms = 1_798_300_000_000;
+
+/// Updates that only the client of one recording asked for. The bridge does not.
+const NOT_ASKED_FOR: &str = "token_usage";
 
 macro_rules! transcripts {
     ($($test:ident = $name:literal;)+) => {$(
@@ -58,6 +69,13 @@ transcripts! {
     codex_planmode = "codex-planmode-model-m";
     codex_questions = "codex-questions";
     codex_q_other = "codex-q-other";
+    codex_chiefcaps = "codex-chiefcaps";
+    codex_caps_cursors = "codex-caps-cursors";
+    codex_cli = "codex-cli";
+    codex_follow_b = "codex-follow-b";
+    codex_core1 = "codex-core1";
+    codex_persist_1 = "codex-persist-1";
+    codex_persist_2 = "codex-persist-2";
     opencode2_tools = "opencode2-tools";
     opencode2_permission_allow = "opencode2-permission-allow";
     opencode2_permission_always = "opencode2-permission-always";
@@ -65,6 +83,8 @@ transcripts! {
     opencode2_patch_ask = "opencode2-patch-ask";
     opencode2_patch_multi = "opencode2-patch-multi";
     opencode2_question = "opencode2-question";
+    opencode2_persist_1 = "opencode2-persist-1";
+    opencode2_persist_2 = "opencode2-persist-2";
 }
 
 #[derive(Deserialize)]
@@ -78,6 +98,8 @@ struct Golden {
 struct Played {
     /// The agent's own id.
     id: String,
+    /// The recording that shows the session before. The bridge has its ledger of it.
+    continues: Option<String>,
     person: Vec<Act>,
 }
 
@@ -95,7 +117,14 @@ struct Act {
 enum Does {
     Send {
         text: String,
+        /// What was attached.
+        #[serde(default)]
+        files: Vec<ShownBlock>,
         call: i64,
+    },
+    /// The message joins the turn.
+    Steer {
+        text: String,
     },
     /// `sent` is the result that the agent got in the recording. It is missing when that was one
     /// that the bridge never sends.
@@ -108,10 +137,15 @@ enum Does {
     Close {
         call: i64,
     },
-    /// Reads the history. What the agent sends until it answers this call is not live.
+    /// Reads the history, from its start if not from a `cursor`. What the agent sends until it
+    /// answers this call is not live.
     Load {
         call: i64,
+        #[serde(default)]
+        cursor: bool,
     },
+    /// The bridge starts again. All that it has of the session is the ledger.
+    Restart,
 }
 
 fn file(name: &str) -> PathBuf {
@@ -150,27 +184,68 @@ fn the_questions_of_the_agents_are_those_of_the_examples() {
     }
 }
 
-fn check(name: &str) {
+/// What was seen live has the same ids, in the same turns, when only the ledger and the history are
+/// left. No history has the checklist.
+#[test]
+fn a_history_has_the_ids_of_the_live_session() {
+    for (live, read) in [
+        ("codex-persist-1", "codex-persist-2"),
+        ("opencode2-persist-1", "opencode2-persist-2"),
+    ] {
+        let ids = |name: &str| {
+            let items = golden(name)["sessions"][0]["items"].take();
+            let items = items.as_array().unwrap().clone();
+            let items = items.iter().filter(|item| item["kind"] != "plan");
+            let ids = items.map(|item| (item["turnId"].clone(), item["id"].clone()));
+            ids.collect::<Vec<_>>()
+        };
+        let (live, read) = (ids(live), ids(read));
+        assert!(live.len() > 10);
+        assert_eq!(live, read[..live.len()]);
+    }
+}
+
+fn lines(name: &str) -> Vec<Value> {
     let recording = fs::read_to_string(file(&format!("{name}.jsonl"))).unwrap();
-    let lines: Vec<Value> = recording
-        .lines()
+    let lines = recording.lines();
+    lines
         .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+        .collect()
+}
+
+fn play(agent: &str, played: &Played, lines_of_agent: &[Value]) -> Session {
+    let mut session = match &played.continues {
+        Some(name) => {
+            let before: Golden = serde_json::from_value(golden(name)).unwrap();
+            let mut sessions = before.sessions.iter();
+            let before = sessions.find(|session| session.id == played.id).unwrap();
+            let mut session = play(agent, before, &lines(name));
+            session.restart();
+            session
+        }
+        None => Session::new(agent, &played.id),
+    };
+    session.play(lines_of_agent, &played.person);
+    session
+}
+
+fn check(name: &str) {
+    let lines = lines(name);
     let expected = golden(name);
     let golden: Golden = serde_json::from_value(expected.clone()).unwrap();
 
     let mut shown = expected.clone();
     for (at, played) in golden.sessions.iter().enumerate() {
-        let mut session = Session::new(&golden.agent, played);
-        session.play(&lines, &played.person);
+        let session = play(&golden.agent, played, &lines);
         let shown = shown["sessions"][at].as_object_mut().unwrap();
         shown.extend(session.shown());
     }
-    if env::var_os("UPDATE_GOLDENS").is_some() {
-        fs::write(file(&format!("{name}.golden.json")), written(&shown)).unwrap();
+    if shown == expected {
         return;
     }
-    if shown != expected {
+    if env::var_os("UPDATE_GOLDENS").is_some() {
+        fs::write(file(&format!("{name}.golden.json")), written(&shown)).unwrap();
+    } else {
         let (expected, shown) = (written(&expected), written(&shown));
         let diff = TextDiff::from_lines(&expected, &shown);
         let lines = diff
@@ -213,6 +288,7 @@ fn written(golden: &Value) -> String {
 struct Session {
     normalizer: Normalizer,
     timeline: Timeline,
+    empty: SessionDetail,
     profile: &'static AgentProfile,
     agent_name: &'static str,
     id: String,
@@ -223,31 +299,51 @@ struct Session {
     /// The person said no to a request of the turn.
     declined: bool,
     closing: Option<i64>,
-    loading: Option<i64>,
+    reading: Option<Reading>,
     /// The agent's id and ours of the requests that are open.
     open: Vec<(Value, String)>,
     requests: usize,
+    ledger: Vec<LedgerTurn>,
+    /// The timeline before the bridge started again, until the history is read.
+    before: Option<Timeline>,
+    /// A read brought something that the bridge did not know.
+    is_elsewhere: Option<bool>,
+    /// What the person sees otherwise than before when the bridge has only the ledger and the
+    /// history, after any of the reads from the start.
+    after_restart: Option<Vec<Value>>,
+}
+
+struct Reading {
+    call: i64,
+    is_full: bool,
+    updates: Vec<AgentUpdate>,
 }
 
 impl Session {
-    fn new(agent: &str, played: &Played) -> Self {
+    fn new(agent: &str, id: &str) -> Self {
+        let empty = empty_session(agent, id);
         Self {
             normalizer: Normalizer::default(),
-            timeline: Timeline::new(empty_session(agent, &played.id), 0),
+            timeline: Timeline::new(empty.clone(), 0),
+            empty,
             profile: profile(agent),
             agent_name: match agent {
                 "codex" => "Codex",
                 _ => "OpenCode",
             },
-            id: played.id.clone(),
+            id: id.to_string(),
             now: 0,
             turn: None,
             stopping: false,
             declined: false,
             closing: None,
-            loading: None,
+            reading: None,
             open: Vec::new(),
             requests: 0,
+            ledger: Vec::new(),
+            before: None,
+            is_elsewhere: None,
+            after_restart: None,
         }
     }
 
@@ -258,6 +354,11 @@ impl Session {
             for act in person.iter().filter(|act| act.after == line) {
                 self.act(&act.does);
             }
+            if let Some((turn, _)) = &self.turn {
+                let record = self.ledger.last_mut().unwrap();
+                let first = || anchor(&self.timeline, turn).map(str::to_string);
+                record.anchor = record.anchor.take().or_else(first);
+            }
             self.timeline.commit();
         }
     }
@@ -265,11 +366,13 @@ impl Session {
     fn receive(&mut self, message: &Value) {
         let params = &message["params"];
         match message["method"].as_str() {
-            Some("session/update") if params["sessionId"] == *self.id => {
-                if self.loading.is_none() {
-                    self.update(&params["update"]);
-                }
-            }
+            Some("session/update") if params["sessionId"] == *self.id => match &mut self.reading {
+                Some(reading) => reading.updates.push(AgentUpdate {
+                    agent_session: self.id.clone(),
+                    update: params["update"].clone(),
+                }),
+                None => self.update(&params["update"]),
+            },
             Some("session/request_permission") if params["sessionId"] == *self.id => {
                 self.needs_turn();
                 let id = self.request_id();
@@ -315,15 +418,26 @@ impl Session {
             applied => applied,
         };
         match applied {
-            Applied::Done { marker, .. } => match marker {
-                Some(Marker::Active | Marker::TurnStart(_)) => self.needs_turn(),
-                Some(Marker::Idle | Marker::TurnEnd(_)) => {
-                    if matches!(self.turn, Some((_, None))) {
-                        self.end_turn(TurnState::Completed, EndReason::EndTurn);
+            Applied::Done { marker, .. } => {
+                if let Some(Marker::Active | Marker::TurnStart(_)) = marker {
+                    self.needs_turn();
+                }
+                if let (Some(Marker::TurnStart(turn) | Marker::TurnEnd(turn)), Some(_)) =
+                    (&marker, &self.turn)
+                {
+                    let record = self.ledger.last_mut().unwrap();
+                    record.agent_turn.get_or_insert(turn.clone());
+                }
+                if let (Some(Marker::Idle | Marker::TurnEnd(_)), Some((_, None))) =
+                    (marker, &self.turn)
+                {
+                    match self.stopping {
+                        true => self.end_turn(TurnState::Interrupted, EndReason::Stopped),
+                        false => self.end_turn(TurnState::Completed, EndReason::EndTurn),
                     }
                 }
-                None => {}
-            },
+            }
+            Applied::Unknown if update["sessionUpdate"] == NOT_ASKED_FOR => {}
             other => panic!("line {}: {other:?} for {update}", self.now),
         }
     }
@@ -341,10 +455,18 @@ impl Session {
             let keep_background = !self.profile.close_stops_work;
             settle(&mut self.timeline, keep_background, self.now);
         }
-        if self.loading == id {
-            self.loading = None;
+        if let Some(reading) = self.reading.take_if(|reading| Some(reading.call) == id) {
+            self.read(&reading);
         }
         if !matches!(self.turn, Some((_, call)) if call.is_some() && call == id) {
+            return;
+        }
+        if let Some(error) = message.get("error") {
+            let error = self.turn_error(error);
+            self.with_ctx(|_, timeline, ctx| {
+                turn_notice(timeline, ctx, TurnNotice::Failed(&error));
+            });
+            self.end_turn_with(TurnState::Failed, EndReason::Error, Some(error));
             return;
         }
         match result["stopReason"].as_str() {
@@ -362,9 +484,23 @@ impl Session {
 
     fn act(&mut self, does: &Does) {
         match does {
-            Does::Send { text, call } => {
+            Does::Send { text, files, call } => {
+                let content = content(text, files);
                 self.start_turn(TurnOrigin::User, Some(*call));
-                self.add_message(text);
+                let record = self.ledger.last_mut().unwrap();
+                record.user_hash = Some(text_hash(&content));
+                self.add_message("user", UserIntent::Turn, content);
+            }
+            Does::Steer { text } => {
+                let content = content(text, &[]);
+                let steers = &mut self.ledger.last_mut().unwrap().steers;
+                steers.push(LedgerSteer {
+                    message_id: None,
+                    hash: text_hash(&content),
+                    at: self.now,
+                });
+                let name = format!("steer:{}", steers.len());
+                self.add_message(&name, UserIntent::Steer, content);
             }
             Does::Answer { answer, sent } => self.answer(answer, sent.as_ref()),
             Does::Stop => {
@@ -374,8 +510,58 @@ impl Session {
                 }
             }
             Does::Close { call } => self.closing = Some(*call),
-            Does::Load { call } => self.loading = Some(*call),
+            Does::Load { call, cursor } => {
+                self.reading = Some(Reading {
+                    call: *call,
+                    is_full: !cursor,
+                    updates: Vec::new(),
+                });
+            }
+            Does::Restart => self.restart(),
         }
+    }
+
+    fn restart(&mut self) {
+        if self.turn.is_some() {
+            self.end_turn(TurnState::Failed, EndReason::BridgeRestarted);
+        }
+        let empty = Timeline::new(self.empty.clone(), 0);
+        self.before = Some(mem::replace(&mut self.timeline, empty));
+        self.normalizer = Normalizer::default();
+    }
+
+    /// The whole history has arrived.
+    fn read(&mut self, reading: &Reading) {
+        let mut read = Timeline::new(self.empty.clone(), 0);
+        let last = self.timeline.turns().last().map(|turn| turn.id.clone());
+        let last = last.filter(|_| !reading.is_full);
+        let ledger = match reading.is_full {
+            true => self.ledger.clone(),
+            false => Vec::new(),
+        };
+        self.with_ctx(|_, _, ctx| {
+            let ctx = Ctx {
+                active_turn: last.as_deref(),
+                now: DAY_OF_READING,
+                ..*ctx
+            };
+            Normalizer::default().replay(&mut read, &ctx, &reading.updates, &ledger);
+        });
+        read.commit();
+        // Everything is new to a bridge that just started.
+        let is_known = !self.timeline.turns().is_empty();
+        let before = self.before.take();
+        let live = before.as_ref().or(is_known.then_some(&self.timeline));
+        if let Some(live) = live.filter(|_| reading.is_full) {
+            let known = self.after_restart.get_or_insert_default();
+            for found in differences(live, &read) {
+                if !known.contains(&found) {
+                    known.push(found);
+                }
+            }
+        }
+        let is_elsewhere = merge_replay(&mut self.timeline, read, reading.is_full) && is_known;
+        *self.is_elsewhere.get_or_insert(false) |= is_elsewhere;
     }
 
     fn answer(&mut self, given: &ResolveParams, sent: Option<&Value>) {
@@ -396,6 +582,11 @@ impl Session {
             ..by(ResolvedBy::Client)
         };
         let request = self.end_request(&id, RequestState::Answered, resolution);
+        let turn = self.timeline.item(&id).unwrap().turn_id.clone();
+        let mut records = self.ledger.iter_mut();
+        if let Some(record) = records.find(|record| Some(&record.id) == turn.as_ref()) {
+            record.answered |= given.answers.is_some();
+        }
         let about = request.about_item_id.and_then(|id| self.timeline.item(&id));
         self.declined |= about.is_some_and(|item| item.status == ItemStatus::Declined);
     }
@@ -424,7 +615,19 @@ impl Session {
 
     fn start_turn(&mut self, origin: TurnOrigin, call: Option<i64>) {
         assert!(self.turn.is_none(), "line {}: a turn is active", self.now);
-        let id = format!("t{}", self.timeline.turns().len() + 1);
+        let id = format!("t{}", self.ledger.len() + 1);
+        self.ledger.push(LedgerTurn {
+            id: id.clone(),
+            origin,
+            started_at: self.now,
+            message_id: None,
+            user_hash: None,
+            agent_turn: None,
+            anchor: None,
+            steers: Vec::new(),
+            answered: false,
+            end: None,
+        });
         self.timeline.put_turn(Turn {
             id: id.clone(),
             origin,
@@ -443,44 +646,55 @@ impl Session {
         (self.stopping, self.declined) = (false, false);
     }
 
-    fn add_message(&mut self, text: &str) {
-        let turn = self.turn.as_ref().map(|(id, _)| id.clone());
-        let content = vec![ShownBlock::Text {
-            text: text.to_string(),
-            truncated: None,
-        }];
-        self.timeline.put_item(Item {
-            id: format!("{}:user", turn.as_deref().unwrap()),
-            seq: 0,
-            turn_id: turn,
-            status: ItemStatus::Done,
-            created_at: Some(self.now),
-            title: "You".to_string(),
-            text: text.to_string(),
-            text_bytes: 0,
-            truncated: false,
-            parent_item_id: None,
-            rev: 0,
-            body: ItemBody::User {
-                user: UserBody {
-                    message_id: None,
-                    intent: UserIntent::Turn,
-                    origin: UserOrigin::Client,
-                    content,
-                },
-            },
+    fn add_message(&mut self, name: &str, intent: UserIntent, content: Vec<ShownBlock>) {
+        let (turn, _) = self.turn.as_ref().unwrap();
+        let user = UserBody {
+            message_id: None,
+            intent,
+            origin: UserOrigin::Client,
+            content,
+        };
+        let item = message_item(format!("{turn}:{name}"), turn, user, Some(self.now));
+        self.timeline.put_item(item);
+    }
+
+    fn turn_error(&self, error: &Value) -> TurnError {
+        let error = AcpError::Rpc(RpcError {
+            code: error["code"].as_i64().unwrap(),
+            message: error["message"].as_str().unwrap().to_string(),
+            data: error.get("data").cloned(),
         });
+        let mut agent = result::<Value>("agents.list")["agents"][0].take();
+        agent["name"] = json!(self.agent_name);
+        let call = FailedCall {
+            agent: &serde_json::from_value::<AgentView>(agent).unwrap(),
+            profile: self.profile,
+            method: "session/prompt",
+            now: self.now,
+        };
+        let error = classify(&call, &error);
+        TurnError {
+            code: error.code(),
+            message: error.message,
+            retryable: error.data.retryable,
+            retry_at: error.data.retry_at,
+        }
     }
 
     fn end_turn(&mut self, state: TurnState, reason: EndReason) {
+        self.end_turn_with(state, reason, None);
+    }
+
+    fn end_turn_with(&mut self, state: TurnState, reason: EndReason, error: Option<TurnError>) {
         let (id, _) = self.turn.take().unwrap();
         let end = LedgerEnd {
             state,
             reason,
-            error: None,
+            error,
             at: self.now,
         };
         end_turn(&mut self.timeline, &id, &end);
+        self.ledger.last_mut().unwrap().end = Some(end);
     }
 
     fn with_ctx<T>(&mut self, call: impl FnOnce(&mut Normalizer, &mut Timeline, &Ctx) -> T) -> T {
@@ -536,11 +750,83 @@ impl Session {
             "items": items.map(|item| without_counters(json!(item))).collect::<Vec<_>>(),
             "patches": patches.collect::<Vec<_>>(),
         });
-        match shown {
-            Value::Object(shown) => shown,
-            _ => Map::new(),
+        let Value::Object(mut shown) = shown else {
+            return Map::new();
+        };
+        if let Some(is_elsewhere) = self.is_elsewhere {
+            shown["shown"]["elsewhere"] = json!(is_elsewhere);
+        }
+        if let Some(differences) = &self.after_restart {
+            shown.insert("afterRestart".to_string(), json!(differences));
+        }
+        shown
+    }
+}
+
+fn content(text: &str, files: &[ShownBlock]) -> Vec<ShownBlock> {
+    let text = ShownBlock::Text {
+        text: text.to_string(),
+        truncated: None,
+    };
+    [&[text], files].concat()
+}
+
+/// Every turn and item that is not the same in both, except for the times of items.
+fn differences(live: &Timeline, read: &Timeline) -> Vec<Value> {
+    let parts = |timeline: &Timeline| {
+        let turns = timeline.turns().iter().map(|turn| json!(turn));
+        let items = timeline.items().iter().map(|item| {
+            let patches = timeline.patches(&item.id).iter().map(|file| &file.patch);
+            let mut shown = json!(item);
+            shown["patches"] = json!(patches.collect::<Vec<_>>());
+            shown.as_object_mut().unwrap().shift_remove("createdAt");
+            if let Some(tool) = shown.get_mut("tool").and_then(Value::as_object_mut) {
+                tool.shift_remove("startedAt");
+                tool.shift_remove("endedAt");
+            }
+            shown
+        });
+        let parts = turns.chain(items).map(|mut part| {
+            let fields = part.as_object_mut().unwrap();
+            fields.shift_remove("rev");
+            fields.shift_remove("seq");
+            (fields["id"].clone(), part)
+        });
+        parts.collect::<Vec<_>>()
+    };
+    let (live, read) = (parts(live), parts(read));
+    let find = |parts: &[(Value, Value)], id: &Value| {
+        let mut parts = parts.iter();
+        parts
+            .find(|(other, _)| other == id)
+            .map(|(_, part)| part.clone())
+    };
+    let mut found = Vec::new();
+    for (id, before) in &live {
+        let Some(after) = find(&read, id) else {
+            found.push(json!({ "missing": id, "title": before["title"], "text": before["text"] }));
+            continue;
+        };
+        let names = before.as_object().unwrap().keys();
+        let other = names.filter(|name| before[*name] != after[*name]);
+        found.extend(other.map(
+            |name| json!({ "id": id, "field": name, "before": before[name], "after": after[name] }),
+        ));
+    }
+    for (id, after) in &read {
+        if find(&live, id).is_none() {
+            found.push(json!({ "added": id, "title": after["title"], "text": after["text"] }));
         }
     }
+    let order = |parts: &[(Value, Value)], others: &[(Value, Value)]| {
+        let ids = parts.iter().map(|(id, _)| id.clone());
+        let ids = ids.filter(|id| find(others, id).is_some());
+        ids.collect::<Vec<_>>()
+    };
+    if order(&live, &read) != order(&read, &live) {
+        found.push(json!({ "order": order(&read, &live) }));
+    }
+    found
 }
 
 fn by(who: ResolvedBy) -> Resolution {

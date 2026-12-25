@@ -15,6 +15,7 @@ use serde_json::Value;
 const RETRYING: &str = "retrying";
 pub(super) const PROVIDER_ERROR: &str = "provider_error";
 const COMPACTED: &str = "compacted";
+const NOT_RECORDED: &str = "not_recorded";
 /// For an agent that tries again and does not say why.
 const NO_ANSWER: &str = "The model provider did not answer.";
 
@@ -56,7 +57,7 @@ impl Step<'_> {
         let held = self.last_notice(RETRYING).cloned();
         let mut item = held.unwrap_or_else(|| {
             let body = notice(NoticeLevel::Warning, RETRYING);
-            self.new_item(self.notice_id(), "Trying again", ItemStatus::Done, body)
+            self.new_item(self.notice_id(None), "Trying again", ItemStatus::Done, body)
         });
         let message = string(retry, "message").or_else(|| string(retry.get("error")?, "message"));
         item.text = message.unwrap_or(NO_ANSWER).to_string();
@@ -83,17 +84,20 @@ impl Step<'_> {
     }
 
     pub(super) fn notice(&mut self, title: &str, text: &str, level: NoticeLevel, code: &str) {
-        let (id, title) = (self.notice_id(), first_line(title));
+        let (id, title) = (self.notice_id(None), first_line(title));
         let mut item = self.new_item(id, &title, ItemStatus::Done, notice(level, code));
         item.text = text.to_string();
         self.put(item);
     }
 
     /// A notice needs no turn.
-    fn notice_id(&self) -> String {
+    fn notice_id(&self, own: Option<&str>) -> String {
         match self.ctx.active_turn {
-            Some(turn) => self.numbered(&format!("{turn}:x")),
-            None => self.numbered("x_"),
+            Some(turn) => self.free_id(turn, own, "x"),
+            None => {
+                let own = own.filter(|id| self.timeline.item(id).is_none());
+                own.map_or_else(|| self.numbered("x_"), str::to_string)
+            }
         }
     }
 
@@ -104,13 +108,13 @@ impl Step<'_> {
     }
 
     /// `compaction_update`: the agent replaces the start of the conversation by a summary, to make
-    /// room in its context.
+    /// room in its context. The notice has the agent's own id, because a history shows nothing else
+    /// of a turn that did only this.
     pub(super) fn compaction(&mut self, update: &Value) -> Written {
-        let held = self.running_compaction();
-        let mut item = held.unwrap_or_else(|| {
+        let mut item = self.compaction_item(update).unwrap_or_else(|| {
+            let id = self.notice_id(string(update, "compactionId"));
             let body = notice(NoticeLevel::Info, COMPACTED);
-            let title = "Compacting context";
-            self.new_item(self.notice_id(), title, ItemStatus::Running, body)
+            self.new_item(id, "Compacting context", ItemStatus::Running, body)
         });
         (item.status, item.title) = match string(update, "status") {
             Some("completed") => (ItemStatus::Done, "Context compacted".to_string()),
@@ -130,16 +134,18 @@ impl Step<'_> {
 
     /// `compaction_summary_chunk`.
     pub(super) fn compaction_text(&mut self, update: &Value) -> Written {
-        if let Some(item) = self.running_compaction() {
+        let item = self.compaction_item(update);
+        // Once it is over the whole summary is there.
+        if let Some(item) = item.filter(|item| item.status == ItemStatus::Running) {
             let text = self.shown(update.get("content").unwrap_or(&Value::Null));
             self.timeline.append_text(&item.id, &text);
         }
         Ok(())
     }
 
-    fn running_compaction(&self) -> Option<Item> {
-        let item = self.last_notice(COMPACTED)?;
-        (item.status == ItemStatus::Running).then(|| item.clone())
+    fn compaction_item(&self, update: &Value) -> Option<Item> {
+        let item = self.timeline.item(string(update, "compactionId")?)?;
+        matches!(item.body, ItemBody::Notice { .. }).then(|| item.clone())
     }
 
     /// `config_option_update`. The last one counts.
@@ -209,6 +215,29 @@ impl Step<'_> {
         }
         Ok(())
     }
+}
+
+/// For a turn that a history does not have. It is no notice of the turn itself, so it is not counted
+/// with them.
+pub(super) fn not_recorded(turn_id: &str, at: Ms) -> Item {
+    Item {
+        id: format!("{turn_id}:x0"),
+        seq: 0,
+        turn_id: Some(turn_id.to_string()),
+        status: ItemStatus::Done,
+        created_at: Some(at),
+        title: "Not recorded".to_string(),
+        text: "The agent has no record of this turn.".to_string(),
+        text_bytes: 0,
+        truncated: false,
+        parent_item_id: None,
+        rev: 0,
+        body: notice(NoticeLevel::Info, NOT_RECORDED),
+    }
+}
+
+pub(super) fn is_not_recorded(item: &Item) -> bool {
+    matches!(&item.body, ItemBody::Notice { notice } if notice.code == NOT_RECORDED)
 }
 
 fn notice(level: NoticeLevel, code: &str) -> ItemBody {

@@ -9,7 +9,7 @@
 {"after":21,"does":"answer","requestId":"r2","action":"decline","sent":{"action":"decline"}},
 {"after":28,"does":"load","call":4}
 ],
-"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"],"elsewhere":false},
 "turns": [
 {"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":18,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0009","files":[]},
 {"id":"t2","origin":"user","state":"completed","startedAt":18,"endedAt":28,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000e","files":[]}
@@ -24,6 +24,18 @@
 {"id":"r2","turnId":"t2","status":"done","createdAt":21,"title":"Question","text":"Which environment? (+1 more)","textBytes":28,"truncated":false,"kind":"request","request":{"id":"r2","sessionId":"codex:01a2aaa0-40b6-7f30-80d9-7b71c4b37aa8","agentId":"codex","turnId":"t2","aboutItemId":null,"kind":"question","state":"answered","title":"Which environment? (+1 more)","detail":{},"fields":[{"id":"question_0","label":"Which environment?","type":"choice","options":[{"value":"Staging","label":"Staging"},{"value":"Production","label":"Production"},{"value":"None of the above","label":"None of the above","description":"Provide a different answer in the note field."}],"required":false,"secret":false,"otherFieldId":"question_0_note"},{"id":"question_0_note","label":"Additional answer or note","type":"text","required":false,"secret":false},{"id":"question_1","label":"Any notes?","type":"text","required":false,"secret":false}],"declineEndsTurn":false,"createdAt":21,"resolvedAt":21,"resolution":{"by":"client","action":"decline"}}},
 {"id":"msg_mock_000e","turnId":"t2","status":"done","createdAt":23,"title":"Codex","text":"I asked, and keep working.","textBytes":26,"truncated":false,"kind":"assistant"}
 ],
-"patches": []
+"patches": [],
+"afterRestart": [
+{"id":"t1","field":"finalItemId","before":"msg_mock_0009","after":"call_mock_0002"},
+{"id":"t2","field":"finalItemId","before":"msg_mock_000e","after":"call_mock_000b"},
+{"missing":"r1","title":"Question","text":"Which environment? (+1 more)"},
+{"id":"msg_mock_0009","field":"turnId","before":"t1","after":"h_7ac3371cdc3b141d"},
+{"missing":"r2","title":"Question","text":"Which environment? (+1 more)"},
+{"id":"msg_mock_000e","field":"turnId","before":"t2","after":"h_79cd2cba2497dad7"},
+{"added":"h_7ac3371cdc3b141d","title":null,"text":null},
+{"added":"h_79cd2cba2497dad7","title":null,"text":null},
+{"added":"h_7ac3371cdc3b141d:user","title":"You","text":"> Which environment?\n\nStaging\n\nnone\n\n> Any notes?\n\nnone"},
+{"added":"h_79cd2cba2497dad7:user","title":"You","text":"> Which environment?\n\nThe user declined to answer this question.\n\n> Any notes?\n\nThe user declined to answer this question."}
+]
 }]
 }

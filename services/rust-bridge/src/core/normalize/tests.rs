@@ -4,8 +4,10 @@
 mod edits;
 mod ends;
 mod facts;
+mod merge;
 mod plans;
 mod prompt;
+mod replay;
 mod requests;
 mod text;
 mod tools;

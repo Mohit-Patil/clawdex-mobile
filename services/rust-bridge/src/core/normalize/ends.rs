@@ -106,17 +106,23 @@ pub fn end_turn(timeline: &mut Timeline, id: &str, end: &LedgerEnd) {
         }
     }
 
-    let mut items = timeline.items().iter().rev().filter(of_turn);
-    // The text of a sub-agent answers nobody.
-    let is_answer =
-        |item: &&Item| matches!(item.body, ItemBody::Assistant) && item.parent_item_id.is_none();
-    let answer = items.find(is_answer).filter(|_| is_completed);
+    let answer = answer_of(timeline, id).filter(|_| is_completed);
     turn.final_item_id = answer.map(|item| item.id.clone());
     turn.state = end.state;
     turn.end_reason = Some(end.reason);
     turn.error.clone_from(&end.error);
     turn.ended_at = Some(end.at);
     timeline.put_turn(turn);
+}
+
+/// The last text of a turn. That of a sub-agent answers nobody.
+pub(super) fn answer_of<'t>(timeline: &'t Timeline, turn_id: &str) -> Option<&'t Item> {
+    let mut items = timeline.items().iter().rev();
+    items.find(|item| {
+        item.turn_id.as_deref() == Some(turn_id)
+            && matches!(item.body, ItemBody::Assistant)
+            && item.parent_item_id.is_none()
+    })
 }
 
 /// The agent does not have the session open any more, so no call goes on (the settle rule).

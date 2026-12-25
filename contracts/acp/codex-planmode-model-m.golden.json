@@ -11,7 +11,7 @@
 {"after":37,"does":"answer","requestId":"r3","answers":{"color":"Red"},"sent":{"action":"accept","content":{"color":"Red"}}},
 {"after":47,"does":"load","call":7}
 ],
-"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"plan"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"plan"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"],"elsewhere":false},
 "turns": [
 {"id":"t1","origin":"user","state":"completed","startedAt":7,"endedAt":18,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]},
 {"id":"t2","origin":"user","state":"completed","startedAt":18,"endedAt":32,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0008","files":[]},
@@ -31,6 +31,12 @@
 {"id":"r3","turnId":"t3","status":"done","createdAt":37,"title":"Question","text":"Codex needs your input to continue.","textBytes":35,"truncated":false,"kind":"request","request":{"id":"r3","sessionId":"codex:01a2aaa0-4170-71b2-bf48-a8eac2c3c190","agentId":"codex","turnId":"t3","aboutItemId":null,"kind":"question","state":"answered","title":"Codex needs your input to continue.","detail":{},"fields":[{"id":"color","label":"Which color?","description":"Color","type":"choice","options":[{"value":"Red","label":"Red","description":"Warm"},{"value":"Blue","label":"Blue","description":"Cold"},{"value":"None of the above","label":"None of the above","description":"Provide a different answer in the note field."}],"required":true,"secret":false,"otherFieldId":"color_note"},{"id":"color_note","label":"Additional answer or note","type":"text","required":false,"secret":false}],"declineEndsTurn":false,"createdAt":37,"resolvedAt":37,"resolution":{"by":"client","answers":{"color":"Red"}}}},
 {"id":"msg_mock_000d","turnId":"t3","status":"done","createdAt":40,"title":"Codex","text":"You answered: {\"answers\":{\"color\":{\"answers\":[\"Red\"]}}}","textBytes":55,"truncated":false,"kind":"assistant"}
 ],
-"patches": []
+"patches": [],
+"afterRestart": [
+{"missing":"r1","title":"Plan review","text":"Implement this plan?"},
+{"missing":"r2","title":"Plan review","text":"Implement this plan?"},
+{"missing":"r3","title":"Question","text":"Codex needs your input to continue."},
+{"order":["t1","t2","t3","t1:user","t1:plan:01a2aaa0-4326-7b43-83d2-c2c290ee2148","msg_mock_0002","t2:user","t2:plan:01a2aaa0-44a8-73d2-b113-bcbe46373452","msg_mock_0006","msg_mock_0008","t3:user","msg_mock_000d"]}
+]
 }]
 }

@@ -4,9 +4,12 @@
 mod edits;
 mod ends;
 mod facts;
+mod merge;
+mod notices;
 mod options;
 mod plans;
 mod prompt;
+mod replay;
 mod requests;
 #[cfg(test)]
 mod tests;
@@ -18,6 +21,7 @@ use super::{
     timeline::Timeline,
 };
 use crate::acp::profile::AgentProfile;
+use replay::Replay;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -26,8 +30,11 @@ use std::{
 use text::Voice;
 
 pub use ends::{end_request, end_turn, settle};
+pub use merge::merge_replay;
+pub use notices::{turn_notice, TurnNotice};
 pub use options::options_from;
-pub use prompt::{prompt_blocks, text_hash};
+pub use prompt::{message_item, prompt_blocks, text_hash};
+pub use replay::anchor;
 pub use requests::answer_to_acp;
 
 /// What is true while an update is handled.
@@ -135,15 +142,17 @@ impl Normalizer {
     /// Fills an empty timeline with the history that the agent sent between a read and its answer
     /// (section 7.10). `ledger` gives the turns their ids, times and endings back. `self` is new,
     /// and goes on with the live updates if the timeline does. Returns the images to store.
-    #[allow(clippy::todo)]
+    ///
+    /// A read from a cursor goes on with the turn that was the last one when the agent gave the
+    /// cursor: `ctx.active_turn` names it. It is `None` for a whole history.
     pub fn replay(
         &mut self,
-        _timeline: &mut Timeline,
-        _ctx: &Ctx,
-        _updates: &[AgentUpdate],
-        _ledger: &[LedgerTurn],
+        timeline: &mut Timeline,
+        ctx: &Ctx,
+        updates: &[AgentUpdate],
+        ledger: &[LedgerTurn],
     ) -> Vec<StoreBlob> {
-        todo!()
+        Replay::new(self, timeline, ctx, ledger).run(updates)
     }
 
     /// Whether the agent works on a goal: its turn does not end because it is quiet (section 7.11).
@@ -203,9 +212,9 @@ pub struct LedgerTurn {
     pub user_hash: Option<String>,
     /// The agent's own id of the turn.
     pub agent_turn: Option<String>,
-    /// The id of the first item that the agent made.
+    /// The id of the first item that the agent made: `anchor`.
     pub anchor: Option<String>,
-    /// The messages that joined the turn, in order.
+    /// The messages that joined the turn, in order. The item of the first is `<turn>:steer:1`.
     pub steers: Vec<LedgerSteer>,
     /// A question of the turn was answered, so the history may hold the agent's echo of the answer.
     pub answered: bool,
@@ -227,20 +236,6 @@ pub struct LedgerEnd {
     pub reason: EndReason,
     pub error: Option<TurnError>,
     pub at: Ms,
-}
-
-/// Merges a history that was read again into the timeline of a loaded session (section 7.10). Items
-/// are found by their id, turns keep theirs. `full`: the history was read from its start, so an item
-/// that it lacks is gone. True when it brought an item that the timeline did not have, which means
-/// that somebody else was active in the session.
-#[allow(clippy::todo)]
-pub fn merge_replay(
-    _timeline: &mut Timeline,
-    _replay: Timeline,
-    _profile: &AgentProfile,
-    _full: bool,
-) -> bool {
-    todo!()
 }
 
 /// The update is new work and no turn is active.

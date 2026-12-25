@@ -1,0 +1,58 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aaa0-e595-7961-aa05-f58669c03ba9",
+"person": [
+{"after":5,"does":"send","text":"mock:shell","call":2},
+{"after":19,"does":"send","text":"mock:long-shell for i in 1 2 3; do echo tick $i; sleep 1; done","call":3},
+{"after":34,"does":"send","text":"mock:plan","call":4},
+{"after":52,"does":"send","text":"mock:patch","call":5},
+{"after":65,"does":"load","call":6},
+{"after":95,"does":"close","call":10},
+{"after":96,"does":"load","call":11},
+{"after":115,"does":"load","call":12,"cursor":true}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"],"elsewhere":false},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":19,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0007","files":[],"steps":1},
+{"id":"t2","origin":"user","state":"completed","startedAt":19,"endedAt":34,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000c","files":[],"steps":1},
+{"id":"t3","origin":"user","state":"completed","startedAt":34,"endedAt":52,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000n","files":[]},
+{"id":"t4","origin":"user","state":"completed","startedAt":52,"endedAt":65,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000s","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:shell","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:shell"}]}},
+{"id":"exec-56335740-c0e6-458a-b37b-cefd672e2e36","turnId":"t1","status":"done","createdAt":9,"title":"List files","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"read","name":"exec_command","exitCode":0,"startedAt":9,"endedAt":10,"locations":[],"output":{"bytes":31,"tail":"hello-from-shell\nREADME.md\nsrc\n","truncated":false}}},
+{"id":"msg_mock_0007","turnId":"t1","status":"done","createdAt":13,"title":"Codex","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":19,"title":"You","text":"mock:long-shell for i in 1 2 3; do echo tick $i; sleep 1; done","textBytes":62,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:long-shell for i in 1 2 3; do echo tick $i; sleep 1; done"}]}},
+{"id":"exec-eb9dc1bc-235e-4613-a962-f1fc0fa3efb7","turnId":"t2","status":"done","createdAt":22,"title":"for i in 1 2 3; do echo tick $i; sleep 1; done","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","name":"exec_command","command":"for i in 1 2 3; do echo tick $i; sleep 1; done","cwd":"/work/project","exitCode":0,"background":false,"startedAt":22,"endedAt":25,"locations":[],"output":{"bytes":21,"tail":"tick 1\ntick 2\ntick 3\n","truncated":false}}},
+{"id":"msg_mock_000c","turnId":"t2","status":"done","createdAt":28,"title":"Codex","text":"Long command done.","textBytes":18,"truncated":false,"kind":"assistant"},
+{"id":"t3:user","turnId":"t3","status":"done","createdAt":34,"title":"You","text":"mock:plan","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:plan"}]}},
+{"id":"t3:plan:codex-structured-plan","turnId":"t3","status":"done","createdAt":37,"title":"Plan","text":"[x] Read the code\n[x] Change the code","textBytes":37,"truncated":false,"kind":"plan","plan":{"entries":[{"text":"Read the code","status":"completed"},{"text":"Change the code","status":"completed"}]}},
+{"id":"msg_mock_000n","turnId":"t3","status":"done","createdAt":46,"title":"Codex","text":"Plan complete.","textBytes":14,"truncated":false,"kind":"assistant"},
+{"id":"t4:user","turnId":"t4","status":"done","createdAt":52,"title":"You","text":"mock:patch","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch"}]}},
+{"id":"exec-1fb20c2c-459a-4a9e-b0a5-e96a80845eeb","turnId":"t4","status":"done","createdAt":55,"title":"Editing files","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","startedAt":55,"endedAt":56,"locations":[{"path":"/work/project/src/greet.txt"}],"files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}]}},
+{"id":"msg_mock_000s","turnId":"t4","status":"done","createdAt":59,"title":"Codex","text":"Patched the file.","textBytes":17,"truncated":false,"kind":"assistant"}
+],
+"patches": [
+{"item":"exec-1fb20c2c-459a-4a9e-b0a5-e96a80845eeb","path":"src/greet.txt","lineNumbers":false,"patch":"--- a/src/greet.txt\n+++ b/src/greet.txt\n@@ -1,2 +1,2 @@\n-hello world\n+hello mock\n second line\n"}
+],
+"afterRestart": [
+{"missing":"t3:plan:codex-structured-plan","title":"Plan","text":"[x] Read the code\n[x] Change the code"}
+]
+}, {
+"id": "01a2aaa0-f9ec-7720-b71a-b116a7c7a7d2",
+"person": [
+{"after":86,"does":"load","call":8}
+],
+"shown": {"title":"Mock title","usage":null,"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"],"elsewhere":false},
+"turns": [
+{"id":"h_e8682e845a68283a","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_mock_0007","files":[],"steps":1}
+],
+"items": [
+{"id":"h_e8682e845a68283a:user","turnId":"h_e8682e845a68283a","status":"done","createdAt":1798159001356,"title":"You","text":"mock:shell","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:shell"}]}},
+{"id":"exec-56335740-c0e6-458a-b37b-cefd672e2e36","turnId":"h_e8682e845a68283a","status":"done","createdAt":null,"title":"List files","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"read","name":"exec_command","exitCode":0,"startedAt":null,"endedAt":null,"locations":[],"output":{"bytes":31,"tail":"hello-from-shell\nREADME.md\nsrc\n","truncated":false}}},
+{"id":"msg_mock_0007","turnId":"h_e8682e845a68283a","status":"done","createdAt":null,"title":"Codex","text":"The command finished.","textBytes":21,"truncated":false,"kind":"assistant"}
+],
+"patches": []
+}]
+}
