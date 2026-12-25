@@ -4,7 +4,7 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri},
     Json, Router,
 };
-use tokio::{net::TcpSocket, time::Instant};
+use tokio::time::Instant;
 
 fn service(server: &Server, path: &str) -> Access {
     (server.url(path), "secret".to_string(), true)
@@ -107,9 +107,8 @@ async fn a_service_that_does_not_answer_is_given_up() {
 
 #[tokio::test]
 async fn a_service_that_cannot_be_reached_is_an_error() {
-    let nobody_listens = TcpSocket::new_v4().unwrap();
-    nobody_listens.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let url = format!("http://{}", nobody_listens.local_addr().unwrap());
+    // Nobody listens there. A port that is only reserved would not do: macOS lets the caller wait.
+    let url = "http://127.0.0.1:1".to_string();
     let access = (url, "secret".to_string(), true);
     let error = ask(access, b"sound".to_vec(), None, None, None).await;
     let error = error.unwrap_err();
