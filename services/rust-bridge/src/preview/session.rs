@@ -183,19 +183,8 @@ impl BrowserPreviewService {
     pub(crate) async fn discover_targets(&self) -> BrowserPreviewDiscoveryResponse {
         let candidate_ports =
             discover_loopback_listening_ports(&[self.bridge_port, self.preview_port]).await;
-        let http = self.http.clone();
         let mut suggestions = stream::iter(candidate_ports)
-            .map(|port| {
-                let http = http.clone();
-                async move {
-                    let target_url = loopback_http_url(&http, port).await?;
-                    Some(BrowserPreviewDiscoverySuggestion {
-                        target_url,
-                        port,
-                        label: browser_preview_label_for_port(port),
-                    })
-                }
-            })
+            .map(|port| suggestion(&self.http, port))
             .buffer_unordered(24)
             .filter_map(std::future::ready)
             .collect::<Vec<_>>()
@@ -227,6 +216,16 @@ impl BrowserPreviewService {
             last_accessed_at: entry.last_accessed_at.clone(),
         }
     }
+}
+
+/// What answers on this port of the computer, if it is a web server.
+async fn suggestion(http: &HttpClient, port: u16) -> Option<BrowserPreviewDiscoverySuggestion> {
+    let target_url = loopback_http_url(http, port).await?;
+    Some(BrowserPreviewDiscoverySuggestion {
+        target_url,
+        port,
+        label: browser_preview_label_for_port(port),
+    })
 }
 
 /// Whoever knows the id and the token of a session sees what the preview shows.
