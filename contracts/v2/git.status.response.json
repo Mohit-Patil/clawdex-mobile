@@ -7,6 +7,7 @@
     "id": 38,
     "result": {
       "cwd": "/home/dev/app",
+      "topLevel": "/home/dev/app",
       "branch": "main",
       "detached": false,
       "upstream": "origin/main",

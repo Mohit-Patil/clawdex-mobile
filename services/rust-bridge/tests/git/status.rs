@@ -39,6 +39,7 @@ async fn names_the_branch_and_every_change() {
         serde_json::to_value(place.status().await).unwrap(),
         json!({
             "cwd": place.root.join("app"),
+            "topLevel": place.root.join("app"),
             "branch": "main",
             "detached": false,
             "upstream": "origin/main",
@@ -117,6 +118,7 @@ async fn a_subfolder_gets_the_status_of_the_whole_repository() {
     place.write("src/b.txt", "x\n");
     let status = git::status(&place.rules(), "app/src").await.unwrap();
     assert_eq!(Path::new(&status.cwd), place.app("src"));
+    assert_eq!(Path::new(&status.top_level), place.root.join("app"));
     let paths: Vec<_> = status.files.iter().map(|file| &file.path).collect();
     assert_eq!(paths, ["a.txt", "src/b.txt"]);
 }

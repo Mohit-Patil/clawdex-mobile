@@ -29,6 +29,8 @@ pub struct GitFileParams {
 #[serde(rename_all = "camelCase")]
 pub struct GitStatus {
     pub cwd: String,
+    /// The folder of the repository, from which `files` are named.
+    pub top_level: String,
     /// The start of the commit's hash when no branch is checked out.
     pub branch: String,
     /// No branch is checked out.

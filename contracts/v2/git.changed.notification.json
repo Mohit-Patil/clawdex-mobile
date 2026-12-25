@@ -9,6 +9,7 @@
       "cwd": "/home/dev/app",
       "status": {
         "cwd": "/home/dev/app",
+        "topLevel": "/home/dev/app",
         "branch": "main",
         "detached": false,
         "upstream": "origin/main",

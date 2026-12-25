@@ -362,6 +362,7 @@ mod tests {
         };
         let expected = json!({
             "cwd": place.cwd(),
+            "topLevel": place.cwd(),
             "branch": "main",
             "detached": false,
             "upstream": "origin/main",

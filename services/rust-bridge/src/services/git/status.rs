@@ -33,6 +33,7 @@ impl Git {
         let files = first_items(rows.map(|row| row.file(&lines)));
         Ok(GitStatus {
             cwd: self.cwd.clone(),
+            top_level: self.folder.to_string_lossy().into_owned(),
             detached: listing.branch.is_none(),
             clean: listing.rows.is_empty(),
             ahead: listing.ahead,

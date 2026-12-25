@@ -30,7 +30,11 @@
         "unstaged": 1,
         "untracked": 0
       },
-      "truncated": false
+      "truncated": false,
+      "detached": false,
+      "upstream": "origin/main",
+      "hasRemote": true,
+      "topLevel": "/home/dev/app"
     }
   }
 }
