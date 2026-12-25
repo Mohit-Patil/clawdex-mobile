@@ -103,7 +103,7 @@ struct SessionRowActions: ViewModifier {
                 Button("Delete", role: .destructive) { finish { await store.deleteSession(row.ref.session) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(HomeRules.deletes(on: store.computer.name))
+                Text(HomeRules.deletes(on: store.computer.name, unsent: model.outbox.waiting(for: row.ref).count))
             }
     }
 

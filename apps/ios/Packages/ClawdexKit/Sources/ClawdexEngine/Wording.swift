@@ -12,6 +12,15 @@ public enum Wording {
         count == 1 ? "A message that waited to be sent is gone with it." : "\(count) messages that waited to be sent are gone with it."
     }
 
+    /// In the question before a session is deleted. Nil when no message of it waits on this phone.
+    static func unsentGoes(_ count: Int) -> String? {
+        switch count {
+        case 0: nil
+        case 1: "A message that was not sent is deleted with it."
+        default: "\(count) messages that were not sent are deleted with it."
+        }
+    }
+
     public static let backOnline = "Back online"
     public static let pairingKeyNotSaved = "This phone could not save the pairing key. Try again."
     public static let cameraIsOff = "Camera access is off. Allow it in Settings."

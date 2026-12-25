@@ -56,9 +56,7 @@ extension AppModel {
         var files: [ChangedFile] = []
         switch scope {
         case .run(let id):
-            files = (feed.state.turns.first { $0.id == id }?.files ?? []).map {
-                ChangedFile(path: $0.path, oldPath: $0.oldPath, change: $0.change, additions: $0.additions, deletions: $0.deletions)
-            }
+            files = runFiles(id, in: feed) ?? []
             store.branch = feed.git?.branch
         case .uncommitted:
             do {
@@ -91,6 +89,23 @@ extension AppModel {
         for path in shown {
             guard let file = store.files.first(where: { $0.id == path })?.file, let read = try? await content(of: file, in: store) else { continue }
             show(read, of: path, in: store)
+        }
+    }
+
+    /// The files a run has changed so far. Nil when the phone does not hold the run.
+    private func runFiles(_ id: TurnID, in feed: SessionFeed) -> [ChangedFile]? {
+        feed.state.turns.first { $0.id == id }?.files.map {
+            ChangedFile(path: $0.path, oldPath: $0.oldPath, change: $0.change, additions: $0.additions, deletions: $0.deletions)
+        }
+    }
+
+    /// A computer's sessions changed. Rule: a run's list of the session whose Changes are on screen is read again when the
+    /// feed holds other files than it shows. The uncommitted list follows Git's news (`ChangesStore.follow`).
+    func followRun(on computer: ComputerStore) {
+        guard case .changes(let ref, _, _)? = router.changes, ref.computer == computer.id, let feed = computer.feeds[ref.session] else { return }
+        for store in changesStores.values where store.ref == ref && store.load == .loaded {
+            guard case .run(let id) = store.scope, let files = runFiles(id, in: feed), files != store.files.map(\.file) else { continue }
+            Task { await readList(of: store) }
         }
     }
 

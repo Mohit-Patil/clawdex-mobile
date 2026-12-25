@@ -187,4 +187,21 @@ import Testing
         await store.follow(news)
         #expect(reads() == 2 && store.files.map(\.file.additions) == [9])
     }
+
+    @Test func aRunsListFollowsItsFeed() async {
+        func edit(_ id: ItemID) -> Item { Item(id: id, turnID: "t1", status: .done, content: .tool(ToolCall(kind: .edit, files: [FileChange(path: "a", additions: 1)]))) }
+        feed.load = .live
+        feed.state.turns = [Turn(id: "t1", state: .running, files: [FileChange(path: "a", additions: 1)])]
+        feed.state.items = [edit("i1")]
+        for id: ItemID in ["i1", "i2"] { feed.patches[SessionFeed.patchKey(id, "a")] = FileDiff(text: "@@ -1 +1 @@\n+\(id)\n") }
+        let run = bench.model.changes(bench.ref, scope: .run("t1"))
+        bench.model.router.showChanges(bench.ref, scope: .run("t1"))
+        await run.reload()
+        await run.loadFile("a")
+        bench.store.apply(.feed("codex:s1", [.item(edit("i2")), .turn(Turn(id: "t1", state: .running, files: [FileChange(path: "a", additions: 2), FileChange(path: "b", additions: 1)]))]))
+        await settle()
+        #expect(run.files.map(\.id) == ["a", "b"] && run.files.map(\.file.additions) == [2, 1])
+        guard case .loaded(let hunks)? = run.files.first?.body else { Issue.record("not loaded"); return }
+        #expect(hunks.flatMap(\.lines).map(\.text) == ["i1", "i2"]) // what is open grows too
+    }
 }

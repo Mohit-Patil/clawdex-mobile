@@ -147,6 +147,7 @@ extension AppModel {
             if !store.computer.isSample { Task { await askAboutNotificationsIfDue() } }
         } catch {
             let error = error as? BridgeError ?? BridgeError(.other)
+            if error.code == .notFound, entry.create == nil, isDeleted(entry.session, on: store) { forgetMessages(of: [entry.session], on: store.id) }
             let agent = entry.create?.agent ?? store.session(entry.session)?.agentID
             let next = Outbox.afterFailure(error, agent: agent.flatMap(store.agent)?.name ?? "The agent", computer: store.computer.name)
             edit(entry.id) {
@@ -248,6 +249,19 @@ extension AppModel {
         edit(id) { $0.state = .failed(copy) }
         outbox.renew(id, as: env.newID(), now: env.now())
         return nil
+    }
+
+    /// Sessions were deleted: what still waited for them can never be sent and has no thread to show it.
+    func forgetMessages(of sessions: [SessionID], on computer: ComputerID) {
+        let gone = outbox.entries.filter { $0.computer == computer && sessions.contains($0.session) }
+        guard !gone.isEmpty else { return }
+        gone.forEach(drop)
+        outboxChanged()
+    }
+
+    /// Whether "not found" for a message means that its session was deleted (`IndexRules.isGone`).
+    private func isDeleted(_ session: SessionID, on store: ComputerStore) -> Bool {
+        store.session(session).map { IndexRules.isGone($0, agents: store.agents) } ?? store.agents.allSatisfy(\.isListed)
     }
 
     func drop(_ entry: OutboxEntry) {

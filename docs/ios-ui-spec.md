@@ -380,7 +380,7 @@ The context line is made by `HomeSections.context` (first match wins): "1 messag
 
 "Mark as seen" makes a Done or Failed row quiet without opening it. The filter menu has "Mark all as seen" for every such row. Neither asks.
 
-Delete asks: "Delete this session?" / "It is deleted on <computer> too. This cannot be undone." / Delete (destructive), Cancel.
+Delete asks: "Delete this session?" / "It is deleted on <computer> too. This cannot be undone." / Delete (destructive), Cancel. When messages of the session still wait on this phone or failed, "A message that was not sent is deleted with it." (or "2 messages that were not sent are deleted with it.") stands before the last sentence.
 
 ### 5.8 Timeline rows (`TimelineRowView`, data `TimelineRow`)
 

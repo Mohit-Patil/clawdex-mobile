@@ -311,7 +311,7 @@ private struct ThreadMenu: View {
             Button("Delete", role: .destructive) { Task { await delete() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It is deleted on \(store?.computer.name ?? "the computer") too. This cannot be undone.")
+            Text(HomeRules.deletes(on: store?.computer.name ?? "the computer", unsent: model.outbox.waiting(for: feed.ref).count))
         }
     }
 

@@ -36,8 +36,10 @@ public enum HomeRules {
         return Wording.age(of: date, now: now, calendar: calendar)
     }
 
-    /// The question before a session is deleted.
-    public static func deletes(on computer: String) -> String { "It is deleted on \(computer) too. This cannot be undone." }
+    /// The question before a session is deleted. `unsent`: its messages that are still in the phone's outbox.
+    public static func deletes(on computer: String, unsent: Int = 0) -> String {
+        ["It is deleted on \(computer) too.", Wording.unsentGoes(unsent), "This cannot be undone."].compactMap { $0 }.joined(separator: " ")
+    }
 
     /// The rows of the Archived list: without a status, each with its computer's name.
     public static func archived(_ rows: [ArchivedRow], agent find: (ArchivedRow) -> Agent?) -> [HomeRow] {

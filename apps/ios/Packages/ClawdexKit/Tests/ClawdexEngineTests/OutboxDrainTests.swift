@@ -257,4 +257,36 @@ import Testing
         bench.store.link = .idle
         #expect(await bench.model.deleteQueued("qm2", in: bench.ref) != nil)
     }
+
+    /// Deleted here, reported as removed, gone at the next handshake, and unknown when it is opened or a message goes out.
+    @Test(arguments: 0..<5) func theMessagesOfADeletedSessionGoWithIt(way: Int) async throws {
+        let bench = Bench(), link = online(bench), file = Storage.outboxFile("f1")
+        try await bench.files.write(Data([1]), to: file)
+        var failed = bench.entry("m1")
+        failed.state = way == 4 ? .waiting : .failed(FailureCopy(text: "No", action: .retry))
+        failed.attachments = [OutboxAttachment(id: "f1", kind: .file, name: "a", bytes: 1, upload: "u1")]
+        bench.model.outbox.entries = [failed, bench.entry("m2", at: 1), bench.entry("m3", session: "codex:s2", at: 2)]
+        bench.model.outbox.entries[2].state = .failed(FailureCopy(text: "No", action: .retry))
+        link.on(DeleteSession.self) { _ in NoReply() }
+        link.fail("OpenSession", with: BridgeError(.notFound))
+        link.fail("SendMessage", with: BridgeError(.notFound))
+        switch way {
+        case 0: #expect(await bench.store.deleteSession("codex:s1") == nil)
+        case 1: bench.store.apply(.sessions(changed: [], removed: ["codex:s1"], cursor: Cursor(["index": "8"])))
+        case 2:
+            bench.links.setHello(Hello(bridge: BridgeInfo(bridgeID: "b1", instanceID: "inst1", version: "6.0.0"), agents: bench.store.agents, replacesIndex: false, removed: ["codex:s1"]))
+            bench.store.handle(.start)
+        case 3: await bench.model.feed(bench.ref)?.appear()
+        default: bench.model.drain()
+        }
+        await settle()
+        #expect(bench.model.outbox.entries.map(\.id) == ["m3"])
+        #expect(try await bench.files.read(file) == nil)
+    }
+
+    @Test func theQuestionBeforeDeletingNamesUnsentMessages() {
+        #expect(HomeRules.deletes(on: "studio-mac") == "It is deleted on studio-mac too. This cannot be undone.")
+        #expect(HomeRules.deletes(on: "studio-mac", unsent: 1) == "It is deleted on studio-mac too. A message that was not sent is deleted with it. This cannot be undone.")
+        #expect(Wording.unsentGoes(2) == "2 messages that were not sent are deleted with it.")
+    }
 }

@@ -213,7 +213,10 @@ extension SessionFeed {
         // Events up to the answer's own position are in the answer already; what comes after them continues it.
         let covered = early.lastIndex { if case .position(let cursor) = $0 { cursor == opening.cursor } else { false } }
         let rest = Array(early.dropFirst(covered.map { $0 + 1 } ?? 0))
-        if !rest.isEmpty { apply(rest) }
+        if !rest.isEmpty {
+            apply(rest)
+            computer.onChange()
+        }
         if isOnScreen { Task { await markSeen() } }
     }
 
@@ -223,7 +226,10 @@ extension SessionFeed {
         let copy = Wording.failure(error, agent: computer.agent(summary.agentID)?.name ?? "The agent", computer: computer.computer.name)
         switch error.code {
         case .notFound, .sessionGone:
-            if IndexRules.isGone(summary, agents: computer.agents) { load = .gone } else { lifeWork.waitsForList = true }
+            guard IndexRules.isGone(summary, agents: computer.agents) else { return lifeWork.waitsForList = true }
+            load = .gone
+            // After "session gone" the row and its history stay, and with them the messages.
+            if error.code == .notFound { computer.linkWork.onDeleted([ref.session]) }
         default:
             guard holdsContent else {
                 load = .failed(copy)

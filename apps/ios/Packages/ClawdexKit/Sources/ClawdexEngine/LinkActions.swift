@@ -83,6 +83,7 @@ extension ComputerStore {
         sessions.removeAll { $0.id == session }
         unconfirmed.remove(session)
         feeds[session]?.load = .gone
+        linkWork.onDeleted([session])
         let file = Storage.feed(SessionRef(computer: id, session: session))
         afterFiling { try? await $0.remove(file) }
         onChange()

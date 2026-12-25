@@ -261,7 +261,9 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
             self.refreshHome()
             self.settle(store)
             self.drain()
+            self.followRun(on: store)
         }
+        store.linkWork.onDeleted = { [weak self] in self?.forgetMessages(of: $0, on: computer.id) }
         store.onHello = { [weak self, weak store] hello in
             guard let self, let store else { return }
             self.afterHandshake(store, hello)

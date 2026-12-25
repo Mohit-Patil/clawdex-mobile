@@ -15,6 +15,8 @@ struct LinkWork {
     var filing: Task<Void, Never>?
     /// The computer was removed: nothing of it is saved any more.
     var isRemoved = false
+    /// Sessions that no longer exist on the computer, deleted here or elsewhere (`AppModel.forgetMessages`). Set by `AppModel.makeStore`.
+    var onDeleted: @MainActor ([SessionID]) -> Void = { _ in }
 }
 
 /// What a computer's store does with its connection: carrying out the machine's effects and applying what the link delivers.
@@ -64,6 +66,7 @@ extension ComputerStore {
             sessions = IndexRules.sorted(sessions.filter { !replaced.contains($0.id) } + changed)
             unconfirmed.subtract(replaced)
             indexCursor = cursor
+            linkWork.onDeleted(removed)
         case .agents(let list):
             agents = list
             (sessions, unconfirmed) = IndexRules.settle(sessions, unconfirmed: unconfirmed, agents: list)
@@ -207,6 +210,7 @@ extension ComputerStore {
         bridge = hello.bridge
         agents = hello.agents
         (sessions, unconfirmed) = IndexRules.merge(hello, into: sessions, unconfirmed: unconfirmed)
+        linkWork.onDeleted(hello.removed)
         showPages(after: hello)
         let open = Set(hello.openRequests.map(\.id))
         let closed = openRequests.filter { $0.state == .open && !open.contains($0.id) }.map(\.id)
