@@ -9,7 +9,7 @@
 import { readdirSync, readFileSync } from 'fs';
 import path from 'path';
 import { createElement } from 'react';
-import { AppState } from 'react-native';
+import { AppState, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import renderer, { act, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 
@@ -32,6 +32,7 @@ jest.mock('@expo/vector-icons', () => {
   return { Ionicons: ({ name }: { name: string }) => create(Text, null, `<${name}>`) };
 });
 
+const THEME = createAppTheme('dark');
 const SEND = '<arrow-up>';
 const STOP = '<square>';
 
@@ -124,6 +125,8 @@ class Bridge {
   readonly calls = new Map<string, { params: Json; answer?: (frame: Json) => void }>();
   /** Every notification with an event id. */
   readonly sent: Json[] = [];
+  /** The errors that the person got for an answer. */
+  readonly refusals: string[] = [];
   /** The `requested` frames that still wait for the person. */
   open: Json[] = [];
   queue: Json = { items: [], lastError: null };
@@ -335,7 +338,7 @@ class Phone {
       frame: { x: 0, y: 0, width: 390, height: 844 },
       insets: { top: 0, left: 0, right: 0, bottom: 0 },
     };
-    const themed = createElement(AppThemeProvider, { theme: createAppTheme('dark'), children: main });
+    const themed = createElement(AppThemeProvider, { theme: THEME, children: main });
     await act(async () => {
       this.tree = renderer.create(createElement(SafeAreaProvider, { initialMetrics, children: themed }));
     });
@@ -360,6 +363,12 @@ class Phone {
 
   words(): string {
     return words(this.texts().join(' '));
+  }
+
+  /** The texts in the colour of an error. */
+  redTexts(): string[] {
+    const isRed = ({ props }: Json) => StyleSheet.flatten<Json>(props.style)?.color === THEME.colors.error;
+    return (this.tree?.root as Element).findAll(isRed).flatMap((element) => this.texts(element));
   }
 
   /** Taps the button with this label that is on top, or the one that belongs to another text. */
@@ -442,6 +451,9 @@ function expectTrueScreen() {
   if (bridge.read().turns.at(-1)?.status !== 'failed') {
     expect(texts).not.toContain('Turn failed');
   }
+  // The app says in red what went wrong, and two of its buttons are red.
+  const known = ['Deny', 'Cancel', ...bridge.refusals];
+  expect(phone.redTexts().filter((text) => !known.some((part) => text.includes(part)))).toEqual([]);
 
   const approval = bridge.waiting('approval').at(-1);
   expect(texts.includes('Approval requested')).toBe(Boolean(approval));
@@ -612,14 +624,17 @@ async function play(steps: Json[], pause = POLL_MS) {
       expect(frame.result).toEqual(bridge.waiting('approval').reverse());
     }
     const before = { state: bridge.state(), texts: phone.texts() };
-    let isForApp = true;
+    let isRefusal = false;
     await act(async () => {
       if (kind === 'notification') {
         bridge.send(frame);
       } else {
-        isForApp = bridge.answer(partner?.method, frame);
+        isRefusal = bridge.answer(partner?.method, frame) && kind === 'error';
       }
     });
+    if (isRefusal) {
+      bridge.refusals.push(frame.error.message);
+    }
     await phone.wait(pause ? BLINK_MS : FRAME_MS);
 
     // The end of one request and the next one belong together. Between them the app shows no request.
@@ -630,7 +645,7 @@ async function play(steps: Json[], pause = POLL_MS) {
       if (kind === 'notification' && !NOTICES[method] && bridge.state() === before.state) {
         expect(phone.texts()).toEqual(before.texts);
       }
-      if (frame.error && isForApp) {
+      if (isRefusal) {
         expectWords(frame.error.message);
       }
       expectTrueScreen();
