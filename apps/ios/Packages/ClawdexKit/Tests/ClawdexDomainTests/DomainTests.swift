@@ -95,7 +95,10 @@ struct ModelRuleTests {
     @Test func generatedFilesAndMonograms() {
         #expect(ChangedFile(path: "web/package-lock.json").isGenerated)
         #expect(!ChangedFile(path: "src/lock.ts").isGenerated)
-        #expect(Agent(id: "x", name: "OpenCode").monogram == "Op")
+        #expect(Agent(id: "x", name: "OpenCode").badge.monogram == "Op")
+        #expect(Agent(id: "x", name: "OpenCode").badge.mark == nil)
+        #expect(Agent(id: "x", name: "Cursor", iconKey: "cursor").badge.mark == "cursor")
+        #expect(Agent(id: "x", name: "42").badge.monogram == "?")
         #expect(Project.name(ofPath: "/Users/dev/code/atlas-api/") == "atlas-api")
         #expect(PairingOffer(url: URL(string: "http://h:1")!, token: "abcd4f2a", source: .qr).tokenEnding == "4f2a")
     }

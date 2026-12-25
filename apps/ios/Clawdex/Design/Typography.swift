@@ -64,8 +64,5 @@ extension View {
 
 extension EnvironmentValues {
     /// True at the accessibility text sizes, where rows and cards change shape (UI spec 4 Accessibility).
-    var isLargeText: Bool {
-        // The Linux stub types this value as Any; on Apple's SDK it is a plain DynamicTypeSize.
-        (dynamicTypeSize as? DynamicTypeSize)?.isAccessibilitySize ?? false
-    }
+    var isLargeText: Bool { dynamicTypeSize.isAccessibilitySize }
 }

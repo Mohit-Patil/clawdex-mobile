@@ -67,12 +67,28 @@ public struct AgentQuota: Hashable, Sendable, Codable, Identifiable {
     }
 }
 
+/// What stands for an agent on a tile: a bundled one-colour mark, or two letters when the app has no mark for it.
+public struct AgentBadge: Sendable, Equatable {
+    /// The marks in the app's `Assets.xcassets/Agents`. A hosted test checks that every picture is there.
+    public static let bundledMarks: Set<String> = ["codex", "opencode", "claude", "cursor"]
+    /// The name of the picture. Nil: draw the letters.
+    public var mark: String?
+    public var monogram: String
+
+    /// Rule: the letters are the first two letters of the name, first upper case, second lower case.
+    public init(iconKey: String, name: String) {
+        mark = Self.bundledMarks.contains(iconKey) ? iconKey : nil
+        let letters = name.filter(\.isLetter).prefix(2)
+        monogram = letters.first.map { String($0).uppercased() + letters.dropFirst().lowercased() } ?? "?"
+    }
+}
+
 /// A coding agent on a computer: its state, version, account and sign-in methods.
 public struct Agent: Sendable, Codable, Equatable, Identifiable {
     public var id: AgentID
     /// Used in every sentence that names the agent.
     public var name: String
-    /// `codex`, `opencode`, `claude` or `generic`: which bundled mark the tile shows. Anything else shows the monogram.
+    /// Which mark the tile shows (`AgentBadge.bundledMarks`). Any other word, such as `generic`, shows two letters.
     public var iconKey: String
     public var state: AgentState
     /// Present when the agent cannot be used now.
@@ -120,10 +136,5 @@ public struct Agent: Sendable, Codable, Equatable, Identifiable {
     /// Offered in New session. Rule: `ready`, `stopped` or `starting`.
     public var isUsable: Bool { state == .ready || state == .stopped || state == .starting }
 
-    /// Two letters for the tile when no mark is bundled. Rule: first two letters of the name, first upper case, second lower case.
-    public var monogram: String {
-        let letters = name.filter(\.isLetter).prefix(2)
-        guard let first = letters.first else { return "?" }
-        return String(first).uppercased() + letters.dropFirst().lowercased()
-    }
+    public var badge: AgentBadge { AgentBadge(iconKey: iconKey, name: name) }
 }

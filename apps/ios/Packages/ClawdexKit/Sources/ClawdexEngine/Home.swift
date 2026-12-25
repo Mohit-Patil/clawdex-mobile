@@ -84,7 +84,7 @@ public struct HomeRow: Identifiable, Equatable, Sendable {
     public var title: String
     public var agentID: AgentID
     public var agentName: String
-    public var monogram: String
+    public var badge: AgentBadge
     public var project: String
     /// The line under the title, already worded.
     public var context: String
@@ -142,7 +142,7 @@ public enum HomeSections {
                 let agent = agents[summary.agentID]
                 rows.append(HomeRow(
                     ref: SessionRef(computer: source.computer.id, session: summary.id), title: summary.displayTitle, agentID: summary.agentID,
-                    agentName: agent?.name ?? summary.agentID.rawValue, monogram: agent?.monogram ?? "?", project: summary.projectName,
+                    agentName: agent?.name ?? summary.agentID.rawValue, badge: agent?.badge ?? AgentBadge(iconKey: summary.agentID.rawValue, name: summary.agentID.rawValue), project: summary.projectName,
                     context: context.text, contextIsCode: context.isCode, slot: slot, computerName: sources.count > 1 ? source.computer.name : nil,
                     isStale: !source.isOnline, isEmphasised: slot.needsPerson || slot == .done || slot == .failed || slot == .queued,
                     isPinned: source.pinned.contains(summary.id), canDelete: agent?.canDelete ?? false, lastActivityAt: summary.lastActivityAt, sortDate: summary.phaseSince ?? summary.lastActivityAt))

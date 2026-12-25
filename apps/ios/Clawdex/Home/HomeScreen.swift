@@ -43,7 +43,7 @@ struct SessionRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.x12) {
-            AgentTile(agentID: row.agentID, monogram: row.monogram, stale: row.isStale)
+            AgentTile(badge: row.badge, stale: row.isStale)
             VStack(alignment: .leading, spacing: Space.x2) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.x10) {
                     Text(row.title).font(row.isEmphasised ? CxFont.rowStrong : CxFont.row).foregroundStyle(cx.textPrimary).lineLimit(largeText ? 2 : 1)

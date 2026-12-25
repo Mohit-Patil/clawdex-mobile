@@ -2,6 +2,9 @@
 import ClawdexKit
 import SwiftUI
 import Testing
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Hosted tests: they run inside the app on a simulator. On Linux they are type-checked only.
 @MainActor struct AppTests {
@@ -14,4 +17,11 @@ import Testing
         let cx = Cx(palette: .resolve(dark: true))
         #expect(cx.textPrimary == Color(RGBA(0xF3F4F8)))
     }
+
+    #if canImport(UIKit)
+    @Test(arguments: AgentBadge.bundledMarks.sorted()) func everyBundledMarkHasATemplatePicture(mark: String) throws {
+        let picture = try #require(UIImage(named: "Agents/\(mark)"))
+        #expect(picture.renderingMode == .alwaysTemplate)
+    }
+    #endif
 }

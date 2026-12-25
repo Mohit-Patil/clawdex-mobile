@@ -3,10 +3,23 @@ import SwiftUI
 
 // Shared parts. Every screen builds from these, so a metric is written once. Sizes are points at the Large text size.
 
-/// The agent's tile: a bundled one-colour mark when the app has one for this agent id, else the two-letter monogram.
+/// An agent's mark in the current text colour, or its two letters.
+struct AgentMark: View {
+    let badge: AgentBadge
+    var side: CGFloat
+
+    var body: some View {
+        if let mark = badge.mark {
+            Image("Agents/\(mark)").resizable().scaledToFit().frame(width: side, height: side)
+        } else {
+            Text(badge.monogram).font(.system(size: side * 0.62, weight: .semibold, design: .monospaced))
+        }
+    }
+}
+
+/// The agent's tile in rows and headers.
 struct AgentTile: View {
-    let agentID: AgentID
-    let monogram: String
+    let badge: AgentBadge
     var side: CGFloat = 32
     var stale = false
     @ScaledMetric(relativeTo: .callout) private var scale: CGFloat = 1
@@ -17,7 +30,7 @@ struct AgentTile: View {
         RoundedRectangle(cornerRadius: Radius.tile(side: size), style: .continuous)
             .fill(cx.bgRaised)
             .frame(width: size, height: size)
-            .overlay { Text(monogram).font(.system(size: size * 0.36, weight: .semibold, design: .monospaced)).foregroundStyle(cx.textSecondary) }
+            .overlay { AgentMark(badge: badge, side: size * 0.58).foregroundStyle(cx.textSecondary) }
             .opacity(stale ? 0.5 : 1)
             .accessibilityHidden(true)
     }
