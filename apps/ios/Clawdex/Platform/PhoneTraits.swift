@@ -19,16 +19,18 @@ enum PhoneTraits {
         #if canImport(UIKit)
         let center = NotificationCenter.default
         center.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { note in
+            nonisolated(unsafe) let sender = note.object // it is called on the main thread
             MainActor.assumeIsolated {
-                guard let view = note.object as? UITextView, view.smartQuotesType != .no else { return }
+                guard let view = sender as? UITextView, view.smartQuotesType != .no else { return }
                 view.smartQuotesType = .no
                 view.smartDashesType = .no
                 view.reloadInputViews()
             }
         }
         center.addObserver(forName: UITextField.textDidBeginEditingNotification, object: nil, queue: .main) { note in
+            nonisolated(unsafe) let sender = note.object // it is called on the main thread
             MainActor.assumeIsolated {
-                guard let field = note.object as? UITextField, field.smartQuotesType != .no else { return }
+                guard let field = sender as? UITextField, field.smartQuotesType != .no else { return }
                 field.smartQuotesType = .no
                 field.smartDashesType = .no
                 field.reloadInputViews()
