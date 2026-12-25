@@ -164,6 +164,30 @@ fn a_crash_at_any_byte_costs_the_last_line_only() {
 }
 
 #[test]
+fn news_is_a_turn_that_ended_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let ledger = open(&folder, NOW);
+    let session = session(1);
+    assert_eq!(ledger.last_news(&session), None);
+    ledger.start(&session, &turn("t_1", "m_1"), None);
+    ledger.end(&session, &ended("t_1", "m_1"));
+    ledger.start(&session, &turn("t_2", "m_2"), None);
+    let stopped = Turn {
+        state: TurnState::Interrupted,
+        end_reason: Some(EndReason::Stopped),
+        ended_at: Some(NOW + 20),
+        ..turn("t_2", "m_2")
+    };
+    ledger.end(&session, &stopped);
+    assert_eq!(ledger.last_news(&session), Some(NOW + 9));
+
+    ledger.start(&session, &turn("t_3", "m_3"), None);
+    assert_eq!(ledger.last_news(&session), Some(NOW + 9));
+    let ledger = open(&folder, NOW + 30);
+    assert_eq!(ledger.last_news(&session), Some(NOW + 30));
+}
+
+#[test]
 fn a_repeated_id_is_found_whatever_the_clock_says() {
     let folder = tempfile::tempdir().unwrap();
     let ledger = open(&folder, NOW);

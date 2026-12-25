@@ -152,6 +152,16 @@ impl Ledger {
         })
     }
 
+    /// When a turn last ended by itself: it was done or it failed.
+    pub fn last_news(&self, session: &SessionId) -> Option<Ms> {
+        let known = self.known();
+        let turns = known.sessions.get(&file_of(session))?;
+        let ends = turns.iter().filter_map(|turn| turn.end.as_ref());
+        ends.filter(|end| end.state != TurnState::Interrupted)
+            .map(|end| end.at)
+            .max()
+    }
+
     /// Whether the bridge created the session or ran a turn in it.
     pub fn knows(&self, session: &SessionId) -> bool {
         self.known().sessions.contains_key(&file_of(session))

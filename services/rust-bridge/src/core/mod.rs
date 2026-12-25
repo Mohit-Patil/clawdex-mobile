@@ -7,4 +7,5 @@ pub mod hub;
 pub mod ledger;
 pub mod model;
 pub mod normalize;
+pub mod registry;
 pub mod timeline;

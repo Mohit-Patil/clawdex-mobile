@@ -147,7 +147,7 @@ fn missing(path: &Path, purpose: Purpose) -> CoreError {
 }
 
 /// The path with all links followed. It exists.
-fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
     let real = std::fs::canonicalize(path)?;
     // Windows answers `\\?\C:\work`, which Git and Node do not accept.
     #[cfg(windows)]

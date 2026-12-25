@@ -22,6 +22,18 @@ const COMMAND_TEXT_BYTES: usize = 256;
 /// The text blocks of all messages that wait.
 const QUEUE_BYTES: usize = 32_768;
 
+/// What a row shows as the title of a session: one line. Some agents give the whole first message.
+pub fn title(text: &str) -> String {
+    let mut title = one_line(cut::raw_start(text, 4 * LINE_BYTES));
+    shorten(&mut title, LINE_BYTES);
+    title
+}
+
+/// Without line breaks and other white space that a line has no room for.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn item(item: &mut Item) {
     shorten(&mut item.title, LINE_BYTES);
     match &mut item.body {

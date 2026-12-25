@@ -7,11 +7,14 @@
 mod answers;
 mod content;
 mod cut;
+mod facts;
 mod limits;
 #[cfg(test)]
 mod tests;
 
 pub use content::FilePatch;
+pub use facts::Facts;
+pub use limits::title;
 
 use super::{
     hub::{Change, ItemContent},
@@ -604,7 +607,7 @@ fn add_change(files: &mut Vec<FileChange>, edit: &FileChange) {
 }
 
 /// Length of `value` as JSON.
-fn json_len<T: Serialize>(value: &T) -> usize {
+pub(super) fn json_len<T: Serialize>(value: &T) -> usize {
     struct Count(usize);
     impl io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
