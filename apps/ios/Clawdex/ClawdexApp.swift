@@ -6,6 +6,11 @@ struct ClawdexApp: App {
     // One model for the life of the process. `-ClawdexDemo YES -ClawdexScene <name>` starts in a demo scene with nothing connected.
     @State private var model = ClawdexApp.makeModel()
     @Environment(\.scenePhase) private var phase
+    #if canImport(UIKit)
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    #endif
+
+    init() { PhoneTraits.keepTypedPunctuation() }
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +19,11 @@ struct ClawdexApp: App {
                 .cxTheme(model.settings.value.appearance)
                 .task { if model.launch == .loading { await model.start() } }
                 .task { await model.runDemoScript() }
+                .task {
+                    SessionOnScreen.current = { [model] in
+                        model.router.tab == .sessions && model.router.sheets.isEmpty ? model.router.selectedSession?.session : nil
+                    }
+                }
                 // A pairing link only fills the pairing card. Nothing connects until the person confirms.
                 .onOpenURL { url in model.open(url) }
                 .reviewPrompt(due: model.reviewDue) { model.reviewAsked() }
