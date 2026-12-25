@@ -2223,6 +2223,36 @@ async fn handle_client_message_forwards_allowlisted_methods_and_relays_result() 
 }
 
 #[tokio::test]
+async fn only_the_client_that_asked_sees_the_output_of_a_command() {
+    let mut state = build_test_state().await;
+    let folder = tempfile::tempdir().expect("folder");
+    Arc::get_mut(&mut state).expect("one owner").terminal = Arc::new(TerminalService::new(
+        folder.path().to_path_buf(),
+        HashSet::new(),
+        false,
+        false,
+    ));
+    let (client_id, mut rx) = add_test_client(&state.hub).await;
+    let (_other_id, mut other_rx) = add_test_client(&state.hub).await;
+
+    let request = json!({
+        "id": 1,
+        "method": "bridge/terminal/exec",
+        "params": { "command": "pwd" },
+    });
+    handle_client_message(client_id, request.to_string(), &state).await;
+
+    let completed = recv_client_json(&mut rx).await;
+    assert_eq!(completed["method"], "bridge/terminal/completed");
+    assert_eq!(completed["params"]["code"], 0);
+    let response = recv_client_json(&mut rx).await;
+    assert_eq!(response["result"], completed["params"]);
+    assert!(other_rx.try_recv().is_err());
+
+    shutdown_test_backend(&state.backend).await;
+}
+
+#[tokio::test]
 async fn handle_notification_qualifies_thread_ids_for_mobile_clients() {
     let hub = Arc::new(ClientHub::new());
     let bridge = build_test_bridge(hub.clone()).await;

@@ -1,34 +1,157 @@
+//! Runs a command that a person typed in an app (docs/bridge-protocol.md, section 8.9).
+
+use super::{
+    legacy,
+    program::{self, Ended, Keep},
+    text::{last_parts, written, ROOM},
+};
+use crate::{
+    core::{
+        error::{CoreError, Result},
+        model::{ErrorCode, ExecParams, ExecResult},
+    },
+    paths::{contains_disallowed_control_chars, PathRules, Purpose},
+    TerminalExecRequest, TerminalExecResponse,
+};
 use std::{
     collections::HashSet,
-    path::PathBuf,
-    process::Stdio,
-    sync::Arc,
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
+    time::Duration,
 };
+use tokio::{process::Command, sync::Semaphore, time::Instant};
 
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-    sync::Semaphore,
-    time::timeout,
-};
+/// What an app may run when the operator names no commands.
+const USUAL_COMMANDS: [&str; 4] = ["pwd", "ls", "cat", "git"];
 
-use crate::{
-    contains_disallowed_control_chars, normalize_path, BridgeError, TerminalExecRequest,
-    TerminalExecResponse,
-};
+/// Commands that run at the same time. Others wait.
+const AT_ONCE: usize = 4;
 
-const DEFAULT_TERMINAL_MAX_CONCURRENT: usize = 4;
-const DEFAULT_TERMINAL_MAX_OUTPUT_BYTES: usize = 256 * 1024;
-const OUTPUT_READ_CHUNK_SIZE: usize = 8 * 1024;
+/// How much an app gets of each output.
+const OUTPUT: usize = 64 * 1024;
 
-#[derive(Clone)]
+/// The gate that the operator set for commands.
+pub struct Terminal {
+    enabled: bool,
+    /// Sorted. `*` stands for every command.
+    allowed: Vec<String>,
+    places: Semaphore,
+}
+
+/// A command that has ended.
+struct Run {
+    command: String,
+    cwd: String,
+    ended: Ended,
+    duration_ms: u64,
+}
+
+impl Terminal {
+    /// An empty list of `commands` means the usual ones.
+    pub fn new(enabled: bool, commands: impl IntoIterator<Item = String>) -> Self {
+        let mut allowed: Vec<String> = commands.into_iter().collect();
+        if allowed.is_empty() {
+            allowed.extend(USUAL_COMMANDS.map(str::to_string));
+        }
+        allowed.sort();
+        Self {
+            enabled,
+            allowed,
+            places: Semaphore::new(AT_ONCE),
+        }
+    }
+
+    pub async fn exec(&self, rules: &PathRules, params: &ExecParams) -> Result<ExecResult> {
+        let run = self.run(rules, params, Keep::Last(OUTPUT)).await?;
+        let (out, err) = (run.ended.stdout.text(), run.ended.stderr.text());
+        let room = ROOM.saturating_sub(written(&run.command));
+        let [stdout, stderr] = last_parts(&out, &err, OUTPUT, room);
+        Ok(ExecResult {
+            command: run.command,
+            cwd: run.cwd,
+            code: run.ended.code,
+            timed_out: run.ended.timed_out,
+            duration_ms: run.duration_ms,
+            stdout_truncated: run.ended.stdout.is_cut() || stdout.len() < out.len(),
+            stderr_truncated: run.ended.stderr.is_cut() || stderr.len() < err.len(),
+            stdout,
+            stderr,
+        })
+    }
+
+    async fn run(&self, rules: &PathRules, params: &ExecParams, keep: Keep) -> Result<Run> {
+        if !self.enabled {
+            return Err(CoreError::new(
+                ErrorCode::TerminalDisabled,
+                "Terminal commands are turned off on this bridge.",
+            ));
+        }
+        let command = params.command.trim();
+        let words = self.words(command)?;
+        let cwd = Path::new(params.cwd.as_deref().unwrap_or("."));
+        let cwd = rules.check(cwd, Purpose::Terminal, &|_| false)?;
+        let limit = params.timeout_ms.unwrap_or(30_000).clamp(100, 120_000);
+        self.start(command, &words, &cwd, limit, keep).await
+    }
+
+    async fn start(
+        &self,
+        command: &str,
+        words: &[String],
+        cwd: &Path,
+        limit_ms: u64,
+        keep: Keep,
+    ) -> Result<Run> {
+        let _place = self.places.acquire().await;
+        let started = Instant::now();
+        let mut program = Command::new(&words[0]);
+        program.args(&words[1..]).current_dir(cwd);
+        let limit = Duration::from_millis(limit_ms);
+        let ended = program::run(&mut program, "", limit, keep).await?;
+        Ok(Run {
+            command: command.to_string(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            ended,
+            duration_ms: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    /// The words of a command that may run. There is at least one.
+    fn words(&self, command: &str) -> Result<Vec<String>> {
+        let refused = |message: &str| Err(CoreError::new(ErrorCode::CommandNotAllowed, message));
+        // No shell reads the command, so they would not do what the person expects.
+        if contains_disallowed_control_chars(command) {
+            return refused("A command cannot contain any of these characters: ; | & < > `");
+        }
+        let Some(words) = shlex::split(command) else {
+            return refused("A quote in the command is not closed.");
+        };
+        let Some(program) = words.first() else {
+            let error = CoreError::new(ErrorCode::InvalidParams, "The command is empty.");
+            return Err(error.with(|data| data.field = Some("command".to_string())));
+        };
+        if self
+            .allowed
+            .iter()
+            .any(|name| name == program || name == "*")
+        {
+            return Ok(words);
+        }
+        Err(CoreError::new(
+            ErrorCode::CommandNotAllowed,
+            format!("The command \"{program}\" is not on this bridge's allow-list."),
+        )
+        .with(|data| {
+            data.command = Some(program.clone());
+            data.allowed = Some(self.allowed.clone());
+        }))
+    }
+}
+
+/// The same for the released apps. They get the first part of an output and not the last: their
+/// list of files is the start of what `git ls-files` writes.
 pub(crate) struct TerminalService {
-    root: PathBuf,
-    allowed_commands: HashSet<String>,
-    disabled: bool,
-    allow_outside_root: bool,
-    concurrency_limiter: Arc<Semaphore>,
+    terminal: Terminal,
+    rules: PathRules,
 }
 
 impl TerminalService {
@@ -39,288 +162,136 @@ impl TerminalService {
         allow_outside_root: bool,
     ) -> Self {
         Self {
-            root,
-            allowed_commands,
-            disabled,
-            allow_outside_root,
-            concurrency_limiter: Arc::new(Semaphore::new(DEFAULT_TERMINAL_MAX_CONCURRENT)),
+            terminal: Terminal::new(!disabled, allowed_commands),
+            rules: PathRules::new(&root, allow_outside_root, &root, []),
         }
     }
 
     pub(crate) async fn execute_shell(
         &self,
         request: TerminalExecRequest,
-    ) -> Result<TerminalExecResponse, BridgeError> {
-        if self.disabled {
-            return Err(BridgeError::forbidden(
-                "terminal_exec_disabled",
-                "Terminal execution is disabled on this bridge.",
-            ));
-        }
-
-        let command = request.command.trim();
-        if command.is_empty() {
-            return Err(BridgeError::invalid_params("command must not be empty"));
-        }
-
-        if contains_disallowed_control_chars(command) {
-            return Err(BridgeError::invalid_params(
-                "command contains disallowed control characters",
-            ));
-        }
-
-        let tokens = shlex::split(command)
-            .ok_or_else(|| BridgeError::invalid_params("invalid command quoting"))?;
-        if tokens.is_empty() {
-            return Err(BridgeError::invalid_params("command must not be empty"));
-        }
-
-        let binary = tokens[0].clone();
-        if !self.allowed_commands.is_empty() && !self.allowed_commands.contains(&binary) {
-            let mut allowed = self.allowed_commands.iter().cloned().collect::<Vec<_>>();
-            allowed.sort();
-            return Err(BridgeError::invalid_params(&format!(
-                "Command \"{binary}\" is not allowed. Allowed commands: {}",
-                allowed.join(", ")
-            )));
-        }
-
-        let args = tokens[1..].to_vec();
-        let cwd = resolve_exec_cwd(request.cwd.as_deref(), &self.root, self.allow_outside_root)?;
-
-        self.execute_binary_internal(
-            binary.as_str(),
-            &args,
-            command.to_string(),
-            cwd,
-            request.timeout_ms,
-        )
-        .await
+    ) -> legacy::Result<TerminalExecResponse> {
+        let params = ExecParams {
+            command: request.command,
+            cwd: Some(legacy::folder(request.cwd.as_deref()).to_string()),
+            timeout_ms: request.timeout_ms,
+        };
+        let keep = Keep::First(legacy::OUTPUT);
+        let run = self.terminal.run(&self.rules, &params, keep).await;
+        run.map(Run::legacy).map_err(legacy::error)
     }
 
+    /// Runs a program for the bridge itself. The operator's gate does not apply.
     pub(crate) async fn execute_binary(
         &self,
         binary: &str,
         args: &[String],
         cwd: PathBuf,
         timeout_ms: Option<u64>,
-    ) -> Result<TerminalExecResponse, BridgeError> {
-        let cwd = normalize_path(&cwd);
-        if !self.allow_outside_root {
-            let normalized_root = normalize_path(&self.root);
-            if !cwd.starts_with(&normalized_root) {
-                return Err(BridgeError::invalid_params(
-                    "cwd must stay within BRIDGE_WORKDIR",
-                ));
-            }
-        }
-
-        let display = std::iter::once(binary.to_string())
-            .chain(args.iter().cloned())
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        self.execute_binary_internal(binary, args, display, cwd, timeout_ms)
-            .await
-    }
-
-    async fn execute_binary_internal(
-        &self,
-        binary: &str,
-        args: &[String],
-        display_command: String,
-        cwd: PathBuf,
-        timeout_ms: Option<u64>,
-    ) -> Result<TerminalExecResponse, BridgeError> {
-        let _permit = self
-            .concurrency_limiter
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| BridgeError::server("terminal concurrency limiter is closed"))?;
-        let timeout_ms = timeout_ms.unwrap_or(30_000).clamp(100, 120_000);
-        let started_at = Instant::now();
-
-        let mut child = Command::new(binary)
-            .args(args)
-            .current_dir(&cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| BridgeError::server(&format!("failed to spawn command: {error}")))?;
-
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| BridgeError::server("failed to capture stdout"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| BridgeError::server("failed to capture stderr"))?;
-
-        let stdout_task = tokio::spawn(async move {
-            read_stream_limited(stdout, DEFAULT_TERMINAL_MAX_OUTPUT_BYTES).await
-        });
-
-        let stderr_task = tokio::spawn(async move {
-            read_stream_limited(stderr, DEFAULT_TERMINAL_MAX_OUTPUT_BYTES).await
-        });
-
-        let mut timed_out = false;
-        let mut exit_code = None;
-        let mut wait_error: Option<String> = None;
-
-        match timeout(Duration::from_millis(timeout_ms), child.wait()).await {
-            Ok(Ok(status)) => {
-                exit_code = status.code();
-            }
-            Ok(Err(error)) => {
-                wait_error = Some(error.to_string());
-                exit_code = Some(-1);
-            }
-            Err(_) => {
-                timed_out = true;
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-            }
-        }
-
-        let (stdout_bytes, stdout_truncated) = stdout_task.await.unwrap_or_default();
-        let (stderr_bytes, stderr_truncated) = stderr_task.await.unwrap_or_default();
-
-        let stdout_text = finalize_output(stdout_bytes, stdout_truncated);
-        let mut stderr_text = finalize_output(stderr_bytes, stderr_truncated);
-        if let Some(wait_error) = wait_error {
-            if !stderr_text.is_empty() {
-                stderr_text.push('\n');
-            }
-            stderr_text.push_str(&wait_error);
-        }
-
-        Ok(TerminalExecResponse {
-            command: display_command,
-            cwd: cwd.to_string_lossy().to_string(),
-            code: exit_code,
-            stdout: stdout_text,
-            stderr: stderr_text,
-            timed_out,
-            duration_ms: started_at.elapsed().as_millis() as u64,
-        })
+    ) -> legacy::Result<TerminalExecResponse> {
+        let words = [&[binary.to_string()], args].concat();
+        let command = words.join(" ");
+        let limit = timeout_ms.unwrap_or(30_000);
+        let keep = Keep::First(legacy::OUTPUT);
+        let run = self.terminal.start(&command, &words, &cwd, limit, keep);
+        run.await.map(Run::legacy).map_err(legacy::error)
     }
 }
 
-fn resolve_exec_cwd(
-    raw_cwd: Option<&str>,
-    root: &PathBuf,
-    allow_outside_root: bool,
-) -> Result<PathBuf, BridgeError> {
-    let normalized_root = normalize_path(root);
-    let requested = match raw_cwd {
-        Some(raw) if !raw.trim().is_empty() => {
-            let path = PathBuf::from(raw);
-            if path.is_absolute() {
-                path
-            } else {
-                root.join(path)
-            }
-        }
-        _ => root.to_path_buf(),
-    };
-
-    let normalized = normalize_path(&requested);
-    if !allow_outside_root && !normalized.starts_with(&normalized_root) {
-        return Err(BridgeError::invalid_params(
-            "cwd must stay within BRIDGE_WORKDIR",
-        ));
-    }
-
-    Ok(normalized)
-}
-
-async fn read_stream_limited<R>(mut reader: R, max_bytes: usize) -> (Vec<u8>, bool)
-where
-    R: AsyncRead + Unpin,
-{
-    let mut bytes = Vec::new();
-    let mut buffer = [0_u8; OUTPUT_READ_CHUNK_SIZE];
-    let mut truncated = false;
-
-    loop {
-        let read = match reader.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(_) => break,
-        };
-
-        if bytes.len() < max_bytes {
-            let remaining = max_bytes - bytes.len();
-            let to_take = remaining.min(read);
-            bytes.extend_from_slice(&buffer[..to_take]);
-            if to_take < read {
-                truncated = true;
-            }
-        } else {
-            truncated = true;
+impl Run {
+    fn legacy(self) -> TerminalExecResponse {
+        TerminalExecResponse {
+            command: self.command,
+            cwd: self.cwd,
+            code: self.ended.code,
+            stdout: legacy::text(&self.ended.stdout),
+            stderr: legacy::text(&self.ended.stderr),
+            timed_out: self.ended.timed_out,
+            duration_ms: self.duration_ms,
         }
     }
-
-    (bytes, truncated)
 }
 
-fn finalize_output(bytes: Vec<u8>, truncated: bool) -> String {
-    let mut output = String::from_utf8_lossy(&bytes).trim_end().to_string();
-    if truncated {
-        if !output.is_empty() {
-            output.push('\n');
-        }
-        output.push_str("[output truncated]");
-    }
-    output
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    use super::{finalize_output, resolve_exec_cwd};
-    use std::path::PathBuf;
+    use super::*;
+    use serde_json::json;
+    use std::fs;
 
-    #[test]
-    fn resolves_relative_exec_cwd_against_root() {
-        let root = PathBuf::from("/bridge/root");
-        let resolved =
-            resolve_exec_cwd(Some("workspace/repo"), &root, false).expect("resolve relative cwd");
-        assert_eq!(resolved, PathBuf::from("/bridge/root/workspace/repo"));
+    /// A service without an allow-list of its own.
+    fn service(root: &Path, disabled: bool) -> TerminalService {
+        TerminalService::new(root.to_path_buf(), HashSet::new(), disabled, false)
     }
 
-    #[test]
-    fn rejects_absolute_exec_cwd_outside_root_by_default() {
-        let root = PathBuf::from("/bridge/root");
-        let error = resolve_exec_cwd(Some("/external/repo"), &root, false)
-            .expect_err("reject outside-root cwd");
-        assert_eq!(error.code, -32602);
+    fn request(command: &str) -> TerminalExecRequest {
+        TerminalExecRequest {
+            command: command.to_string(),
+            cwd: None,
+            timeout_ms: None,
+        }
     }
 
-    #[test]
-    fn rejects_relative_exec_cwd_that_escapes_root() {
-        let root = PathBuf::from("/bridge/root");
-        let error =
-            resolve_exec_cwd(Some("../outside"), &root, false).expect_err("reject escape path");
-        assert_eq!(error.code, -32602);
-    }
-
-    #[test]
-    fn allows_absolute_exec_cwd_outside_root_when_enabled() {
-        let root = PathBuf::from("/bridge/root");
-        let resolved =
-            resolve_exec_cwd(Some("/external/repo"), &root, true).expect("allow outside root");
-        assert_eq!(resolved, PathBuf::from("/external/repo"));
-    }
-
-    #[test]
-    fn finalize_output_marks_truncated_streams() {
-        assert_eq!(
-            finalize_output(b"hello\n".to_vec(), true),
-            "hello\n[output truncated]"
+    #[tokio::test]
+    async fn released_apps_get_the_first_part_of_an_output() {
+        let folder = tempfile::tempdir().unwrap();
+        let service = service(folder.path(), false);
+        let lines: String = (0..60_000).map(|number| format!("{number:05}\n")).collect();
+        fs::write(folder.path().join("long.txt"), &lines).unwrap();
+        let result = service
+            .execute_shell(request("cat long.txt"))
+            .await
+            .unwrap();
+        let first = result.stdout.strip_suffix("\n[output truncated]").unwrap();
+        assert!(
+            lines.starts_with(first) && first.len() > 262_000,
+            "{}",
+            first.len()
         );
+
+        fs::write(folder.path().join("short.txt"), "\n one \n\n").unwrap();
+        let command = request("cat short.txt missing.txt");
+        let result = service.execute_shell(command).await.unwrap();
+        assert_eq!((result.code, result.stdout.as_str()), (Some(1), "\n one"));
+        assert!(result.stderr.ends_with("No such file or directory"));
+    }
+
+    #[tokio::test]
+    async fn released_apps_get_numbers_for_errors() {
+        let folder = tempfile::tempdir().unwrap();
+        let off = service(folder.path(), true);
+        let error = off.execute_shell(request("ls")).await.unwrap_err();
+        assert_eq!(error.code, -32003);
+        assert_eq!(
+            error.data,
+            Some(json!({ "error": "terminal_exec_disabled" }))
+        );
+
+        let service = service(folder.path(), false);
+        for command in ["rm x", "", "ls; ls", "ls 'x"] {
+            let error = service.execute_shell(request(command)).await.unwrap_err();
+            assert_eq!(error.code, -32602, "{command}");
+        }
+        for cwd in ["missing", "..", "/"] {
+            let cwd = Some(cwd.to_string());
+            let request = TerminalExecRequest {
+                cwd,
+                ..request("ls")
+            };
+            assert_eq!(
+                service.execute_shell(request).await.unwrap_err().code,
+                -32602
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_gate_does_not_stop_the_bridge_itself() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("two words"), "one\n").unwrap();
+        let words = ["two words".to_string()];
+        let service = service(folder.path(), true);
+        let result = service.execute_binary("cat", &words, folder.path().into(), None);
+        let result = result.await.unwrap();
+        assert_eq!((result.code, result.stdout.as_str()), (Some(0), "one"));
     }
 }

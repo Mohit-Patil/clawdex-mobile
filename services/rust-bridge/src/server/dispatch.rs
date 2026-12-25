@@ -287,10 +287,10 @@ pub(crate) async fn handle_bridge_method(
             let result_value = serde_json::to_value(&result)
                 .map_err(|error| BridgeError::server(&error.to_string()))?;
 
-            state
-                .hub
-                .broadcast_notification("bridge/terminal/completed", result_value.clone())
-                .await;
+            // Only the socket that asked may see the output.
+            let completed =
+                json!({ "method": "bridge/terminal/completed", "params": result_value.clone() });
+            state.hub.send_json(client_id, completed).await;
 
             Ok(result_value)
         }

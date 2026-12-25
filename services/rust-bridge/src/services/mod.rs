@@ -13,9 +13,12 @@ pub mod front;
 pub mod fs;
 pub mod git;
 pub(crate) mod http;
+mod legacy;
+mod program;
 pub mod terminal;
 #[cfg(test)]
 pub(crate) mod testing;
+mod text;
 pub mod update;
 pub mod uploads;
 
