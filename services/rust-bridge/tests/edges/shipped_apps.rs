@@ -283,6 +283,12 @@ async fn the_new_apps_see_that_a_shipped_app_is_connected() {
     let hello = frames("hello.request").remove(0);
     phone.ask("hello", hello["params"].clone()).await;
     let _old = computer.phone("/rpc").await;
-    let status = phone.ask("bridge.status", json!({})).await;
-    assert_eq!(status["result"]["clients"], 2, "{status}");
+    // The bridge counts the old app a moment after its socket is open.
+    let counted = async {
+        while phone.ask("bridge.status", json!({})).await["result"]["clients"] != 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let counted = tokio::time::timeout(std::time::Duration::from_secs(10), counted).await;
+    counted.expect("both apps are counted");
 }
