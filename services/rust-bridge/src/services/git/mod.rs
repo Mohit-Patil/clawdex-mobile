@@ -2,6 +2,7 @@
 //! that its folder belongs to. Files are named as `status` names them: from the top level.
 
 mod branches;
+mod changed;
 mod diff;
 mod history;
 mod legacy;
@@ -10,6 +11,7 @@ mod restore;
 mod status;
 
 pub use branches::{branches, switch};
+pub use changed::tell_changed;
 pub use diff::diff;
 pub use history::history;
 pub(crate) use legacy::GitService;

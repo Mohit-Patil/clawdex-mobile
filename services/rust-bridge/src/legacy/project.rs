@@ -106,7 +106,8 @@ impl Projector {
     /// `Lagged` the edge gives it all rows, all agents and the requests that it missed as changes,
     /// and the apps get what differs.
     ///
-    /// `Change::Git` gives none: `bridge/git/updated` is sent by the edge, which runs `git status`.
+    /// `Change::Git` and `Change::GitStatus` give none: the edge sends `bridge/git/updated`, because
+    /// it can ask Git for `raw`.
     pub fn notifications(&mut self, change: &Change) -> Vec<(&'static str, Value)> {
         todo!()
     }

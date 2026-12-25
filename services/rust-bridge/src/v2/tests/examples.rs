@@ -12,6 +12,7 @@ use crate::{
     v2::{frames::Frames, sync::Sync, Client},
 };
 use serde_json::{json, Value};
+use std::slice;
 use tokio::time::timeout;
 
 fn from<T: serde::de::DeserializeOwned>(json: &Value) -> T {
@@ -572,6 +573,42 @@ async fn an_app_in_the_background_has_nothing_on_its_screen() {
     assert_eq!(edge.front.sockets(), []);
     assert_eq!(core.agents().clients(), 0);
     assert_eq!(core.watching(&session()), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_hears_of_the_repository_whose_session_it_follows() {
+    let core = FakeCore::new(&[]);
+    let mut client = greeted(&core).await;
+    let example = frames("git.changed.notification").remove(0);
+    let folder = "/home/dev/app";
+    // Something changed in the folder `cwd` of the repository `top_level`.
+    let tell = |cwd: &str, top_level: &str| {
+        let mut changed: GitChanged = from(&example["params"]);
+        changed.cwd = cwd.to_string();
+        changed.status.top_level = top_level.to_string();
+        core.publish(Change::GitStatus(changed));
+    };
+    tell(folder, folder);
+    assert!(written(&mut client).await.is_empty());
+
+    answers(&mut client, &frames("session.open.request")[0]).await;
+    assert_eq!(core.row(&session()).unwrap().cwd, folder);
+    tell(folder, folder);
+    assert_eq!(written(&mut client).await, slice::from_ref(&example));
+    // The folder of the session is a part of the repository, or a link to it.
+    for (cwd, top_level) in [("/home/dev/site", "/home/dev"), (folder, "/data/app")] {
+        tell(cwd, top_level);
+        assert_eq!(written(&mut client).await.len(), 1, "{top_level}");
+    }
+    for other in ["/home/dev/app/sub", "/home/dev/ap", "/home/dev/tools"] {
+        tell(other, other);
+        assert!(written(&mut client).await.is_empty(), "{other}");
+    }
+
+    let leave = call(8, "session.leave", json!({"sessionId": session()}));
+    answers(&mut client, &leave).await;
+    tell(folder, folder);
+    assert!(written(&mut client).await.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

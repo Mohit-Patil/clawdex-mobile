@@ -1,6 +1,8 @@
 //! How a committed change reaches everybody who shows it (design, section 12.4).
 
-use super::model::{AgentId, AgentView, BridgeView, Request, SessionEvents, SessionsChanged};
+use super::model::{
+    AgentId, AgentView, BridgeView, GitChanged, Request, SessionEvents, SessionsChanged,
+};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::broadcast;
 
@@ -33,6 +35,9 @@ pub enum Change {
     Git {
         cwd: PathBuf,
     },
+    /// What Git says after one or more `Git` with this folder. It concerns every session in the
+    /// repository.
+    GitStatus(GitChanged),
 }
 
 /// Content that an `Item` leaves out. Apps that speak the new protocol fetch it with `item.read`.

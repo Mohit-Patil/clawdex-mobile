@@ -10,14 +10,14 @@ use crate::core::{
     error::{CoreError, Result},
     hub::{Change, ItemContent},
     model::{
-        AgentId, AgentList, BridgeChanged, DeltaField, ErrorCode, ErrorObject, GitChanged,
-        HelloResult, ItemBody, Opened, PartChunk, Request, RequestChanged, RequestState, Rev,
-        SessionDetail, SessionEvent, SessionEvents, SessionId, SessionRow, SessionsPage, SyncMode,
-        ToolOutput, Workspace,
+        AgentId, AgentList, BridgeChanged, DeltaField, ErrorCode, ErrorObject, HelloResult,
+        ItemBody, Opened, PartChunk, Request, RequestChanged, RequestState, Rev, SessionDetail,
+        SessionEvent, SessionEvents, SessionId, SessionRow, SessionsPage, SyncMode, ToolOutput,
+        Workspace,
     },
 };
 use serde_json::Value;
-use std::{cmp::Reverse, collections::HashMap, path::PathBuf, sync::Arc};
+use std::{cmp::Reverse, collections::HashMap, sync::Arc};
 
 /// The calls of a client that reach the core. The edge answers the others without it.
 pub const CORE_METHODS: [&str; 17] = [
@@ -246,7 +246,7 @@ impl State {
                 self.requests.retain(|known| known.id != request.id);
                 self.requests.push(request.clone());
             }
-            Change::Agents(_) | Change::Bridge(_) | Change::Git { .. } => {}
+            Change::Agents(_) | Change::Bridge(_) | Change::Git { .. } | Change::GitStatus(_) => {}
         }
         change
     }
@@ -446,9 +446,7 @@ fn change(method: &str, params: Value) -> Change {
         "request.changed" => Change::Request(read::<RequestChanged>(params).request),
         "agents.changed" => Change::Agents(read::<AgentList>(params).agents),
         "bridge.changed" => Change::Bridge(read::<BridgeChanged>(params).bridge),
-        "git.changed" => Change::Git {
-            cwd: PathBuf::from(read::<GitChanged>(params).cwd),
-        },
+        "git.changed" => Change::GitStatus(read(params)),
         _ => panic!("the protocol has no notification {method}"),
     }
 }

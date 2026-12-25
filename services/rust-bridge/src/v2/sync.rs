@@ -16,9 +16,9 @@ use crate::{
         error::Result,
         hub::Change,
         model::{
-            BridgeChanged, BridgeInfo, ClientInfo, Created, FrameId, HelloResult, Limits,
-            OpenParams, Opened, Request, RequestChanged, RequestState, Resume, Rev, SessionEvent,
-            SessionEvents, SessionId, SessionsSync, SyncMode,
+            BridgeChanged, BridgeInfo, ClientInfo, Created, FrameId, GitChanged, HelloResult,
+            Limits, OpenParams, Opened, Request, RequestChanged, RequestState, Resume, Rev,
+            SessionEvent, SessionEvents, SessionId, SessionsSync, SyncMode,
         },
         timeline::{
             DIFF_BYTES, ENVELOPE_BYTES, FRAME_BYTES, INLINE_TEXT_BYTES, KEEP_BYTES,
@@ -32,6 +32,7 @@ use futures_util::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     mem,
+    path::Path,
     sync::Arc,
 };
 use tokio::{
@@ -240,8 +241,23 @@ impl Sync {
                 let bridge = bridge.clone();
                 frames.notify("bridge.changed", BridgeChanged { bridge });
             }
-            // The status that belongs to it comes from the service for Git.
+            // Its status follows.
             Change::Git { .. } => {}
+            Change::GitStatus(changed) => self.git(changed, frames),
+        }
+    }
+
+    fn git(&self, changed: &GitChanged, frames: &mut Frames) {
+        let mut follows = self.follows.iter();
+        let concerns = follows.any(|(session, follow)| {
+            let row = follow.told.and_then(|_| self.edge.core.row(session));
+            // The agent can name the folder by a link. The top level is named without one.
+            row.is_some_and(|row| {
+                row.cwd == changed.cwd || Path::new(&row.cwd).starts_with(&changed.status.top_level)
+            })
+        });
+        if concerns {
+            frames.notify("git.changed", changed);
         }
     }
 

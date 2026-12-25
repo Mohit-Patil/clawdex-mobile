@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 mod branches;
+mod changed;
 mod changes;
 mod diff;
 mod limits;
