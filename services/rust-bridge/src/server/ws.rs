@@ -1,3 +1,4 @@
+use super::ws_legacy::ClientConnectionMetadata;
 use crate::*;
 
 pub(crate) async fn ws_handler(

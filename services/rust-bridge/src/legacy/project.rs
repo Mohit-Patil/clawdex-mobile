@@ -410,7 +410,7 @@ fn display_text(blocks: &[ShownBlock]) -> String {
     }
 }
 
-pub(super) fn iso(time: Ms) -> String {
+pub(crate) fn iso(time: Ms) -> String {
     let time = DateTime::from_timestamp_millis(time).unwrap_or_default();
     time.to_rfc3339_opts(SecondsFormat::Millis, true)
 }

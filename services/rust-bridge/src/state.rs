@@ -1,6 +1,6 @@
 use crate::{
     core::model::{AgentId, AgentState, AgentView, Platform},
-    server::ws_v2::Sockets,
+    server::{ws_legacy::BridgeDeviceConnection, ws_v2::Sockets},
     services::{front::Connected, uploads::Uploads},
     *,
 };
@@ -76,6 +76,32 @@ pub(crate) struct BridgeStatus {
     pub(crate) agents: Vec<AgentStatus>,
 }
 
+impl BridgeStatus {
+    pub(crate) fn new(
+        started_at: Instant,
+        old: Vec<BridgeDeviceConnection>,
+        new: Vec<Connected>,
+        agents: Vec<AgentView>,
+    ) -> Self {
+        let clients = ClientCounts {
+            legacy: old.len(),
+            v2: new.len(),
+        };
+        let mut devices = old;
+        devices.extend(new.into_iter().map(Into::into));
+        Self {
+            status: "ok".to_string(),
+            at: now_iso(),
+            uptime_sec: started_at.elapsed().as_secs(),
+            version: env!("CARGO_PKG_VERSION"),
+            connected_clients: devices.len(),
+            clients,
+            devices,
+            agents: agents.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ClientCounts {
     pub(crate) legacy: usize,
@@ -112,26 +138,11 @@ impl AppState {
     }
 
     pub(crate) async fn bridge_status(&self) -> BridgeStatus {
-        let mut devices = self.hub.client_connections().await;
-        let legacy = devices.len();
-        let mut agents = Vec::new();
-        if let Some(edge) = self.sockets.as_ref().map(Sockets::edge) {
-            devices.extend(edge.front.sockets().into_iter().map(Into::into));
-            agents.extend(edge.agents.views().into_iter().map(Into::into));
-        }
-        BridgeStatus {
-            status: "ok".to_string(),
-            at: now_iso(),
-            uptime_sec: self.started_at.elapsed().as_secs(),
-            version: env!("CARGO_PKG_VERSION"),
-            connected_clients: devices.len(),
-            clients: ClientCounts {
-                legacy,
-                v2: devices.len() - legacy,
-            },
-            devices,
-            agents,
-        }
+        let old = self.hub.client_connections().await;
+        let edge = self.sockets.as_ref().map(Sockets::edge);
+        let new = edge.map_or(Vec::new(), |edge| edge.front.sockets());
+        let agents = edge.map_or(Vec::new(), |edge| edge.agents.views());
+        BridgeStatus::new(self.started_at, old, new, agents)
     }
 
     pub(crate) async fn is_authorized(

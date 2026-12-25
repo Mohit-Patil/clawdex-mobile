@@ -151,6 +151,44 @@ impl Projector {
         out
     }
 
+    /// The requests that the apps were asked about and that are open, the oldest first.
+    pub fn open_requests(&self) -> Vec<Request> {
+        let threads = self.threads.values();
+        let mut open: Vec<Request> = threads.flat_map(|thread| thread.open.clone()).collect();
+        open.sort_by_key(|request| request.created_at);
+        open
+    }
+
+    pub fn is_open(&self, request_id: &str) -> bool {
+        let mut open = self.threads.values().flat_map(|thread| &thread.open);
+        open.any(|request| request.id == request_id)
+    }
+
+    /// The notifications of all open requests once more, for an app that has just connected.
+    pub fn asked_again(&self) -> Notifications {
+        let open = self.open_requests();
+        let asked = open.iter().filter_map(|request| self.asked(request));
+        asked.collect()
+    }
+
+    /// The same for one of them.
+    pub fn asked_about(&self, request_id: &str) -> Option<(&'static str, Value)> {
+        let open = self.open_requests();
+        let request = open.iter().find(|request| request.id == request_id);
+        request.and_then(|request| self.asked(request))
+    }
+
+    fn asked(&self, request: &Request) -> Option<(&'static str, Value)> {
+        let thread = self.threads.get(request.session_id.as_ref()?)?;
+        thread.asked(request)
+    }
+
+    /// What the apps hear when this request ends.
+    pub fn resolved(&self, request: &Request) -> Option<(&'static str, Value)> {
+        let thread = self.threads.get(request.session_id.as_ref()?)?;
+        Some(thread.resolved(request))
+    }
+
     fn profile_of(&self, agent: &AgentId) -> Option<&'static AgentProfile> {
         let mut shown = self.shown.iter();
         shown

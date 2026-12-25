@@ -9,6 +9,7 @@ mod agents;
 mod conn;
 mod core;
 mod examples;
+mod old;
 mod phone;
 mod script;
 
@@ -16,6 +17,7 @@ pub use self::core::{CoreCall, FakeCore};
 pub use agents::FakeAgents;
 pub use conn::{Asked, Call, FakeConn};
 pub use examples::{frames, result};
+pub use old::old_edge;
 pub use phone::{edge, Chat, Phone};
 
 #[cfg(test)]

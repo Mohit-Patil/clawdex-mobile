@@ -1,4 +1,7 @@
-use crate::*;
+use crate::{
+    server::ws_legacy::{BridgeDeviceConnection, ClientConnectionMetadata},
+    *,
+};
 
 pub(crate) const NOTIFICATION_REPLAY_BUFFER_SIZE: usize = 2_000;
 
@@ -8,30 +11,6 @@ pub(crate) const INTERNAL_NOTIFICATION_CHANNEL_CAPACITY: usize = 1_024;
 
 pub(crate) const WS_CLIENT_QUEUE_CAPACITY: usize = 256;
 
-pub(crate) fn sanitize_client_metadata(
-    value: Option<&str>,
-    fallback: &str,
-    max_chars: usize,
-) -> String {
-    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
-        return fallback.to_string();
-    };
-
-    let sanitized = value
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(max_chars)
-        .collect::<String>()
-        .trim()
-        .to_string();
-
-    if sanitized.is_empty() {
-        fallback.to_string()
-    } else {
-        sanitized
-    }
-}
-
 pub(crate) struct ClientHub {
     pub(crate) next_client_id: AtomicU64,
     pub(crate) next_event_id: AtomicU64,
@@ -40,44 +19,6 @@ pub(crate) struct ClientHub {
     pub(crate) client_infos: RwLock<HashMap<u64, BridgeDeviceConnection>>,
     pub(crate) notification_replay: RwLock<VecDeque<ReplayableNotification>>,
     pub(crate) notification_tx: broadcast::Sender<HubNotification>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ClientConnectionMetadata {
-    pub(crate) client_type: String,
-    pub(crate) client_name: String,
-}
-
-impl Default for ClientConnectionMetadata {
-    fn default() -> Self {
-        Self {
-            client_type: "unknown".to_string(),
-            client_name: "Unknown device".to_string(),
-        }
-    }
-}
-
-impl ClientConnectionMetadata {
-    pub(crate) fn from_query(query: &RpcQuery) -> Self {
-        Self {
-            client_type: sanitize_client_metadata(query.client_type.as_deref(), "unknown", 32),
-            client_name: sanitize_client_metadata(
-                query.client_name.as_deref(),
-                "Unknown device",
-                64,
-            ),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct BridgeDeviceConnection {
-    pub(crate) client_id: u64,
-    pub(crate) client_type: String,
-    pub(crate) client_name: String,
-    pub(crate) connected_at: String,
-    pub(crate) last_seen_at: String,
 }
 
 #[derive(Clone)]

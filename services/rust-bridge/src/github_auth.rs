@@ -25,7 +25,8 @@ pub(crate) struct ResolvedGitHubAuthGrant {
 }
 
 pub(crate) async fn install_github_git_auth(
-    state: &Arc<AppState>,
+    terminal: &TerminalService,
+    folder: &Path,
     request: GitHubAuthInstallRequest,
 ) -> Result<GitHubAuthInstallResponse, BridgeError> {
     let resolved_grants = resolve_github_auth_grants(request)?;
@@ -55,7 +56,7 @@ pub(crate) async fn install_github_git_auth(
     ensure_private_parent_dir(&credentials_file).await?;
     write_github_credentials_file(&credentials_file, &resolved_grants).await?;
     write_github_git_config_file(&git_config_file, &credentials_file, &resolved_grants).await?;
-    configure_git_credential_store(state, &credentials_file, &git_config_file).await?;
+    configure_git_credential_store(terminal, folder, &credentials_file, &git_config_file).await?;
 
     Ok(GitHubAuthInstallResponse {
         installed: true,
@@ -309,7 +310,8 @@ pub(crate) async fn write_github_git_config_file(
 }
 
 pub(crate) async fn configure_git_credential_store(
-    state: &Arc<AppState>,
+    terminal: &TerminalService,
+    folder: &Path,
     credentials_file: &Path,
     git_config_file: &Path,
 ) -> Result<(), BridgeError> {
@@ -373,9 +375,8 @@ pub(crate) async fn configure_git_credential_store(
     ];
 
     for (args, allow_missing) in commands {
-        let result = state
-            .terminal
-            .execute_binary("git", &args, state.config.workdir.clone(), None)
+        let result = terminal
+            .execute_binary("git", &args, folder.to_path_buf(), None)
             .await?;
 
         let code = result.code.unwrap_or(-1);

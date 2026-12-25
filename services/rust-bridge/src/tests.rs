@@ -1,4 +1,4 @@
-use super::*;
+use super::{server::ws_legacy::ClientConnectionMetadata, *};
 
 #[test]
 fn token_suffix_masks_all_but_last_six_chars() {

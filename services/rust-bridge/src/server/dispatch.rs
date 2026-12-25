@@ -294,7 +294,8 @@ pub(crate) async fn handle_bridge_method(
             let request: GitHubAuthInstallRequest =
                 serde_json::from_value(params.unwrap_or_else(|| json!({})))
                     .map_err(|error| BridgeError::invalid_params(&error.to_string()))?;
-            let result = install_github_git_auth(state, request).await?;
+            let result =
+                install_github_git_auth(&state.terminal, &state.config.workdir, request).await?;
             serde_json::to_value(result).map_err(|error| BridgeError::server(&error.to_string()))
         }
         "bridge/attachments/upload" => {
