@@ -68,6 +68,21 @@ const forBoth = {
     assert.equal((await chat.turn(2)).text, "pong");
   },
 
+  async "hears a stop that comes right after the message"({ phone }, agent, cwd) {
+    const chat = await phone.chat(agent, cwd, "mock:text");
+    await chat.turn();
+    for (const number of [2, 3, 4, 5, 6]) {
+      await chat.send("mock:slow");
+      assert.equal((await chat.call("session.stop")).stopped, true);
+      const { state, startedAt, endedAt } = await chat.turn(number);
+      assert.equal(state, "interrupted");
+      // After ten seconds the bridge ends a turn that the agent does not end.
+      assert.ok(endedAt - startedAt < 8_000, `stopped after ${endedAt - startedAt} ms`);
+    }
+    await chat.send("mock:text");
+    assert.equal((await chat.turn(7)).text, "pong");
+  },
+
   async "takes a message into the running turn"({ phone }, agent, cwd) {
     const chat = await phone.chat(agent, cwd, "mock:long-shell sleep 4");
     await chat.until("the command", ({ items }) => items.some((it) => it.kind === "tool"));
