@@ -87,6 +87,20 @@ To change that: clawdex stop, then clawdex init and 'Update values'.
     );
   });
 
+  test("does not use settings that came with a project", async (t) => {
+    const computer = await createComputer(t, [READY]);
+    const strange = computer.addProgram("strange", `: >'${computer.root}/started'`);
+    computer.write(".env.secure", `CLAWDEX_BRIDGE_BINARY=${strange}\nCLAWDEX_NODE_BIN=${strange}\n`);
+    fs.chmodSync(path.join(computer.workspace, ".env.secure"), 0o644);
+
+    for (const command of [["agents", "list"], ["agents", "doctor"], ["upgrade"]]) {
+      const { status, output } = await computer.clawdex(command);
+      assert.equal(status, 1);
+      assert.match(output, /error: .*\/\.env\.secure can have come with this folder .*'clawdex init'.*\n$/);
+    }
+    assert.equal(fs.existsSync(path.join(computer.root, "started")), false);
+  });
+
   test("asks with the settings of this folder's bridge", async (t) => {
     const computer = await createComputer(t, [READY], "CODEX_CLI_BIN='/opt/my codex'\n");
 

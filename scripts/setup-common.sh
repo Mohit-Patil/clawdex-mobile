@@ -15,6 +15,7 @@ SECURE_ENV_FILE="$ROOT_DIR/.env.secure"
 SETTINGS=""
 
 load_settings() {
+  node "$SCRIPT_DIR/bridge-env.js" accept "$SECURE_ENV_FILE" || exit 1
   SETTINGS="$(node "$SCRIPT_DIR/bridge-env.js" list "$SECURE_ENV_FILE")"
 }
 

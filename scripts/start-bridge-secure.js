@@ -20,6 +20,7 @@ const {
 } = require("./bridge-binary");
 const {
   ENV_FILE,
+  acceptSettings,
   askBridge,
   bridgeAddress,
   bridgeEnvironment,
@@ -419,6 +420,7 @@ function resolveLaunch(workspace, env, isDev) {
 async function main(args) {
   const workspace = workspaceDir();
   const envFile = path.join(workspace, ENV_FILE);
+  await acceptSettings(envFile);
   if (!fs.existsSync(envFile)) {
     throw new Error(`${envFile} not found. Run 'clawdex init', or 'npm run secure:setup' in a checkout.`);
   }

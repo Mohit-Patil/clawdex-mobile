@@ -229,25 +229,9 @@ choose_flow() {
   fi
 }
 
-# True when other users may read .env.secure. The setup never leaves it like that, but Git and unzip
-# do.
-is_foreign_config() {
-  local rights=""
-  [[ -f "$SECURE_ENV_FILE" ]] || return 1
-  rights="$(ls -ldL "$SECURE_ENV_FILE")"
-  [[ "${rights:4:6}" != "------" ]]
-}
-
 choose_config_action() {
   local summary=""
 
-  if is_foreign_config; then
-    warn "Clawdex did not write $SECURE_ENV_FILE like this. It can have come with this folder."
-    warn "The settings in such a file can start any program and let a stranger in."
-    if ! confirm_prompt "Did you make this file yourself?" "N"; then
-      abort_wizard "Delete $SECURE_ENV_FILE, then rerun: $RERUN"
-    fi
-  fi
   load_settings
   if [[ -z "$(setting BRIDGE_HOST)$(setting BRIDGE_PORT)$(setting BRIDGE_AUTH_TOKEN)" ]]; then
     return 0

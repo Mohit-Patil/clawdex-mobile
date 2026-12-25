@@ -139,9 +139,10 @@ describe("clawdex init", { concurrency: 4 }, () => {
     assert.equal(refused.status, 1, refused.output);
     assert.match(refused.output, /Delete .*\.env\.secure/);
 
-    const answers = [...START, ["make this file yourself?", DOWN + ENTER], ...KEEP.slice(START.length)];
+    const answers = [...START, ["make this file yourself?", `y${ENTER}`], ...KEEP.slice(START.length)];
     const { status, output } = await computer.init(["--no-start"], answers);
     assert.equal(status, 0, output);
+    assert.equal(fs.statSync(path.join(computer.workspace, ".env.secure")).mode & 0o777, 0o600);
   });
 
   test("a new setup limits the bridge to nothing and ends with the list of agents", async (t) => {
@@ -504,15 +505,17 @@ BRIDGE_PREVIEW_CONNECT_URL=http://192.168.7.20:8788
     );
   });
 
-  test("the file belongs to its owner alone, also when it did not before", async (t) => {
+  test("the file belongs to its owner alone, and one that does not is not taken over", async (t) => {
     const computer = createComputer(t);
     const file = path.join(computer.workspace, ".env.secure");
     await setup(computer, { BRIDGE_NETWORK_MODE: "local" });
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 
     fs.chmodSync(file, 0o644);
-    await setup(computer);
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const { status, output } = await setup(computer);
+    assert.equal(status, 1);
+    assert.match(output, /can have come with this folder .*'clawdex init'/);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o644);
   });
 
   for (const [env, message] of [

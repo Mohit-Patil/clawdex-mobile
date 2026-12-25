@@ -11,6 +11,7 @@ const path = require("node:path");
 const { builtBinaryPath, packagedBinaryPath } = require("./bridge-binary");
 const {
   ENV_FILE,
+  acceptSettings,
   askBridge,
   bridgeAddress,
   bridgeEnvironment,
@@ -39,9 +40,10 @@ const STATE_WORDS = {
 };
 
 /** What the commands know about the bridge of the current folder. */
-function loadContext() {
+async function loadContext() {
   const workspace = workspaceDir();
   const envFile = path.join(workspace, ENV_FILE);
+  await acceptSettings(envFile);
   return { envFile, settings: readSettings(envFile), env: bridgeEnvironment(workspace) };
 }
 
@@ -159,8 +161,8 @@ function nodeProblem(agent, version) {
   return needed && `Node.js ${version} is too old for ${agent}. Version ${needed} or newer is needed.`;
 }
 
-function installClaude() {
-  const { env } = loadContext();
+async function installClaude() {
+  const { env } = await loadContext();
   const { package: name, version } = readAdapterLock()["claude-agent-acp"];
   const node = adapterNodeVersion(env);
   const problem = node ? nodeProblem("Claude", node) : `${env.CLAWDEX_NODE_BIN} does not run.`;
@@ -250,7 +252,7 @@ async function doctor() {
     console.log(`${isOk ? "ok     " : "problem"}  ${text}`);
   };
 
-  const { envFile, settings, env } = loadContext();
+  const { envFile, settings, env } = await loadContext();
   const agents = printList({ envFile, settings, env });
   console.log("");
 
@@ -291,8 +293,8 @@ async function doctor() {
 }
 
 /** Says why the Node of this folder's bridge does not run Codex, or null when it does. */
-function codexNodeProblem() {
-  const node = adapterNodeVersion(loadContext().env);
+async function codexNodeProblem() {
+  const node = adapterNodeVersion((await loadContext()).env);
   return node && nodeProblem("Codex", node);
 }
 
@@ -300,10 +302,10 @@ function codexNodeProblem() {
 async function main(args) {
   switch (args.join(" ")) {
     case "list":
-      printList(loadContext());
+      printList(await loadContext());
       return 0;
     case "install claude":
-      installClaude();
+      await installClaude();
       return 0;
     case "doctor":
       return doctor();

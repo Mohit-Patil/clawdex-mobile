@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-const { ENV_FILE, replaceFile } = require("./bridge-env");
+const { ENV_FILE, restoreSettings, saveSettings } = require("./bridge-env");
 
 const PACKAGE_ROOT = path.resolve(__dirname, "..");
 const IS_WINDOWS = process.platform === "win32";
@@ -50,16 +50,16 @@ function installedVersion() {
 function installClawdex(version) {
   // npm replaces the whole package folder, and `clawdex init` may have been run in it.
   const envFile = path.join(PACKAGE_ROOT, ENV_FILE);
-  const settings = fs.existsSync(envFile) ? fs.readFileSync(envFile, "utf8") : null;
+  restoreSettings(envFile);
+  if (fs.existsSync(envFile)) {
+    saveSettings(envFile);
+  }
   const prefix = globalPrefix();
   const status = runNpm(["install", "-g", `clawdex-mobile@${version}`], {
     cwd: path.dirname(PACKAGE_ROOT), // npm deletes the package folder itself
     env: prefix ? { ...process.env, npm_config_prefix: prefix } : process.env,
   });
-  if (settings !== null && !fs.existsSync(envFile)) {
-    fs.mkdirSync(PACKAGE_ROOT, { recursive: true }); // npm can fail halfway
-    replaceFile(envFile, settings);
-  }
+  restoreSettings(envFile);
   if (status !== 0) {
     throw new Error(`npm could not install clawdex-mobile@${version}`);
   }

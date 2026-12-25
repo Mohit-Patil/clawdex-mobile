@@ -88,10 +88,10 @@ function parseUpgradeArgs(args) {
   return options;
 }
 
-function upgrade(args) {
+async function upgrade(args) {
   const { version, restart, stop } = parseUpgradeArgs(args);
   console.log(`Current clawdex-mobile version: ${installedVersion()}`);
-  const nodeProblem = agents.codexNodeProblem();
+  const nodeProblem = await agents.codexNodeProblem();
   if (nodeProblem) {
     console.warn(`warning: ${nodeProblem}`);
   }

@@ -8,15 +8,19 @@
 //   node bridge-env.js list <file>
 //       Prints the settings, one KEY=value per line, without quotes. Prints nothing when there is
 //       no file.
+//   node bridge-env.js accept <file>
+//       Makes sure that the file belongs to this computer, see acceptSettings. Fails when not.
 //   node bridge-env.js set <file> [--fresh]
 //       Reads changes from standard input, one per line, and leaves every other line of the file as
 //       it is. KEY=value sets, KEY?=value sets when the file has no value for KEY, -KEY removes.
 //       With --fresh the file starts empty.
 
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
+const readline = require("node:readline");
 
 const ENV_FILE = ".env.secure";
 const DEFAULT_PORT = 8787;
@@ -189,6 +193,66 @@ function clawdexHome(env) {
   return path.join(home || os.homedir(), ".clawdex");
 }
 
+/** Where the copy of a settings file lies while npm replaces the folder of that file. */
+function savedCopy(file) {
+  const folder = path.dirname(path.resolve(file));
+  const place = fs.existsSync(folder) ? fs.realpathSync(folder) : folder;
+  const name = crypto.createHash("sha256").update(place).digest("hex").slice(0, 16);
+  return path.join(clawdexHome(process.env), `env-before-update-${name}`);
+}
+
+/** Keeps a copy that outlasts this process: npm can be killed together with it. */
+function saveSettings(file) {
+  const copy = savedCopy(file);
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  replaceFile(copy, fs.readFileSync(file, "utf8"));
+}
+
+/** Puts the copy back when the file is gone, and removes it. */
+function restoreSettings(file) {
+  const copy = savedCopy(file);
+  if (!fs.existsSync(copy)) {
+    return;
+  }
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true }); // npm can fail halfway
+    replaceFile(file, fs.readFileSync(copy, "utf8"));
+  }
+  fs.rmSync(copy);
+}
+
+/**
+ * Has to come before the settings are used: they can start any program and let a stranger in, and
+ * the file can have come with a cloned project. Clawdex leaves it readable for its owner alone, Git
+ * and unzip do not. A person at a terminal is asked, and the answer "yes" gives the file the rights
+ * that say so from then on. Windows has no such rights.
+ */
+async function acceptSettings(file) {
+  restoreSettings(file);
+  const isForeign =
+    process.platform !== "win32" && fs.existsSync(file) && (fs.statSync(file).mode & 0o077) !== 0;
+  if (!isForeign) {
+    return;
+  }
+  if (!process.stdin.isTTY) {
+    throw new Error(
+      `${file} can have come with this folder and is not used until you run 'clawdex init' there and say that it is yours.`,
+    );
+  }
+  console.error(`Clawdex did not write ${file} like this. It can have come with this folder.`);
+  console.error("The settings in such a file can start any program and let a stranger in.");
+  const terminal = readline.createInterface({ input: process.stdin, output: process.stderr });
+  const answer = await new Promise((resolve) => {
+    terminal.on("close", () => resolve(""));
+    terminal.question("Did you make this file yourself? [y/N] ", resolve);
+  });
+  terminal.close();
+  if (!/^y(es)?$/i.test(answer.trim())) {
+    throw new Error(`Delete ${file}, then run 'clawdex init'.`);
+  }
+  fs.chmodSync(file, 0o600);
+}
+
 /** The folder with the bridge's own files. */
 function stateDir(env) {
   return env.BRIDGE_STATE_DIR || path.join(clawdexHome(env), `bridge-${bridgePort(env)}`);
@@ -211,11 +275,13 @@ function parseChanges(input, settings) {
   return changes;
 }
 
-function main([command, file, ...options]) {
+async function main([command, file, ...options]) {
   if (command === "list" && file) {
     for (const [name, value] of Object.entries(readSettings(file))) {
       console.log(`${name}=${value}`);
     }
+  } else if (command === "accept" && file) {
+    await acceptSettings(file);
   } else if (command === "set" && file) {
     const isFresh = options.includes("--fresh") || !fs.existsSync(file);
     const text = isFresh ? "" : fs.readFileSync(file, "utf8");
@@ -227,12 +293,13 @@ function main([command, file, ...options]) {
       fs.chmodSync(file, 0o600);
     }
   } else {
-    throw new Error("usage: bridge-env.js list <file> | set <file> [--fresh]");
+    throw new Error("usage: bridge-env.js list <file> | accept <file> | set <file> [--fresh]");
   }
 }
 
 module.exports = {
   ENV_FILE,
+  acceptSettings,
   askBridge,
   bridgeAddress,
   bridgeEnvironment,
@@ -243,15 +310,15 @@ module.exports = {
   isUnspecifiedHost,
   readSettings,
   replaceFile,
+  restoreSettings,
+  saveSettings,
   stateDir,
   workspaceDir,
 };
 
 if (require.main === module) {
-  try {
-    main(process.argv.slice(2));
-  } catch (error) {
+  main(process.argv.slice(2)).catch((error) => {
     console.error(`error: ${error.message}`);
     process.exitCode = 1;
-  }
+  });
 }

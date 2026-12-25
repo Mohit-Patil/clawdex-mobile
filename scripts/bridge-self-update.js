@@ -8,7 +8,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { ENV_FILE, replaceFile } = require("./bridge-env");
+const { ENV_FILE, acceptSettings, replaceFile } = require("./bridge-env");
 const { PACKAGE_ROOT, installClawdex } = require("./npm");
 
 const LAUNCHER = path.join(PACKAGE_ROOT, "scripts", "start-bridge-secure.js");
@@ -119,6 +119,7 @@ async function main() {
     if (!workspace) {
       throw new Error(`there is no ${ENV_FILE}, so the bridge could not be started again`);
     }
+    await acceptSettings(path.join(workspace, ENV_FILE)); // or the next bridge would not start
 
     report("scheduled", args.action === "update" ? `Updating to ${args.version}.` : "Restarting.");
     await sleep(800); // the bridge still has to answer the phone

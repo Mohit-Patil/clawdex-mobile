@@ -71,6 +71,7 @@ BRIDGE_ENABLED_ENGINES=codex,opencode npm run secure:setup
 Creates/updates:
 
 - `.env.secure` (bridge runtime config + token)
+  - A file that other users of the computer may read did not come from the setup, but perhaps with the project that you cloned, and its settings can start any program. `clawdex init`, `clawdex agents`, `clawdex upgrade` and the start of the bridge ask whether it is yours before they use it. Without a terminal they refuse. Windows has no such check
 - `apps/mobile/.env` (repo checkout only, for local mobile dev builds)
 
 ### 3) Start bridge
@@ -252,6 +253,7 @@ These variables of version 5 have no effect any more: `BRIDGE_OPENCODE_HOST`, `B
 |---|---|
 | `.env.secure`, `.bridge.log` | Settings and log, in the folder in which you ran `clawdex init`. In a Git repository the bridge adds them to `.git/info/exclude`, because the token is in them |
 | `~/.clawdex/bridge-<port>/` | What the bridge remembers: names and archive marks of chats, times of turns, trusted folders, devices for notifications. No text of your chats |
+| `~/.clawdex/env-before-update-<id>` | Only during an update, when `.env.secure` lies in the folder of the package, which npm replaces: a copy of it. After an update that was cut off, the next start or update puts it back |
 | `~/.clawdex/agents/` | The adapters of Codex and Claude |
 | `~/.clawdex/agents.json` | Agents of your own, if you add some |
 | `BRIDGE_WORKDIR/.clawdex-mobile-attachments` | Attachments from the phone. The bridge deletes them after 30 days |

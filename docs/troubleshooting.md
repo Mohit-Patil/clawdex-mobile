@@ -45,6 +45,7 @@ npm run stop:services
 
 - `.bridge.log` holds the reason, in the folder in which you ran `clawdex init`.
 - If the port is taken, `clawdex stop` ends the other bridge of this folder. Or choose another `BRIDGE_PORT` in `.env.secure`.
+- ".env.secure can have come with this folder" means that other users may read the file, as Git and unzip leave it. Run `clawdex init` in the folder and answer whether you made the file. On a disk without such rights (a Windows drive in WSL) the question comes each time: use a folder on another disk.
 - "cannot write to ..." names a file in `~/.clawdex/bridge-<port>/`. The bridge works without it, but forgets names, trust decisions and devices at the next start. Give the folder back to your user.
 - A file that ends with `.bad-<number>` there was broken. The bridge has put it aside and started with an empty one.
 

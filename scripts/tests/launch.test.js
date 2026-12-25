@@ -108,6 +108,17 @@ describe("the launcher in the background", { concurrency: 4 }, () => {
     assert.equal(fs.existsSync(path.join(computer.workspace, ".bridge.pid")), false);
   });
 
+  test("does not use settings that came with a project", async (t) => {
+    const computer = await createComputer(t);
+    fs.chmodSync(path.join(computer.workspace, ".env.secure"), 0o644);
+
+    const { status, output } = await launch(computer);
+
+    assert.equal(status, 1);
+    assert.match(output, /^error: .*\/\.env\.secure can have come with this folder .*'clawdex init'.*\n$/);
+    assert.deepEqual(computer.bridges(), []);
+  });
+
   test("needs a file with settings", async (t) => {
     const computer = await createComputer(t);
 
@@ -360,6 +371,45 @@ rm -r "$folder" && cp -R '${newPackage}' "$folder"`,
     assert.equal(report.state, "failed");
     assert.match(report.message, /^The update failed: npm could not install clawdex-mobile@9\.9\.9\. /);
     assert.equal(computer.read(".env.secure"), computer.settings);
+  });
+
+  test("settings in the package folder outlast an update that is killed", async (t) => {
+    const computer = await createComputer(t);
+    computer.workspace = computer.packageDir;
+    computer.write(".env.secure", computer.settings);
+    await launch(computer);
+    const copies = () =>
+      fs.readdirSync(path.join(computer.home, ".clawdex")).filter((name) => name.startsWith("env-"));
+    // It ends the process that started it as well, as a computer does that is switched off.
+    const program = computer.addProgram("npm", `rm '${computer.packageDir}/.env.secure'; kill -9 $PPID; exit 1`);
+
+    await runUpdater(computer, { action: "update" });
+    assert.equal(fs.existsSync(path.join(computer.packageDir, ".env.secure")), false);
+    const [copy] = copies();
+    assert.equal(fs.statSync(path.join(computer.home, ".clawdex", copy)).mode & 0o777, 0o600);
+
+    const { status, output } = await launch(computer);
+    assert.equal(status, 0, output);
+    assert.equal(computer.read(".env.secure"), computer.settings);
+    assert.deepEqual(copies(), []);
+
+    fs.rmSync(program);
+    addNewVersion(computer);
+    const { report } = await runUpdater(computer, { action: "update" });
+    assert.equal(report.state, "completed", report.message);
+    assert.deepEqual(copies(), []);
+  });
+
+  test("a restart does not stop the bridge when its settings would not be used", async (t) => {
+    const computer = await createComputer(t);
+    await launch(computer);
+    fs.chmodSync(path.join(computer.workspace, ".env.secure"), 0o644);
+
+    const { report } = await runUpdater(computer);
+
+    assert.equal(report.state, "failed");
+    assert.match(report.message, /clawdex init/);
+    assert.equal(isRunning(computer.bridges()[0]), true);
   });
 
   test("when the bridge does not start again the phone's next bridge can say why", async (t) => {
