@@ -421,10 +421,10 @@ private struct BannerSurface: ViewModifier {
     }
 }
 
-private extension BannerBar {
+extension BannerBar {
     /// What an action came to: done, or refused.
-    init(_ isDone: Bool, title: String, text: String?) {
-        self.init(symbol: isDone ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", tone: isDone ? .done : .failed, title: title, text: text)
+    init(_ isDone: Bool, title: String, text: String?, isCard: Bool = false) {
+        self.init(symbol: isDone ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", tone: isDone ? .done : .failed, title: title, text: text, isCard: isCard)
     }
 }
 
