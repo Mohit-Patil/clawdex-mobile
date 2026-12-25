@@ -1,5 +1,5 @@
 import Foundation
-#if canImport(UIKit) && !LINUX_TYPECHECK
+#if canImport(UIKit)
 import UIKit
 #endif
 
@@ -7,7 +7,7 @@ import UIKit
 enum Clipboard {
     /// Copies plain text. Every Copy action in the app goes through here.
     static func copy(_ text: String) {
-        #if canImport(UIKit) && !LINUX_TYPECHECK
+        #if canImport(UIKit)
         UIPasteboard.general.string = text
         #endif
     }

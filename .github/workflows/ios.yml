@@ -17,12 +17,18 @@ concurrency:
 
 jobs:
   core:
-    name: Core package
+    name: Core package (Swift ${{ matrix.swift }})
     runs-on: ubuntu-latest
-    container: swift:6.4-noble
+    container: swift:${{ matrix.swift }}-noble
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 6.3 comes with Xcode 26.6, 6.4 with Xcode 27.
+        swift: ["6.3", "6.4"]
     steps:
       - uses: actions/checkout@v7
+      - run: apps/ios/Tools/check-sources.sh
       - run: swift test --package-path apps/ios/Packages/ClawdexKit
 
   app:
@@ -71,9 +77,6 @@ jobs:
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
 
-      - name: Package tests on the Mac
-        run: swift test --package-path Packages/ClawdexKit
-
       # Ad hoc signing needs no account. Do not use CODE_SIGNING_ALLOWED=NO here: it drops the
       # entitlements, and the Keychain then fails in the simulator with -34018.
       - name: Build
@@ -82,7 +85,7 @@ jobs:
           xcodebuild build-for-testing -project Clawdex.xcodeproj -scheme Clawdex \
             -destination "id=$UDID" -derivedDataPath "$OUT" \
             -clonedSourcePackagesDirPath "$OUT/SourcePackages" \
-            -skipPackagePluginValidation -skipMacroValidation \
+            -skipPackagePluginValidation -skipMacroValidation -disableAutomaticPackageResolution \
             CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO \
             | xcbeautify --renderer github-actions
 
@@ -129,3 +132,8 @@ jobs:
           name: test-results-${{ matrix.device }}
           path: apps/ios/build/Tests*.xcresult
           if-no-files-found: ignore
+
+      # Last, because the Linux job runs the same tests. Here they check Apple's Foundation.
+      - name: Package tests on the Mac
+        if: ${{ !cancelled() }}
+        run: swift test --package-path Packages/ClawdexKit

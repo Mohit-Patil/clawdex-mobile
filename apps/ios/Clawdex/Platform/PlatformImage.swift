@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Turns image bytes into something SwiftUI can draw. Why not SwiftUI alone: `Image` cannot be made from bytes.
-/// The platform piece adds the ImageIO branch in this file behind `#if canImport(ImageIO) && !LINUX_TYPECHECK`
+/// The platform piece adds the ImageIO branch in this file behind `#if canImport(ImageIO)`
 /// (`CGImageSourceCreateThumbnailAtIndex`, so a large photo is never decoded at full size).
 enum PlatformImage {
     /// Decodes `data` at no more than `maxPixel` on its long side. Nil when the bytes are no image (and always in the
