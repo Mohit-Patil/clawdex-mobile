@@ -12,6 +12,8 @@
   "claude-agent-acp": {
     "package": "@agentclientprotocol/claude-agent-acp",
     "version": "0.119.2",
-    "node": ">=22"
+    "node": ">=22",
+    "integrity": "sha512-q8WvXvC+k6AbGw42kZhDe05TSTZ6PlADdm2OAblvc8RBarMNDTuv3ck0i1QEEAqTHgMkKqExh2tk/KzudGTz9g==",
+    "lock": "claude/package-lock.json"
   }
 }

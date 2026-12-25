@@ -2,23 +2,42 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
-const fs = require("node:fs");
 const path = require("node:path");
-const os = require("node:os");
 
-function printUsage() {
-  console.log(`Usage: clawdex <command> [options]
+const agents = require("../scripts/agents");
+const { PACKAGE_ROOT, installClawdex, installedVersion } = require("../scripts/npm");
+const trust = require("../scripts/trust");
+
+const USAGE = `Usage: clawdex <command> [options]
 
 Commands:
-  init [--no-start] [--engine codex|opencode|cursor] [--engines codex,opencode,cursor]
+  init [--no-start] [--engine codex|opencode|claude|cursor] [--engines codex,opencode,claude,cursor]
       Run interactive bridge onboarding and secure setup.
       By default, this also starts the secure bridge in the background.
       Use --no-start to configure only.
-      Use --engine or --engines to choose the backend harnesses written to .env.secure.
+      Use --engine or --engines to limit the bridge to these agents.
 
   stop
       Stop bridge services for this project.
       Also stops a local Expo dev process if one was started from this checkout.
+
+  agents list
+      Show the agents on this computer: state, versions, what to do.
+
+  agents install claude
+      Install the adapter that Claude needs.
+
+  agents doctor
+      Show the agents and check the bridge. The exit code is 1 when something is wrong.
+
+  trust <folder> [--agent codex|claude]
+      Let the agent use the settings that this project brings along. Default agent: codex.
+
+  trust --list
+      Show these decisions.
+
+  trust --remove <folder> [--agent codex|claude]
+      Take a decision back, for one agent or for all.
 
   upgrade [--version <latest|x.y.z>] [--restart]
   update  [--version <latest|x.y.z>] [--restart]
@@ -30,188 +49,118 @@ Commands:
 
   help
       Show this help.
-`);
+`;
+
+/** Runs a program in this terminal and returns its exit code. */
+function run(command, args) {
+  const { status, error } = spawnSync(command, args, { stdio: "inherit" });
+  if (error) {
+    throw new Error(`${command} could not be started: ${error.message}`);
+  }
+  return status ?? 1;
 }
 
-function runCommand(command, args = [], options = {}) {
-  const workspaceRoot = process.env.CLAWDEX_WORKSPACE_ROOT || process.cwd();
-  const child = spawnSync(command, args, {
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      CLAWDEX_WORKSPACE_ROOT: workspaceRoot,
-      INIT_CWD: process.env.INIT_CWD || workspaceRoot,
-    },
-    cwd: process.cwd(),
-    ...options,
-  });
-
-  if (child.error) {
-    return {
-      ok: false,
-      status: child.status ?? 1,
-      error: child.error,
-    };
-  }
-
-  return {
-    ok: (child.status ?? 1) === 0,
-    status: child.status ?? 1,
-    error: null,
-  };
-}
-
-function runScript(scriptName, args = [], { exitOnComplete = true } = {}) {
-  const scriptPath = path.resolve(__dirname, "..", "scripts", scriptName);
-  if (!fs.existsSync(scriptPath)) {
-    console.error(`error: script not found at ${scriptPath}`);
-    process.exit(1);
-  }
-
-  const result = runCommand(scriptPath, args);
-  if (!result.ok && result.error) {
-    console.error(`error: failed to run ${scriptName}: ${result.error.message}`);
-  }
-
-  if (exitOnComplete) {
-    process.exit(result.status);
-  }
-
-  return result;
-}
-
-function runInit(args) {
-  runScript("setup-wizard.sh", args);
-}
-
-function runStop(args) {
-  runScript("stop-services.sh", args);
-}
-
-function getCliVersion() {
-  const packageJsonPath = path.resolve(__dirname, "..", "package.json");
-  try {
-    const parsed = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
-    return parsed.version || "unknown";
-  } catch {
-    return "unknown";
-  }
+function runScript(name, args = []) {
+  return run(path.join(PACKAGE_ROOT, "scripts", name), args);
 }
 
 function parseUpgradeArgs(args) {
-  let targetVersion = "latest";
-  let restart = false;
-  let noStop = false;
-
+  const options = { version: "latest", restart: false, stop: true };
   for (let i = 0; i < args.length; i += 1) {
-    const value = args[i];
-    if (value === "--version") {
-      const candidate = args[i + 1];
-      if (!candidate || candidate.startsWith("-")) {
+    if (args[i] === "--version") {
+      i += 1;
+      options.version = args[i];
+      if (!options.version || options.version.startsWith("-")) {
         throw new Error("--version requires a value (for example: latest, 1.1.2)");
       }
-      targetVersion = candidate;
-      i += 1;
-      continue;
+    } else if (args[i] === "--restart") {
+      options.restart = true;
+    } else if (args[i] === "--no-stop") {
+      options.stop = false;
+    } else {
+      throw new Error(`unknown option '${args[i]}'`);
     }
-
-    if (value === "--restart") {
-      restart = true;
-      continue;
-    }
-
-    if (value === "--no-stop") {
-      noStop = true;
-      continue;
-    }
-
-    if (value === "--help" || value === "-h") {
-      printUsage();
-      process.exit(0);
-    }
-
-    throw new Error(`unknown option '${value}'`);
   }
-
-  return { targetVersion, restart, noStop };
+  return options;
 }
 
-function runUpgrade(args) {
-  let options;
-  try {
-    options = parseUpgradeArgs(args);
-  } catch (error) {
-    console.error(`error: ${error.message}`);
-    process.exit(1);
+function upgrade(args) {
+  const { version, restart, stop } = parseUpgradeArgs(args);
+  console.log(`Current clawdex-mobile version: ${installedVersion()}`);
+  const nodeProblem = agents.codexNodeProblem();
+  if (nodeProblem) {
+    console.warn(`warning: ${nodeProblem}`);
   }
-
-  const previousVersion = getCliVersion();
-  const packageSpecifier =
-    options.targetVersion === "latest"
-      ? "clawdex-mobile@latest"
-      : `clawdex-mobile@${options.targetVersion}`;
-
-  console.log(`Current clawdex-mobile version: ${previousVersion}`);
-  if (!options.noStop) {
+  if (stop) {
     console.log("Stopping running local services before upgrade...");
-    const stopResult = runScript("stop-services.sh", [], { exitOnComplete: false });
-    if (!stopResult.ok) {
-      console.error("error: failed to stop services before upgrade.");
-      process.exit(stopResult.status);
+    if (runScript("stop-services.sh") !== 0) {
+      throw new Error("failed to stop services before upgrade.");
     }
   }
 
-  console.log(`Upgrading via npm: ${packageSpecifier}`);
-  const installResult = runCommand("npm", ["install", "-g", packageSpecifier]);
-  if (!installResult.ok) {
-    const platformHint =
-      os.platform() === "win32"
+  console.log(`Upgrading via npm: clawdex-mobile@${version}`);
+  try {
+    installClawdex(version);
+  } catch (error) {
+    const hint =
+      process.platform === "win32"
         ? "Run terminal as Administrator and retry."
         : "If this is a permissions error, retry with sudo or fix npm global prefix.";
-    console.error(`error: upgrade failed. ${platformHint}`);
-    process.exit(installResult.status);
+    throw new Error(`${error.message}. ${hint} Start the bridge again with 'clawdex init'.`);
   }
 
   console.log("Upgrade completed.");
-  if (options.restart) {
+  if (restart) {
     console.log("Restarting with updated setup: clawdex init");
-    const restartResult = runCommand("clawdex", ["init"]);
-    process.exit(restartResult.status);
+    return run(process.execPath, [__filename, "init"]); // npm has put the new version here
+  }
+  console.log("Run 'clawdex init' to start services with the updated version.");
+  return 0;
+}
+
+/** Returns the exit code. */
+async function main([command, ...args]) {
+  // The folder of the bridge that is meant: every script takes it from here.
+  process.env.CLAWDEX_WORKSPACE_ROOT ||= process.cwd();
+  process.env.INIT_CWD ||= process.env.CLAWDEX_WORKSPACE_ROOT;
+
+  // The setup wizard has a help text of its own.
+  const asksForHelp = command !== "init" && args.some((arg) => arg === "--help" || arg === "-h");
+  if (!command || ["help", "--help", "-h"].includes(command) || asksForHelp) {
+    console.log(USAGE);
+    return 0;
   }
 
-  console.log("Run 'clawdex init' to start services with the updated version.");
-  process.exit(0);
+  switch (command) {
+    case "init":
+      return runScript("setup-wizard.sh", args);
+    case "stop":
+      return runScript("stop-services.sh", args);
+    case "agents":
+      return agents.main(args);
+    case "trust":
+      return trust.main(args);
+    case "upgrade":
+    case "update":
+      return upgrade(args);
+    case "version":
+    case "--version":
+    case "-v":
+      console.log(installedVersion());
+      return 0;
+    default:
+      console.error(`error: unknown command '${command}'`);
+      console.log(USAGE);
+      return 1;
+  }
 }
 
-function runVersion() {
-  console.log(getCliVersion());
-  process.exit(0);
-}
-
-const argv = process.argv.slice(2);
-const command = argv[0];
-
-if (!command || command === "help" || command === "--help" || command === "-h") {
-  printUsage();
-  process.exit(0);
-}
-
-if (command === "init") {
-  runInit(argv.slice(1));
-}
-
-if (command === "stop") {
-  runStop(argv.slice(1));
-}
-
-if (command === "upgrade" || command === "update") {
-  runUpgrade(argv.slice(1));
-}
-
-if (command === "version" || command === "--version" || command === "-v") {
-  runVersion();
-}
-
-console.error(`error: unknown command '${command}'`);
-printUsage();
-process.exit(1);
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error) => {
+    console.error(`error: ${error.message}`);
+    process.exitCode = 1;
+  },
+);

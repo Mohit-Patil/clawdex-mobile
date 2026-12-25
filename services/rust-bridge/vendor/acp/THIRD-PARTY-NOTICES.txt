@@ -2,6 +2,11 @@ codex-acp 2.18.0 is a single file that contains code of the packages below.
 
 Versions are the ones npm resolved when this file was written by scripts/update-acp-adapters.js.
 
+The Claude adapter is not part of this package. `clawdex agents install claude` gets it
+(@agentclientprotocol/claude-agent-acp, Apache-2.0) and the packages it needs from npm, each
+with its own licence. One of them, @anthropic-ai/claude-agent-sdk, is not open source: its use
+is subject to the agreements at https://code.claude.com/docs/en/legal-and-compliance.
+
 ------------------------------------------------------------------------
 @agentclientprotocol/sdk 2.16.1 (Apache-2.0)
 

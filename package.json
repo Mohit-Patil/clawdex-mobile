@@ -35,18 +35,23 @@
     "bin/clawdex.js",
     "docs/setup-and-operations.md",
     "docs/troubleshooting.md",
+    "scripts/agents.js",
     "scripts/bridge-binary.js",
+    "scripts/bridge-env.js",
     "scripts/bridge-self-update.js",
+    "scripts/npm.js",
     "scripts/setup-secure-dev.sh",
     "scripts/setup-wizard.sh",
     "scripts/start-bridge-secure.js",
     "scripts/stop-services.sh",
+    "scripts/trust.js",
     "services/cursor-app-server/dist",
     "services/cursor-app-server/README.md",
     "services/cursor-app-server/package.json",
     "services/rust-bridge/Cargo.lock",
     "services/rust-bridge/Cargo.toml",
     "services/rust-bridge/src",
+    "services/rust-bridge/vendor/acp",
     "vendor/bridge-binaries"
   ],
   "workspaces": [
@@ -78,7 +83,7 @@
     "build": "npm run --workspaces build",
     "typecheck": "npm run --workspaces typecheck",
     "lint": "npm run --workspaces lint",
-    "test": "npm run test -w @codex/mac-bridge && npm run test -w apps/mobile && npm run test -w @codex/rust-bridge && npm run test -w @clawdex/cursor-app-server",
+    "test": "node --test scripts/tests/*.test.js && npm run test -w @codex/mac-bridge && npm run test -w apps/mobile && npm run test -w @codex/rust-bridge && npm run test -w @clawdex/cursor-app-server",
     "teardown": "./scripts/teardown.sh"
   }
 }
