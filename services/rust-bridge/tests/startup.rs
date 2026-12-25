@@ -124,10 +124,25 @@ mod with_an_agent {
             self.client.get(format!("http://{}{path}", self.address))
         }
 
+        /// Waits until the bridge writes an error that begins like this.
+        async fn says(&mut self, start: &str) {
+            loop {
+                let line = within(LIMIT, self.errors.next_line()).await.unwrap();
+                if line.expect("another error").starts_with(start) {
+                    return;
+                }
+            }
+        }
+
         /// Asks it politely to end. Returns the exit code.
         async fn end(mut self) -> Option<i32> {
             let id = self.process.id().unwrap() as i32;
             assert_eq!(unsafe { libc::kill(id, libc::SIGTERM) }, 0);
+            self.says("shutdown signal received").await;
+            // Whoever would hear that it is well would send the signal again.
+            if let Ok(answer) = within(END, self.get("/health").send()).await {
+                assert_eq!(answer.status(), 503);
+            }
             within(END, self.process.wait()).await.unwrap().code()
         }
     }
@@ -212,9 +227,9 @@ mod with_an_agent {
         command.env("BRIDGE_STATE_DIR", &state);
         let mut bridge = Bridge::start(command).await;
         assert_eq!(status(bridge.get("/health")).await, 200);
-        let error = within(LIMIT, bridge.errors.next_line()).await.unwrap();
-        let error = error.unwrap();
-        assert!(error.contains(state.to_str().unwrap()), "{error}");
+        bridge
+            .says(&format!("cannot write to {}: ", state.display()))
+            .await;
         assert_eq!(bridge.end().await, Some(0));
     }
 }

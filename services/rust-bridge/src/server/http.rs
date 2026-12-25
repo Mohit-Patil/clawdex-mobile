@@ -13,10 +13,7 @@ use crate::{
     v2::PROTOCOLS,
     *,
 };
-use axum::{
-    middleware::{from_fn_with_state, Next},
-    routing::post,
-};
+use axum::{middleware::Next, routing::post};
 
 /// What the new apps reach under `/v2` (docs/bridge-protocol.md, sections 2 and 12).
 pub struct NewApps {
@@ -36,48 +33,58 @@ impl NewApps {
             sockets,
         } = self;
         let upload = |request: Request| async move { uploads::post(&uploads, request).await };
-        let known = sockets.clone();
-        let file = |request: Request| async move {
-            let in_session = move |path: &Path| match &known {
-                Some(sockets) => sockets.edge().in_session_folder(path),
-                None => false,
-            };
-            files::serve(&paths, in_session, request).await
-        };
+        let in_session = in_session_folder(sockets.clone());
+        let file =
+            |request: Request| async move { files::serve(&paths, in_session, request).await };
         let mut routes = Router::new()
             .route("/uploads", post(upload))
             .route("/files", get(file));
-        if let Some(sockets) = &sockets {
-            let socket = get(Sockets::open).with_state(sockets.clone());
-            routes = routes.route("/rpc", socket);
+        if let Some(sockets) = sockets {
+            routes = routes.route("/rpc", get(Sockets::open).with_state(sockets));
         }
         // Around all of `/v2`, so that a stranger does not even learn which paths there are.
-        let door = Arc::new((token, sockets));
-        Router::new().nest_service("/v2", routes.layer(from_fn_with_state(door, enter)))
+        let door = from_fn_with_state(token.map(Arc::from), enter);
+        Router::new().nest_service("/v2", routes.layer(door))
     }
 }
 
-type Door = (Option<String>, Option<Sockets>);
+/// Whether a path lies in the folder of a session that the bridge knows.
+fn in_session_folder(sockets: Option<Sockets>) -> impl Fn(&Path) -> bool + Clone + Send {
+    move |path| match &sockets {
+        Some(sockets) => sockets.edge().in_session_folder(path),
+        None => false,
+    }
+}
 
-async fn enter(State(door): State<Arc<Door>>, request: Request, next: Next) -> Response {
-    let (token, sockets) = &*door;
+async fn enter(State(token): State<Option<Arc<str>>>, request: Request, next: Next) -> Response {
     let Some(token) = token else {
         let message = "This bridge runs without a token. Set one up with `clawdex init`.";
         let error = CoreError::new(ErrorCode::NotSupported, message);
         return (StatusCode::FORBIDDEN, error).into_response();
     };
     let given = extract_bearer_token(request.headers());
-    if !given.is_some_and(|given| constant_time_eq(given, token)) {
+    if !given.is_some_and(|given| constant_time_eq(given, &token)) {
         return unauthorized();
     }
-    if sockets.as_ref().is_some_and(Sockets::are_closing) {
-        let message = "The bridge is restarting. Try again in a few seconds.";
-        let error = CoreError::new(ErrorCode::BridgeShuttingDown, message);
-        return error
-            .with(|data| data.retry_after_ms = Some(5_000))
-            .into_response();
-    }
     next.run(request).await
+}
+
+/// A bridge that ends says so on every page, also on `/health`: the launcher takes one that says
+/// that it is well for one that did not hear the signal. It would send it again, and a second
+/// signal kills the agents.
+pub(crate) async fn unless_ending(
+    State(ending): State<Arc<AtomicBool>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !ending.load(Ordering::SeqCst) {
+        return next.run(request).await;
+    }
+    let message = "The bridge is restarting. Try again in a few seconds.";
+    let error = CoreError::new(ErrorCode::BridgeShuttingDown, message);
+    error
+        .with(|data| data.retry_after_ms = Some(5_000))
+        .into_response()
 }
 
 /// What the shipped apps and the menu of the Mac app read.
@@ -138,7 +145,8 @@ pub(crate) async fn local_image_handler(
         return unauthorized();
     }
 
-    local_image(&state.paths, |_| false, &query.path).await
+    let in_session = in_session_folder(state.sockets.clone());
+    local_image(&state.paths, in_session, &query.path).await
 }
 
 #[cfg(test)]

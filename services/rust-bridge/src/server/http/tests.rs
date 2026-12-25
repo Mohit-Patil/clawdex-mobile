@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::{Error, Message as Frame};
 struct Bridge {
     folder: Folder,
     core: FakeCore,
-    sockets: Sockets,
+    ending: Arc<AtomicBool>,
     server: Server,
 }
 
@@ -29,20 +29,23 @@ impl Bridge {
     async fn with_token(token: Option<&str>) -> Self {
         let folder = Folder::new();
         let core = FakeCore::new(&[]);
-        let sockets = Sockets::new(edge(&core, "hello"));
         let state = StateDir::at(folder.at("private")).unwrap();
         let apps = NewApps {
             token: token.map(str::to_string),
             paths: folder.rules(false),
             uploads: Uploads::new(&folder.at(""), state),
-            sockets: Some(sockets.clone()),
+            sockets: Some(Sockets::new(edge(&core, "hello"))),
         };
-        let server = Server::start(apps.router()).await;
+        let ending = Arc::new(AtomicBool::new(false));
+        let router = apps
+            .router()
+            .route("/health", get(health_handler).with_state(Instant::now()))
+            .layer(from_fn_with_state(ending.clone(), unless_ending));
         Self {
+            server: Server::start(router).await,
             folder,
             core,
-            sockets,
-            server,
+            ending,
         }
     }
 
@@ -254,8 +257,22 @@ async fn what_is_too_large_or_outside_is_refused_as_the_examples_show() {
 async fn the_folder_of_a_session_is_open_to_its_apps() {
     let bridge = Bridge::start().await;
     let elsewhere = Folder::new();
-    let path = elsewhere.write("src/a.rs", "fn main() {}");
-    assert_eq!(bridge.file(&path).send().await.unwrap().status(), 403);
+    let path = elsewhere.write("src/a.png", b"\x89PNG\r\n\x1a\n");
+    let state = AppState {
+        paths: bridge.folder.rules(false),
+        sockets: Some(Sockets::new(edge(&bridge.core, "hello"))),
+        ..(*build_test_state().await).clone()
+    };
+    let shipped = Router::new().route("/local-image", get(local_image_handler));
+    let shipped = Server::start(shipped.with_state(Arc::new(state))).await;
+    let image = || {
+        let request = shipped.request("GET", "/local-image");
+        let path = [("path", path.to_str().unwrap())];
+        request.query(&path).bearer_auth("secret-token")
+    };
+    for request in [bridge.file(&path), image()] {
+        assert_eq!(request.send().await.unwrap().status(), 403);
+    }
 
     let mut changed: HelloResult = result("hello");
     let mut row = changed.sessions.sessions.remove(0);
@@ -268,30 +285,32 @@ async fn the_folder_of_a_session_is_open_to_its_apps() {
         },
         first_list: None,
     });
-    let file = bridge.file(&path).send().await.unwrap();
-    assert_eq!(file.text().await.unwrap(), "fn main() {}");
+    for request in [bridge.file(&path), image()] {
+        assert_eq!(request.send().await.unwrap().status(), 200);
+    }
 }
 
 #[tokio::test]
-async fn a_bridge_that_shuts_down_takes_nothing_new() {
+async fn a_bridge_that_ends_says_so_and_takes_nothing_new() {
     let bridge = Bridge::start().await;
-    bridge.sockets.close().await;
+    let health = bridge.request("GET", "/health");
+    assert_eq!(status_and_body(health).await.0, 200);
+
+    bridge.ending.store(true, Ordering::SeqCst);
     let error = &example("error.bridge_shutting_down")["error"];
-    for (method, path) in [("POST", "/v2/uploads"), ("GET", "/v2/files")] {
+    for (method, path) in [
+        ("GET", "/health"),
+        ("POST", "/v2/uploads"),
+        ("GET", "/v2/files"),
+    ] {
         let (status, mut body) = status_and_body(bridge.request(method, path)).await;
-        assert_eq!(status, 503);
+        assert_eq!(status, 503, "{path}");
         let message = body["error"].as_object_mut().unwrap().remove("message");
         assert_eq!(message.unwrap(), error["message"]);
         assert_eq!(body["error"], error["data"]);
     }
-    let (status, _) = bridge
-        .connect("/v2/rpc", Some("<token>"))
-        .await
-        .unwrap_err();
-    assert_eq!(status, 503);
-    // It is still not for strangers.
-    let stranger = bridge.server.request("GET", "/v2/files");
-    assert_eq!(stranger.send().await.unwrap().status(), 401);
+    let refused = bridge.connect("/v2/rpc", Some("<token>")).await;
+    assert_eq!(refused.unwrap_err().0, 503);
 }
 
 #[tokio::test]

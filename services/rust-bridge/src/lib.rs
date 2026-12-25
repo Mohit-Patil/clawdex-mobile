@@ -12,6 +12,7 @@ use axum::{
         },
         HeaderMap, HeaderValue, Method, StatusCode, Uri,
     },
+    middleware::from_fn_with_state,
     response::{IntoResponse, Response},
     routing::get,
     serve::ListenerExt,
@@ -172,6 +173,11 @@ async fn serve() -> Result<(), String> {
     let uploads = Uploads::new(paths.root(), state_dir);
     tokio::spawn(uploads.clone().sweep_daily());
 
+    let ending = Arc::new(AtomicBool::new(false));
+    let end = |signal: &str| {
+        ending.store(true, Ordering::SeqCst);
+        eprintln!("shutdown signal received ({signal})");
+    };
     let (engines, ready) = watch::channel(None);
     let new_apps = NewApps {
         token: config.auth_token.clone(),
@@ -185,7 +191,8 @@ async fn serve() -> Result<(), String> {
         .route("/status", get(late(status_handler, &ready)))
         .route("/local-image", get(late(local_image_handler, &ready)))
         .route("/rpc", get(late(ws_handler, &ready)))
-        .merge(new_apps.router());
+        .merge(new_apps.router())
+        .layer(from_fn_with_state(ending.clone(), unless_ending));
     let listener = listener.tap_io(|connection| {
         // Words appear as the agent writes them. Without this the system collects small frames, and
         // nothing worse happens.
@@ -221,15 +228,14 @@ async fn serve() -> Result<(), String> {
     let state = tokio::select! {
         state = start_engines(config, started_at, paths, uploads) => state?,
         signal = signals.next() => {
-            eprintln!("shutdown signal received ({signal}) while the engines start");
+            end(signal);
             return Ok(());
         }
     };
     state.preview.set_available(has_preview);
     engines.send_replace(Some(state.clone()));
 
-    let signal = signals.next().await;
-    eprintln!("shutdown signal received ({signal}), terminating managed backends");
+    end(signals.next().await);
     // The port stays taken until the end, so that the next bridge does not meet this one.
     tokio::select! {
         () = state.backend.shutdown() => {}
