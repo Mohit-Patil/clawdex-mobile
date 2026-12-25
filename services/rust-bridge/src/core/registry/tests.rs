@@ -1,4 +1,5 @@
 mod create;
+mod trust;
 
 use super::*;
 use crate::{

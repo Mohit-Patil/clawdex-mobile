@@ -4,7 +4,7 @@ use super::{listed::Listed, no_session, New, Registry};
 use crate::{
     acp::{
         agent::AgentConn,
-        profile::{classify, FailedCall},
+        profile::{classify, FailedCall, RecordedTrust},
     },
     core::{
         api::{
@@ -106,7 +106,16 @@ impl Registry {
         }
 
         let cwd = new.cwd.to_string_lossy().into_owned();
-        let params = self.folder_params(&agent.id, &cwd, None)?;
+        let params = match self.folder_params(&agent.id, &cwd, None) {
+            // Right after the bridge started the list can still show that the person has worked in
+            // the folder.
+            Err(refusal) if self.asks_sessions(&agent.id) => {
+                let listed = self.wait_for_first_list(&agent.id).await;
+                listed.map_err(|_| refusal)?;
+                self.folder_params(&agent.id, &cwd, None)
+            }
+            params => params,
+        }?;
         let conn = self.agents.conn(&agent.id).await?;
         let (id, own_id, result) = self.ask(&agent, &*conn, "session/new", params).await?;
 
@@ -229,18 +238,38 @@ impl Registry {
     /// The params of `session/new`, `session/load`, `session/resume` and `session/fork`: the calls
     /// that give the agent a folder. Nobody else makes them, because the settings in a folder can
     /// start programs on this computer. The error is `folder_untrusted`.
+    ///
+    /// OpenCode starts them without a question. So the person has long agreed in a project where they
+    /// used it before, and only a session of its own shows that. One that the bridge made does not
+    /// count: the settings may have come to the folder later.
     pub fn folder_params(
         &self,
         agent_id: &AgentId,
         cwd: &str,
         own_id: Option<&str>,
     ) -> Result<Value> {
-        self.agents.folder_ok(agent_id, Path::new(cwd))?;
+        let folder = Path::new(cwd);
+        if let Err(refusal) = self.agents.folder_ok(agent_id, folder) {
+            let root = refusal.data.root.as_deref().map(Path::new);
+            let was_used = root.is_some_and(|root| self.index.was_used_in(root, agent_id));
+            if !(was_used && self.asks_sessions(agent_id)) {
+                return Err(refusal);
+            }
+            // The answer stays the same when that session goes.
+            self.agents.trust_by_sessions(agent_id, folder)?;
+        }
         let mut params = json!({ "cwd": cwd, "mcpServers": [] });
         if let Some(own_id) = own_id {
             params["sessionId"] = own_id.into();
         }
         Ok(params)
+    }
+
+    /// Whether a session that the person had without the bridge says that they trust its folder.
+    fn asks_sessions(&self, agent_id: &AgentId) -> bool {
+        let profile = self.agents.profile(agent_id);
+        let rule = profile.and_then(|profile| profile.trust);
+        rule.is_some_and(|rule| rule.recorded == RecordedTrust::Sessions)
     }
 
     /// Puts the approval mode that the person chose for new sessions of the agent before the

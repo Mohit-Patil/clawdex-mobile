@@ -6,13 +6,13 @@ use crate::{
         api::ListQuery,
         error::{CoreError, Result},
         model::{
-            AgentId, ErrorCode, Ms, Request, RequestState, Rev, SessionId, SessionRow,
-            SessionsChanged, SessionsPage, Workspace,
+            AgentId, ErrorCode, Ms, Request, RequestState, Rev, SessionId, SessionOrigin,
+            SessionRow, SessionsChanged, SessionsPage, Workspace,
         },
         timeline::{json_len, FRAME_BYTES},
     },
     id::instance,
-    paths::real_path,
+    paths::{normalize_path, real_path},
 };
 use std::{cmp::Reverse, collections::HashMap, path::Path};
 
@@ -101,16 +101,35 @@ impl Index {
 
     /// `path` has no links. The agents name the folders as somebody typed them.
     pub fn in_session_folder(&self, path: &Path) -> bool {
-        let held = self.held();
-        let mut folders: Vec<_> = held.rows().map(|row| row.cwd.clone()).collect();
-        drop(held);
-        folders.sort();
-        folders.dedup();
+        let folders = self.folders(|_| true);
         folders.iter().any(|folder| path.starts_with(folder))
             || folders
                 .iter()
                 .filter_map(|folder| real_path(Path::new(folder)).ok())
                 .any(|folder| path.starts_with(folder))
+    }
+
+    /// Whether the person has a session in this folder, or in one below it, that comes from the
+    /// agent's own program. `folder` has no links.
+    pub fn was_used_in(&self, folder: &Path, agent_id: &AgentId) -> bool {
+        let is_own =
+            |row: &SessionRow| row.agent_id == *agent_id && row.origin == SessionOrigin::Elsewhere;
+        let folders = self.folders(is_own);
+        folders.iter().map(Path::new).any(|own| {
+            let own = real_path(own).unwrap_or_else(|_| normalize_path(own));
+            own.starts_with(folder)
+        })
+    }
+
+    /// The folders of some sessions, each once.
+    fn folders(&self, of: impl Fn(&SessionRow) -> bool) -> Vec<String> {
+        let held = self.held();
+        let rows = held.rows().filter(|row| of(row));
+        let mut folders: Vec<_> = rows.map(|row| row.cwd.clone()).collect();
+        drop(held);
+        folders.sort();
+        folders.dedup();
+        folders
     }
 
     /// The oldest first.
