@@ -29,6 +29,7 @@
 //! | `garbage`: text | Writes the text as a line of its own. With `bytes: true` every character is one byte, so that `\u00ff` is no UTF-8. |
 //! | `stderr`: text | Writes a line to stderr. |
 //! | `sleepMs`: number | Waits, and does not read. |
+//! | `waitFor`: path | Waits until this file exists, and does not read. |
 //! | `ignore`: method | Never answers calls of this method from now on. |
 //! | `connect`: address | Opens a connection to this address and keeps it, so that a test sees there when the agent has ended. |
 //! | `child`: address | Starts another program, which holds stdout and stderr open, connects to the address and stays until that connection ends. With `detached: true` it does not belong to the agent's group. |
@@ -89,6 +90,7 @@ pub struct Step {
     bytes: bool,
     stderr: Option<String>,
     sleep_ms: Option<u64>,
+    wait_for: Option<String>,
     ignore: Option<String>,
     connect: Option<String>,
     child: Option<String>,
@@ -241,6 +243,11 @@ impl Agent {
             match self.chat {
                 Some(_) => self.look_up(Duration::from_millis(wait))?,
                 None => sleep(Duration::from_millis(wait)),
+            }
+        }
+        if let Some(file) = &step.wait_for {
+            while !Path::new(file).exists() {
+                sleep(Duration::from_millis(5));
             }
         }
         if let Some(method) = &step.ignore {
