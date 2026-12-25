@@ -5,6 +5,16 @@ import LocalAuthentication
 
 /// Asks for Face ID, Touch ID or the passcode. Why not SwiftUI alone: SwiftUI has no such question.
 nonisolated struct DeviceAuthenticator: DeviceAuth {
+    /// Whether this device confirms with Face ID. The setting is named after what it asks for.
+    static var hasFaceID: Bool {
+        #if canImport(LocalAuthentication)
+        let context = LAContext()
+        return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) && context.biometryType == .faceID
+        #else
+        true
+        #endif
+    }
+
     func confirm(reason: String) async -> Bool {
         #if canImport(LocalAuthentication)
         let context = LAContext()
