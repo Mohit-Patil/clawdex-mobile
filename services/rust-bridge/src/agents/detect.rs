@@ -4,6 +4,7 @@ use super::{
     catalog::{Adapter, AdapterSource, CatalogEntry, Program, Setting},
     host::Host,
     install::{ensure_embedded, find_installed},
+    trust::Trust,
 };
 use crate::{
     acp::{process::Launch, profile::profile},
@@ -27,8 +28,7 @@ pub struct Detection {
     /// Version of the agent's program.
     pub version: Option<String>,
     pub adapter_version: Option<String>,
-    /// How the agent is started, or why it cannot be.
-    pub launch: Result<Launch>,
+    launch: Result<Launch>,
 }
 
 impl Host {
@@ -167,6 +167,13 @@ impl Host {
 }
 
 impl Detection {
+    /// How the agent is started, or why it cannot be.
+    pub fn launch(&self, agent: &CatalogEntry, trust: &Trust) -> Result<Launch> {
+        let launch = self.launch.clone()?;
+        let cwd = trust.start_folder(agent, &launch.cwd);
+        Ok(Launch { cwd, ..launch })
+    }
+
     /// The agent as an app sees it before it is started.
     pub fn view(&self, agent: &CatalogEntry) -> AgentView {
         let problem = self.launch.as_ref().err();
@@ -248,8 +255,9 @@ fn text(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::{
-        agents::{catalog::Catalog, host::tests::script, Env},
+        agents::{catalog::Catalog, host::tests::script, trust::TrustedBy, Env},
         core::model::AgentId,
+        state_dir::StateDir,
     };
     use serde_json::{json, Value};
     use std::{env, ffi::OsString, fs};
@@ -373,6 +381,28 @@ mod tests {
         );
         assert_eq!(found.version.unwrap(), "2.1.330");
         assert_eq!(found.adapter_version.unwrap(), "0.119.2");
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_not_started_in_a_folder_that_nobody_trusts() {
+        let computer = Computer::new();
+        computer.add("codex", "codex-cli 0.180.0");
+        computer.add("node", "v22.3.0");
+        let (codex, found) = computer.detect("codex").await;
+        let env = Env::new(computer.settings.clone()).unwrap();
+        let own = computer.home.path().join("bridge");
+        let trust = Trust::new(StateDir::at(&own).unwrap(), &env);
+        let shared = computer.home.path().join("work");
+        let folder = || found.launch(&codex, &trust).unwrap().cwd;
+        assert_eq!(folder(), shared);
+
+        fs::create_dir(shared.join(".codex")).unwrap();
+        fs::write(shared.join(".codex/config.toml"), "").unwrap();
+        assert_eq!(folder(), own);
+        trust
+            .allow(&codex.id, &shared, TrustedBy::Client, 1)
+            .unwrap();
+        assert_eq!(folder(), shared);
     }
 
     #[tokio::test]

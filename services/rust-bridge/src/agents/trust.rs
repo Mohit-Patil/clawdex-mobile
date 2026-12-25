@@ -1,8 +1,9 @@
 //! Which folders may be handed to an agent (design, section 11.1).
 //!
-//! Some agents run what the settings in a folder say as soon as a session is opened there. A
-//! project from the internet could so start programs on this computer. The person has to agree
-//! first: here, on the command line, or in the agent itself.
+//! Some agents run what the settings in a folder say as soon as they get the folder: when a session
+//! is opened there, or when they are started in it. A project from the internet could so start
+//! programs on this computer. The person has to agree first: here, on the command line, or in the
+//! agent itself.
 
 use super::{catalog::CatalogEntry, Env};
 use crate::{
@@ -92,6 +93,17 @@ impl Trust {
                 data.files = Some(files);
             }),
         )
+    }
+
+    /// The folder to start the agent in: the shared one, if the agent may have it. OpenCode 1 runs
+    /// plugins of the folder that it is started in, before it answers the first call.
+    pub(super) fn start_folder(&self, agent: &CatalogEntry, shared: &Path) -> PathBuf {
+        let Err(error) = self.check(agent, shared) else {
+            return shared.to_path_buf();
+        };
+        let (name, shared) = (&agent.name, shared.display());
+        eprintln!("{name} is not started in {shared}: {}", error.message);
+        self.state.path("")
     }
 
     /// Records that the settings in the project that the folder belongs to are trusted, and returns
