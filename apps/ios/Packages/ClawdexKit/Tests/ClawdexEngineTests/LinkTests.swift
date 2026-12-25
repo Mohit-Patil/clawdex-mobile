@@ -65,11 +65,12 @@ import Testing
         await bench.clock.advance(0.8)
         #expect(bench.store.link == .waiting(retryAt: bench.clock.now.addingTimeInterval(0.2), cause: .closedByBridge))
         for (index, wait) in [0.2, 2, 5, 10, 10].enumerated() {
+            #expect(await until { bench.clock.asked.count(where: { [1, 5, 10].contains($0) || $0 == 2 }) > index })
             #expect(bench.links.opens.count == 1 + index)
             await bench.clock.advance(wait)
-            #expect(bench.links.opens.count == 2 + index)
+            #expect(await until { bench.links.opens.count == 2 + index })
         }
-        #expect(bench.clock.asked.filter { [1, 5, 10].contains($0) } == [1, 5, 10, 10, 10])
+        #expect(await until { bench.clock.asked.filter { [1, 5, 10].contains($0) } == [1, 5, 10, 10, 10] })
         bench.links.refuse(nil)
         bench.store.retryNow()
         await settle()
@@ -202,9 +203,9 @@ import Testing
         await feed?.appear()
         #expect(feed?.load == .live)
         bench.links.links[0].emit(.closed(.timedOut))
-        await settle()
-        #expect(feed?.load == .saved(at: bench.clock.now))
+        #expect(await until { feed?.load == .saved(at: bench.clock.now) && Set(bench.clock.asked).isSuperset(of: [1, Motion.troubleDelay]) })
         await bench.clock.advance(1)
-        #expect(feed?.load == .live && bench.links.links[1].received.contains("OpenSession"))
+        #expect(await until { feed?.load == .live })
+        #expect(bench.links.links[1].received.contains("OpenSession"))
     }
 }

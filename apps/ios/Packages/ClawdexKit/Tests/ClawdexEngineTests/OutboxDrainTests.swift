@@ -112,15 +112,19 @@ import Testing
         #expect(await until { bench.store.isOnline })
         bench.model.outbox.add(bench.entry("m1"))
         // Links answer on other threads: the next step waits for what it needs, not for a number of turns.
-        #expect(await until { bench.store.liveLink == nil && bench.clock.asked.contains(1) && bench.model.draining.isEmpty })
+        // The next try is after 1 s; what was away for less than 0.8 s says nothing about it.
+        #expect(await until { bench.store.liveLink == nil && Set(bench.clock.asked).isSuperset(of: [1, Motion.troubleDelay]) && bench.model.draining.isEmpty })
         #expect(sent(bench.links.links[0]).count == 1 && bench.store.liveLink == nil && bench.model.outbox.entries.map(\.state) == [.waiting])
         bench.links.prepare { link in link.on(SendMessage.self) { _ in SendReceipt(outcome: .started, turn: "t1", duplicate: true) } }
-        await bench.clock.advance(1)
+        await bench.clock.advance(0.8)
+        #expect(await until { !bench.store.isOnline })
+        await bench.clock.advance(0.2)
         #expect(await until { bench.model.outbox.entries.isEmpty })
         #expect(bench.links.links.count == 2 && sent(bench.links.links[1]).map(\.message.clientMessageID) == ["m1"])
-        #expect(bench.model.banner == AppBanner(title: "Back online", text: "1 queued message sent.", tone: .good))
+        #expect(await until { bench.model.banner == AppBanner(title: "Back online", text: "1 queued message sent.", tone: .good) })
+        #expect(await until { bench.clock.asked.count(where: { $0 == 2 }) >= 2 })
         await bench.clock.advance(2)
-        #expect(bench.model.banner == nil)
+        #expect(await until { bench.model.banner == nil })
     }
 
     @Test func anyOtherFailureStaysFailed() async {
