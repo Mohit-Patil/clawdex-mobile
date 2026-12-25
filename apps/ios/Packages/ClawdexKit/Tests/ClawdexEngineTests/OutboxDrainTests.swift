@@ -109,14 +109,16 @@ import Testing
         let bench = Bench()
         bench.links.prepare { $0.fail("SendMessage", with: BridgeError(.timeout)) }
         bench.store.handle(.start)
-        await settle()
+        #expect(await until { bench.store.isOnline })
         bench.model.outbox.add(bench.entry("m1"))
-        await settle()
+        // Links answer on other threads: the next step waits for what it needs, not for a number of turns.
+        #expect(await until { bench.store.liveLink == nil && bench.clock.asked.contains(1) && bench.model.draining.isEmpty })
         #expect(sent(bench.links.links[0]).count == 1 && bench.store.liveLink == nil && bench.model.outbox.entries.map(\.state) == [.waiting])
         bench.links.prepare { link in link.on(SendMessage.self) { _ in SendReceipt(outcome: .started, turn: "t1", duplicate: true) } }
         await bench.clock.advance(1)
-        #expect(sent(bench.links.links[1]).map(\.message.clientMessageID) == ["m1"] && bench.model.outbox.entries.isEmpty)
-        #expect(bench.model.banner == AppBanner(title: "Back online", text: "1 queued message sent."))
+        #expect(await until { bench.model.outbox.entries.isEmpty })
+        #expect(bench.links.links.count == 2 && sent(bench.links.links[1]).map(\.message.clientMessageID) == ["m1"])
+        #expect(bench.model.banner == AppBanner(title: "Back online", text: "1 queued message sent.", tone: .good))
         await bench.clock.advance(2)
         #expect(bench.model.banner == nil)
     }

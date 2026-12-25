@@ -9,6 +9,7 @@ struct ThreadScreen: View {
     @Environment(\.cx) private var cx
     @Environment(\.shellLayout) private var layout
     @Environment(\.isLargeText) private var isLargeText
+    @Environment(\.openURL) private var openURL
     /// The thread's height between the top bar and the keyboard or the bottom edge; 0 until it was measured.
     @State private var room: CGFloat = 0
     /// The software keyboard is up. A hardware keyboard's bar is lower than this.
@@ -31,7 +32,7 @@ struct ThreadScreen: View {
                     if let message {
                         BannerBar(message.isDone, title: message.title, text: message.text)
                     } else if let news = model.banner {
-                        BannerBar(news.title == "Back online", title: news.title, text: news.text)
+                        BannerBar(news.tone == .good, title: news.title, text: news.text)
                     } else if let banner, !showsFailure {
                         bannerBar(banner)
                     }
@@ -166,6 +167,7 @@ struct ThreadScreen: View {
         case .openComputer: model.router.select(.computers, onlyComputer: computer)
         case .pairAgain: model.router.show(.pairing(.scan))
         case .copyCommand(let command): Clipboard.copy(command)
+        case .updateApp: if let page = URL(string: Wording.appStorePage) { openURL(page) }
         default: if feed.isOnline { Task { await open() } } else { store?.retryNow() }
         }
     }

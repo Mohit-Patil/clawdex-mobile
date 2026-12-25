@@ -6,10 +6,11 @@ import Foundation
 /// The link factory of the real app: sockets for paired computers, the scripted link for the sample computer.
 public struct LiveLinks: BridgeLinkFactory {
     private let wire: WireLinkFactory
-    private let samples = ScriptedLinkFactory()
+    private let samples: ScriptedLinkFactory
 
     public init(sockets: any BridgeSocketFactory = URLSessionSocketFactory(), http: any WireHTTP = URLSessionHTTP(), client: WireClient) {
         wire = WireLinkFactory(sockets: sockets, http: http, client: client)
+        samples = ScriptedLinkFactory(deviceID: client.deviceID)
     }
 
     /// Opens a scripted link for the sample address and a real one for every other address.

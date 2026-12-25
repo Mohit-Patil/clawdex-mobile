@@ -15,12 +15,12 @@ extension AppModel {
     }
 
     /// Two paired computers turned out to be one bridge. Rule: the one paired first stays; it takes the other's
-    /// addresses (after its own), its pins, drafts and waiting messages; the other's store, token entries, index and
+    /// addresses (in front of its own: the newest pairing is the likeliest to answer), its pins, drafts and waiting messages; the other's store, token entries, index and
     /// feed files are removed; routes that named it name the one that stays.
     package func mergeComputers(_ duplicate: ComputerID, into kept: ComputerID) async {
         guard duplicate != kept, let from = computer(duplicate), let to = computer(kept) else { return }
         let isProven = from.liveLink != nil
-        var endpoints = to.computer.endpoints
+        var endpoints = to.computer.endpoints, newer: [Endpoint] = []
         do {
             for endpoint in from.computer.endpoints {
                 guard let token = try env.secrets.read(.token(duplicate, endpoint: endpoint.id)) else { continue }
@@ -30,10 +30,11 @@ extension AppModel {
                     var moved = endpoint
                     moved.id = env.newID() // two pairings can use the same id for different addresses
                     try env.secrets.write(token, for: .token(kept, endpoint: moved.id))
-                    endpoints.append(moved)
+                    newer.append(moved)
                 }
             }
         } catch { return } // nothing is given up while its key is not safe
+        endpoints = newer + endpoints
         from.handle(.stop)
         if to.savedAt ?? .distantPast < from.savedAt ?? .distantPast {
             to.bridge = from.bridge
@@ -134,7 +135,7 @@ extension AppModel {
             }
             do { return try paired(offer, at: endpoint, hello) } catch {
                 guard case .failed(let offer, var lines) = failed(offer, .unauthorized) else { return .failed(offer, []) }
-                for index in lines.indices where lines[index].check == .keyAccepted { lines[index].result = .failed("This phone could not save the pairing key. Try again.") }
+                for index in lines.indices where lines[index].check == .keyAccepted { lines[index].result = .failed(Wording.pairingKeyNotSaved) }
                 return .failed(offer, lines)
             }
         }

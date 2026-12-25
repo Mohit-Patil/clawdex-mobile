@@ -256,13 +256,13 @@ extension AppModel {
     /// "Back online", with the number of messages that went out since. It leaves 2 s after its last change.
     private func showBackOnline() {
         let sent = drainWork.sent
-        banner = AppBanner(title: "Back online", text: sent == 0 ? "" : "\(Wording.count(sent, "queued message")) sent.")
+        banner = AppBanner(title: Wording.backOnline, text: sent == 0 ? "" : "\(Wording.count(sent, "queued message")) sent.", tone: .good)
         drainWork.banner += 1
         let mine = drainWork.banner
         Task {
             await env.sleep(2)
             guard drainWork.banner == mine else { return }
-            if banner?.title == "Back online" { banner = nil }
+            if banner?.tone == .good { banner = nil }
             drainWork.waited = []
         }
     }

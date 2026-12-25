@@ -38,11 +38,14 @@ public struct PushAnswer: Sendable, Equatable {
 
 /// A short message above the composer or at the top of home: "Back online · 1 queued message sent."
 public struct AppBanner: Sendable, Equatable {
+    public enum Tone: Sendable { case good, trouble }
     public var title: String
     public var text: String
-    public init(title: String, text: String) {
+    public var tone: Tone
+    public init(title: String, text: String, tone: Tone = .trouble) {
         self.title = title
         self.text = text
+        self.tone = tone
     }
 }
 

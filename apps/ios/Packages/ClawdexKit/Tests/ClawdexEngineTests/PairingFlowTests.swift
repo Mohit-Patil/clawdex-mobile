@@ -61,8 +61,8 @@ import Testing
         bench.links.refuse(BridgeError(.offline))
         flow.received(local)
         let confirm = Task { await flow.confirm() }
-        await settle()
         for tries in 1...10 {
+            #expect(await until { bench.clock.asked.count == tries })
             #expect(bench.links.opens.count == tries && flow.state == .checking(local))
             await bench.clock.advance(2)
         }
@@ -93,8 +93,8 @@ import Testing
         other.handle(.start) // its handshake shows the same bridge
         await settle()
         #expect(bench.model.computers.map(\.id) == ["c1"] && bench.store.isOnline)
-        #expect(bench.store.computer.endpoints.map { $0.url.host } == ["10.0.0.1", "100.64.0.9"])
-        let moved = try #require(bench.store.computer.endpoints.last)
+        #expect(bench.store.computer.endpoints.map { $0.url.host } == ["100.64.0.9", "10.0.0.1"]) // the newest pairing first
+        let moved = try #require(bench.store.computer.endpoints.first)
         #expect(try bench.secrets.read(.token("c1", endpoint: moved.id)) == "tok2" && bench.secrets.read(.token("c2", endpoint: "e0")) == nil)
         #expect(bench.model.drafts.texts == [DraftStore.key(bench.ref): "draft"] && bench.model.pins.keys == [DraftStore.key(bench.ref)])
         #expect(bench.model.outbox.entries.map(\.computer) == ["c1"] && bench.model.router.selectedSession == bench.ref)
