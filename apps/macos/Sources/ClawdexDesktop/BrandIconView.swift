@@ -4,8 +4,9 @@ import SwiftUI
 enum BrandAsset: String {
     case clawdex = "mark"
     case codex = "engine-codex"
-    case cursor = "engine-cursor"
     case opencode = "engine-opencode"
+    case claude = "engine-claude"
+    case cursor = "engine-cursor"
 
     var accessibilityLabel: String {
         switch self {
@@ -13,10 +14,12 @@ enum BrandAsset: String {
             "Clawdex"
         case .codex:
             "Codex"
-        case .cursor:
-            "Cursor"
         case .opencode:
             "OpenCode"
+        case .claude:
+            "Claude"
+        case .cursor:
+            "Cursor"
         }
     }
 }
@@ -53,7 +56,7 @@ struct BrandIconView: View {
         switch asset {
         case .clawdex, .cursor:
             Color.black.opacity(0.86)
-        case .codex, .opencode:
+        case .codex, .opencode, .claude:
             Color.white.opacity(0.96)
         }
     }
@@ -62,7 +65,7 @@ struct BrandIconView: View {
         switch asset {
         case .clawdex, .cursor:
             Color.white.opacity(0.18)
-        case .codex, .opencode:
+        case .codex, .opencode, .claude:
             Color.black.opacity(0.12)
         }
     }
@@ -95,10 +98,12 @@ private extension BrandAsset {
         switch self {
         case .clawdex, .codex:
             "C"
-        case .cursor:
-            "Cu"
         case .opencode:
             "O"
+        case .claude:
+            "Cl"
+        case .cursor:
+            "Cu"
         }
     }
 }

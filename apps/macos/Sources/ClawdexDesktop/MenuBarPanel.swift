@@ -53,7 +53,7 @@ struct MenuBarPanel: View {
             )
 
             HStack(spacing: 8) {
-                if controller.runState == .running || controller.runState == .starting {
+                if controller.runState.isActive {
                     Button("Stop") {
                         controller.stop()
                     }
@@ -89,7 +89,7 @@ struct MenuBarPanel: View {
         switch controller.runState {
         case .running:
             .green
-        case .starting:
+        case .starting, .stopping:
             .orange
         case .failed:
             .red

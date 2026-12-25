@@ -222,6 +222,29 @@ struct DesktopSettingsView: View {
     }
 
     private var enginesSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            enginesList
+
+            SettingGroup {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Node path")
+                        TextField("Found automatically", text: $controller.configuration.nodePath)
+                        Button {
+                            chooseNode()
+                        } label: {
+                            Label("Choose", systemImage: "folder")
+                        }
+                    }
+                    Text("Codex and Claude need Node.js. Fill this in only when the bridge cannot find it, for example with a version manager.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var enginesList: some View {
         SettingGroup {
             VStack(spacing: 0) {
                 ForEach(BridgeEngine.allCases) { engine in
@@ -234,6 +257,13 @@ struct DesktopSettingsView: View {
                             Text(engine.detail)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            if let message = agentMessage(engine) {
+                                Label(message, systemImage: "exclamationmark.triangle")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer()
                         Toggle("", isOn: engineEnabledBinding(engine))
@@ -349,7 +379,7 @@ struct DesktopSettingsView: View {
                 controller.saveConfiguration()
             }
 
-            if controller.runState == .running || controller.runState == .starting {
+            if controller.runState.isActive {
                 Button("Stop Bridge") {
                     controller.stop()
                 }
@@ -385,7 +415,7 @@ struct DesktopSettingsView: View {
         case .connection:
             "The phone pairs to this Mac over your private network."
         case .engines:
-            "Codex stays available; add Cursor or OpenCode when their local tools are installed."
+            "Codex stays available; add the others when they are installed on this Mac."
         case .chat:
             "Defaults the phone can use after pairing from this app."
         case .appearance:
@@ -399,7 +429,7 @@ struct DesktopSettingsView: View {
         switch controller.runState {
         case .running:
             .green
-        case .starting:
+        case .starting, .stopping:
             .orange
         case .failed:
             .red
@@ -413,6 +443,25 @@ struct DesktopSettingsView: View {
             get: { controller.configuration.enabledEngineValues.contains(engine.rawValue) },
             set: { controller.setEngineEnabled(engine, isEnabled: $0) }
         )
+    }
+
+    /// What the running bridge says about an agent that it cannot use.
+    private func agentMessage(_ engine: BridgeEngine) -> String? {
+        controller.statusSnapshot?.agents?.first { $0.id == engine.rawValue }?.message
+    }
+
+    private func chooseNode() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.showsHiddenFiles = true
+        // Homebrew's link stays valid over updates, the file behind it does not.
+        panel.resolvesAliases = false
+        panel.directoryURL = URL(fileURLWithPath: "/usr/local/bin")
+
+        if panel.runModal() == .OK, let url = panel.url {
+            controller.configuration.nodePath = url.path
+        }
     }
 
     private func chooseWorkFolder() {

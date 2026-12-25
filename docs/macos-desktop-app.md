@@ -23,6 +23,9 @@ The desktop app owns the bridge process. It launches the Rust bridge with the sa
 - `BRIDGE_WORKDIR`
 - `BRIDGE_ACTIVE_ENGINE`
 - `BRIDGE_ENABLED_ENGINES`
+- `CLAWDEX_NODE_BIN`, only when a Node path is set under Engines
+
+Codex and Claude run on Node.js. An app started from the Finder does not see what a shell start file adds to the PATH, so the bridge searches the usual places by itself. The Node path field is for the case where it finds nothing or the wrong version.
 
 The Settings window persists the same connection details shown in the menu bar. Engine changes are passed to the bridge on the next start through `BRIDGE_ACTIVE_ENGINE` and `BRIDGE_ENABLED_ENGINES`; mobile-facing defaults are also included in the pairing QR payload so the phone can consume them during pairing.
 
@@ -46,9 +49,22 @@ The bridge exposes an authenticated `GET /status` endpoint and matching `bridge/
       "connectedAt": "2026-05-14T00:00:00Z",
       "lastSeenAt": "2026-05-14T00:00:01Z"
     }
+  ],
+  "agents": [
+    { "id": "codex", "name": "Codex", "state": "ready", "message": null },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "state": "notInstalled",
+      "message": "OpenCode was not found on this computer."
+    }
   ]
 }
 ```
+
+`agents` lists the coding agents the bridge knows. `message` says why one cannot be used; the Engines settings show it under the agent's switch.
+
+The bridge stops its agents before it ends, which can take some seconds. The app shows "Stopping" until the process is gone, because the port is taken until then. A second click on Stop ends it at once.
 
 Mobile can later pass `clientType=mobile&clientName=<device>` when opening `/rpc` so the menu bar shows friendly device names instead of generic clients.
 

@@ -86,3 +86,14 @@ jobs:
 
       - name: Rust test
         run: cargo test --locked
+
+  menu-app:
+    name: Mac menu app
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Build
+        run: swift build --package-path apps/macos
