@@ -5,7 +5,7 @@ use tokio::time::sleep;
 
 pub const CHAT: &str = "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10";
 pub const LINT: &str = "Also run the linter and fix what it finds.";
-pub const FLAKY: &str = "Find out why the upload test is flaky and fix it.";
+const FLAKY: &str = "Find out why the upload test is flaky and fix it.";
 /// A chat that another program has made.
 const OTHER: &str = "0199a301-22aa-7c10-8e44-5b0c1d2e3f40";
 
@@ -126,7 +126,7 @@ fn answer(frame: &Value) -> String {
 }
 
 /// The app is connected and has said `hello`.
-async fn phone(computer: &Computer) -> Phone {
+pub async fn phone(computer: &Computer) -> Phone {
     let mut phone = computer.phone("/v2/rpc").await;
     let hello = frames("hello.request").remove(0);
     let answer = phone.ask("hello", hello["params"].clone()).await;
@@ -144,7 +144,7 @@ async fn send(phone: &mut Phone, session: &str, id: &str, text: &str) -> Value {
 }
 
 /// Makes a chat whose first message is this. The app hears of it from then on.
-async fn create(phone: &mut Phone, agent: &str, text: &str) -> Value {
+pub async fn create(phone: &mut Phone, agent: &str, text: &str) -> Value {
     let content = json!([{ "type": "text", "text": text }]);
     let message = json!({ "messageId": format!("first-{agent}"), "content": content });
     let new = json!({
@@ -156,7 +156,7 @@ async fn create(phone: &mut Phone, agent: &str, text: &str) -> Value {
     answer
 }
 
-fn has_event(frame: &Value, is_it: impl Fn(&Value) -> bool) -> bool {
+pub fn has_event(frame: &Value, is_it: impl Fn(&Value) -> bool) -> bool {
     let events = frame["params"]["events"].as_array();
     events.is_some_and(|events| events.iter().any(is_it))
 }
@@ -165,7 +165,7 @@ fn has_tool(frame: &Value) -> bool {
     has_event(frame, |event| event["item"]["kind"] == "tool")
 }
 
-fn turn_is(frame: &Value, state: &str) -> bool {
+pub fn turn_is(frame: &Value, state: &str) -> bool {
     has_event(frame, |event| event["turn"]["state"] == state)
 }
 
@@ -291,7 +291,7 @@ async fn old_chat(steps: Vec<Vec<Value>>, next_script: Value) -> (Computer, Phon
 }
 
 /// The app opens the chat and waits until its history is there.
-async fn open(phone: &mut Phone, session: &str) {
+pub async fn open(phone: &mut Phone, session: &str) {
     let open = json!({ "sessionId": session, "limit": 60 });
     let is_ready = |answer: &Value| answer["result"]["session"]["history"]["state"] == "ready";
     while !is_ready(&phone.ask("session.open", open.clone()).await) {
@@ -581,7 +581,7 @@ async fn run(name: &str) {
     }
 }
 
-fn is_ready(frame: &Value) -> bool {
+pub fn is_ready(frame: &Value) -> bool {
     let agents = frame["params"]["agents"].as_array();
     let is_ready = |agent: &Value| agent["id"] == "codex" && !agent["listedAt"].is_null();
     agents.is_some_and(|agents| agents.iter().any(is_ready))

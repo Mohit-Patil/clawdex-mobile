@@ -246,7 +246,12 @@ impl Agent {
             }
         }
         if let Some(file) = &step.wait_for {
-            while !Path::new(file).exists() {
+            let file = Path::new(file);
+            while !file.exists() {
+                // Nobody stays behind when the test is over.
+                if !file.parent().is_some_and(Path::exists) {
+                    exit(3);
+                }
                 sleep(Duration::from_millis(5));
             }
         }

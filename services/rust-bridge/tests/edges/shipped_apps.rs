@@ -1,7 +1,7 @@
 //! The scenarios of docs/legacy-contract.md on `/rpc`.
 
 use super::{
-    new_apps::{as_it_is, first_turn, CHAT, FLAKY, LINT},
+    new_apps::{as_it_is, first_turn, CHAT, LINT},
     script::*,
     *,
 };
@@ -150,11 +150,11 @@ fn with_ids(name: &'static str) -> impl Fn(&mut Value, &Phone) {
             call["params"]["id"] = heard.find(is_it).unwrap()["id"].clone();
         }
         if call["params"].get("turnId").is_some() {
-            let turns = phone
+            let mut turns = phone
                 .heard
                 .iter()
                 .filter(|frame| frame["method"] == "turn/started");
-            call["params"]["turnId"] = turns.last().unwrap()["params"]["turnId"].clone();
+            call["params"]["turnId"] = turns.next_back().unwrap()["params"]["turnId"].clone();
         }
     }
 }

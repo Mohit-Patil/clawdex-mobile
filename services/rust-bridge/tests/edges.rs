@@ -26,6 +26,10 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 
+#[path = "edges/budgets.rs"]
+mod budgets;
+#[path = "edges/dev_bridge.rs"]
+mod dev_bridge;
 #[path = "edges/new_apps.rs"]
 mod new_apps;
 #[path = "edges/script.rs"]
@@ -44,6 +48,7 @@ struct Computer {
     work: PathBuf,
     bridge: Option<Child>,
     address: String,
+    token: String,
 }
 
 impl Computer {
@@ -64,6 +69,7 @@ impl Computer {
             work,
             bridge: None,
             address: String::new(),
+            token: TOKEN.to_string(),
         };
         computer.program("codex", "echo codex-cli 0.180.0");
         computer.install(agent, scripts);
@@ -160,7 +166,7 @@ impl Computer {
     async fn phone(&self, path: &str) -> Phone {
         let url = format!("ws://{}{path}", self.address);
         let mut request = url.into_client_request().unwrap();
-        let token = format!("Bearer {TOKEN}").parse().unwrap();
+        let token = format!("Bearer {}", self.token).parse().unwrap();
         request.headers_mut().insert("Authorization", token);
         let connected = timeout(LIMIT, connect_async(request)).await.unwrap();
         Phone {
