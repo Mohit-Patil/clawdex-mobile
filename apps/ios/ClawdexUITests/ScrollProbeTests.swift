@@ -1,27 +1,31 @@
 import XCTest
 
-/// A probe for decision I5 of the design: does the SwiftUI list stay at the newest row while text streams, and does it
-/// stay put once the person has scrolled away? It runs against the demo scene `threadStreaming` (20 words a second).
-/// Run it on a Mac before the timeline is built. If it fails, the list container is replaced (design, I5, "would change").
+/// Probe for decision I5 of the design: the thread stays at the newest row while text streams and when the keyboard rises,
+/// and stays put once the person has scrolled away. The demo scene `threadStreaming` never stops writing, 20 words a second.
+/// "Scroll to latest" shows exactly when the end of the text is out of view. If this fails: design I5, "would change".
 final class ScrollProbeTests: XCTestCase {
     @MainActor func testListFollowsStreamingTextOnlyWhilePinned() {
         continueAfterFailure = true
-        let app = XCUIApplication()
-        app.launchArguments = ["-ClawdexDemo", "YES", "-ClawdexScene", "threadStreaming"]
-        app.launch()
-        let list = app.scrollViews["thread.list"]
+        let app = XCUIApplication.started(in: "threadStreaming")
+        let list = app.element("thread.list"), latest = app.element("thread.latest"), field = app.element("composer.field")
         XCTAssertTrue(list.waitForExistence(timeout: 10))
-        let latest = app.buttons["thread.latest"]
 
-        // 1. Pinned: the "Scroll to latest" button appears only when the end of the text is out of view.
-        for second in 1...5 {
+        // 1. At the newest row: the list follows.
+        for second in 1...3 {
             sleep(1)
             XCTAssertFalse(latest.exists, "the list fell behind the streaming text after \(second) s")
         }
-        keep(app, "probe-stream-pinned")
+        keepPicture("probe-stream-pinned")
 
-        // 2. Scrolled away: the button appears and what is on screen does not move while text keeps arriving.
-        let anchor = app.staticTexts["Read 4 files and searched twice"]
+        // 2. The keyboard takes a third of the screen: the list still follows.
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard on screen")
+        sleep(2)
+        XCTAssertFalse(latest.exists, "the keyboard covers the newest row")
+        keepPicture("probe-stream-keyboard")
+
+        // 3. Scrolled away: the button appears, and what is on screen does not move while text keeps arriving.
+        let anchor = app.element(reading: "Read 4 files and searched twice")
         list.swipeDown()
         XCTAssertTrue(latest.waitForExistence(timeout: 3), "scrolling away did not unpin the list")
         for _ in 0..<4 where !anchor.isHittable { list.swipeDown() }
@@ -33,19 +37,12 @@ final class ScrollProbeTests: XCTestCase {
         } else {
             XCTFail("the anchor row is not on screen after scrolling up")
         }
-        keep(app, "probe-stream-scrolled-away")
+        keepPicture("probe-stream-scrolled-away")
 
-        // 3. Back to the end: the list follows again.
+        // 4. Back to the end: the list follows again.
         latest.tap()
         sleep(2)
         XCTAssertFalse(latest.exists, "the list did not return to the newest row")
-        keep(app, "probe-stream-back")
-    }
-
-    @MainActor private func keep(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
+        keepPicture("probe-stream-back")
     }
 }

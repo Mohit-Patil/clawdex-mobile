@@ -41,15 +41,15 @@ enum ThreadScenes {
         case .threadLoading: open(F.checkout, in: model) { $0.load = .loading }
         case .threadQueued: open(F.checkout, in: model) { queued($0, in: model) }
         case .threadStreaming:
-            // The running thread with a long answer that keeps growing: 20 words a second for 15 s. For the scroll probe
-            // (ClawdexUITests/ScrollProbeTests) and for looking at streaming on a simulator.
+            // The running thread with a long answer that keeps growing, 20 words a second for as long as the app runs. For the
+            // scroll probe (ClawdexUITests/ScrollProbeTests) and for looking at streaming on a simulator.
             open(F.checkout, in: model) { feed in
                 running(feed, in: model)
                 feed.live["i8"] = LiveText(streaming + " " + (1...12).map { "Paragraph \($0) of the part that was there before the stream began." }.joined(separator: "\n\n"))
             }
             model.demoScript = { [weak model] in
-                for index in 1...300 {
-                    try? await Task.sleep(for: .milliseconds(50))
+                for index in 1... {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                     guard let live = model?.feed(F.checkout)?.liveText(for: "i8") else { return }
                     live.append(index % 25 == 0 ? "\n\nNext paragraph, word \(index). " : "word\(index) ")
                 }

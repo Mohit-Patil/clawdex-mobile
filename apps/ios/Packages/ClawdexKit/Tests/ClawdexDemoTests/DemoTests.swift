@@ -106,10 +106,10 @@ struct ScriptedLinkTests {
         await #expect(throws: BridgeError(.sessionOpenElsewhere)) { _ = try await link.call(SendMessage(session: "codex:s1", message: message)) }
     }
 
-    @Test func launchLook() {
-        #expect(DemoLaunch.look(arguments: ["app"]) == DemoLook())
-        #expect(DemoLaunch.look(arguments: ["app", "-ClawdexAppearance", "light", "-ClawdexTextSize", "accessibility3"])
-            == DemoLook(appearance: .light, textSize: "accessibility3"))
-        #expect(DemoLaunch.look(arguments: ["app", "-ClawdexAppearance", "system"]) == DemoLook())
+    @Test func launchAppearance() {
+        #expect(DemoLaunch.appearance(arguments: ["app"]) == nil)
+        #expect(DemoLaunch.appearance(arguments: ["app", "-ClawdexAppearance"]) == nil)
+        #expect(DemoLaunch.appearance(arguments: ["app", "-ClawdexAppearance", "light"]) == .light)
+        #expect(DemoLaunch.appearance(arguments: ["app", "-ClawdexAppearance", "system"]) == nil)
     }
 }

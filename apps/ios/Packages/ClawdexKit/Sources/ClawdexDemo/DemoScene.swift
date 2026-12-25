@@ -46,27 +46,11 @@ public enum DemoLaunch {
         return DemoScene(rawValue: arguments[name + 1]) ?? .home
     }
 
-    /// How a demo launch looks, for the screenshot matrix: `-ClawdexAppearance dark|light` and
-    /// `-ClawdexTextSize <name>`. Rule: a missing or unknown appearance follows the system; the text size name is passed on
-    /// as written and the app maps the names it knows (`large`, `xxxLarge`, `accessibility3`).
-    public static func look(arguments: [String]) -> DemoLook {
-        func value(_ key: String) -> String? {
-            guard let index = arguments.firstIndex(of: key), arguments.indices.contains(index + 1) else { return nil }
-            return arguments[index + 1]
-        }
-        let appearance = value("-ClawdexAppearance").flatMap(Appearance.init(rawValue:))
-        return DemoLook(appearance: appearance == .system ? nil : appearance, textSize: value("-ClawdexTextSize"))
-    }
-}
-
-/// The appearance and text size a demo launch asks for.
-public struct DemoLook: Equatable, Sendable {
-    /// Nil: follow the system.
-    public var appearance: Appearance?
-    /// Nil: follow the system.
-    public var textSize: String?
-    public init(appearance: Appearance? = nil, textSize: String? = nil) {
-        self.appearance = appearance
-        self.textSize = textSize
+    /// The appearance a demo launch asks for with `-ClawdexAppearance dark|light`. Nil: follow the system.
+    /// The text size needs no argument of its own: `-UIPreferredContentSizeCategoryName` sets it for the whole app.
+    public static func appearance(arguments: [String]) -> Appearance? {
+        guard let index = arguments.firstIndex(of: "-ClawdexAppearance"), arguments.indices.contains(index + 1) else { return nil }
+        let appearance = Appearance(rawValue: arguments[index + 1])
+        return appearance == .system ? nil : appearance
     }
 }

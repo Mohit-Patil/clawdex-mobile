@@ -1,27 +1,27 @@
 import XCTest
 
 /// Probe for the Changes view (design decision I5, "Changes"): one open file with 5,000 changed lines, the most the view
-/// ever draws, in a `List`. It must appear within 5 s and survive 25 fast swipes. Pictures: `probe-diff-top`, `probe-diff-end`.
+/// ever draws, in a `List`. It may take at most 3 s longer to appear than a small diff, which leaves out what the simulator
+/// and the test tool need for a launch, and must survive 25 fast swipes. Pictures: `probe-diff-top`, `probe-diff-end`.
 /// If it fails or the pictures show blank rows: design 2.2, "Changes".
 final class DiffProbeTests: XCTestCase {
     @MainActor func testLargeDiffScrolls() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-ClawdexDemo", "YES", "-ClawdexScene", "changesLarge"]
-        let started = Date()
-        app.launch()
-        let list = app.descendants(matching: .any).matching(identifier: "changes.list").firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 10), "the Changes list is not on screen")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 5, "the large diff took too long to appear")
-        keep(app, "probe-diff-top")
+        _ = open("changes") // the first launch after an install is slower than the next ones
+        let small = open("changes").seconds
+        let (app, list, large) = open("changesLarge")
+        XCTAssertLessThan(large - small, 3, "the large diff took \(large) s to appear, a small one \(small) s")
+        keepPicture("probe-diff-top")
         for _ in 0..<25 { list.swipeUp(velocity: .fast) }
         XCTAssertEqual(app.state, .runningForeground)
-        keep(app, "probe-diff-end")
+        keepPicture("probe-diff-end")
     }
 
-    @MainActor private func keep(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
+    /// Starts the app in a scene and waits for the Changes list.
+    @MainActor private func open(_ scene: String) -> (app: XCUIApplication, list: XCUIElement, seconds: Double) {
+        let started = Date()
+        let app = XCUIApplication.started(in: scene)
+        let list = app.element("changes.list")
+        XCTAssertTrue(list.waitForExistence(timeout: 30), "\(scene): the Changes list is not on screen")
+        return (app, list, Date().timeIntervalSince(started))
     }
 }

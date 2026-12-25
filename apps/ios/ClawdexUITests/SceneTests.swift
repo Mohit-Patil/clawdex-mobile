@@ -26,49 +26,50 @@ final class SceneTests: XCTestCase {
     static let pad = ["home", "threadDone", "changes", "approvalEdit", "newSession", "settings", "computers"]
 
     @MainActor func testScenesDark() {
-        for entry in SceneTests.scenes { shoot(entry.scene, appearance: "dark", size: "large") }
+        for entry in SceneTests.scenes { shoot(entry.scene) }
     }
 
     @MainActor func testScenesLight() {
-        for scene in SceneTests.light { shoot(scene, appearance: "light", size: "large") }
+        for scene in SceneTests.light { shoot(scene, appearance: "light") }
     }
 
     @MainActor func testScenesLargeText() {
-        for scene in SceneTests.largeText { shoot(scene, appearance: "dark", size: "accessibility3") }
+        for scene in SceneTests.largeText { shoot(scene, size: .ax3) }
     }
 
     /// The short list for the second Xcode, the foldable and the iPad.
     @MainActor func testScenesSmoke() {
-        for scene in SceneTests.smoke { shoot(scene, appearance: "dark", size: "large") }
+        for scene in SceneTests.smoke { shoot(scene) }
     }
 
     /// For the iPad: three panes in landscape, two in portrait.
     @MainActor func testScenesPad() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        for scene in SceneTests.pad { shoot(scene, appearance: "dark", size: "large") }
+        for scene in SceneTests.pad { shoot(scene) }
         XCUIDevice.shared.orientation = .portrait
-        for scene in SceneTests.pad { shoot(scene, appearance: "dark", size: "large") }
+        for scene in SceneTests.pad { shoot(scene) }
     }
 
-    @MainActor private func shoot(_ scene: String, appearance: String, size: String) {
+    /// The text size of a picture: its name in the file, and the system's name for it. As a launch argument it reaches
+    /// sheets too, which an environment value of the root view does not.
+    private enum TextSize: String {
+        case large, ax3
+        var category: String { self == .large ? "UICTContentSizeCategoryL" : "UICTContentSizeCategoryAccessibilityXL" }
+    }
+
+    @MainActor private func shoot(_ scene: String, appearance: String = "dark", size: TextSize = .large) {
         continueAfterFailure = true
         guard let landmark = SceneTests.scenes.first(where: { $0.scene == scene })?.landmark else {
             XCTFail("no landmark listed for \(scene)")
             return
         }
-        let app = XCUIApplication()
-        app.launchArguments = ["-ClawdexDemo", "YES", "-ClawdexScene", scene, "-ClawdexAppearance", appearance, "-ClawdexTextSize", size]
-        app.launch()
-        let found = app.descendants(matching: .any).matching(identifier: landmark).firstMatch.waitForExistence(timeout: 10)
-        XCTAssertTrue(found, "\(scene): \(landmark) is not on screen")
+        let app = XCUIApplication.started(in: scene, "-ClawdexAppearance", appearance, "-UIPreferredContentSizeCategoryName", size.category)
+        XCTAssertTrue(app.element(landmark).waitForExistence(timeout: 10), "\(scene): \(landmark) is not on screen")
         // The workflow names the device (`TEST_RUNNER_CLAWDEX_SHOT_DEVICE=duo xcodebuild test ...`); without a name the
         // window's width decides, by the same limits as `ShellLayout.resolve`.
         let width = app.windows.firstMatch.frame.width
         let device = ProcessInfo.processInfo.environment["CLAWDEX_SHOT_DEVICE"] ?? (width >= 1100 ? "ipad" : width >= 700 ? "ipadp" : "iphone")
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "\(scene)-\(device)-\(appearance)-\(size == "accessibility3" ? "ax3" : size)"
-        shot.lifetime = .keepAlways
-        add(shot)
+        keepPicture("\(scene)-\(device)-\(appearance)-\(size)")
         app.terminate()
     }
 }
