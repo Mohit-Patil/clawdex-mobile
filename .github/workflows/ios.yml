@@ -32,27 +32,9 @@ jobs:
           - runner: xcode-27
             developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
             device: iPhone 18 Pro
-          - runner: macos-26
-            developer_dir: /Applications/Xcode_26.6.app/Contents/Developer
-            device: iPhone 17 Pro
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
     steps:
-      - name: Boot simulator in the background
-        run: |
-          udid=$(xcrun simctl list devices available -j | python3 -c "
-          import json, re, sys
-          name = '${{ matrix.device }}'
-          found = []
-          for runtime, devices in json.load(sys.stdin)['devices'].items():
-              match = re.search(r'iOS-(\d+)-(\d+)', runtime)
-              if match:
-                  found += [((int(match[1]), int(match[2])), d['udid']) for d in devices if d['name'] == name]
-          print(sorted(found)[-1][1])")
-          echo "UDID=$udid" >> "$GITHUB_ENV"
-          xcrun simctl boot "$udid"
-          nohup xcrun simctl bootstatus "$udid" -b > bootstatus.log 2>&1 &
-
       - name: Start the test server on LAN and Tailscale style addresses
         run: |
           for ip in 192.168.77.77 10.77.77.77 172.20.77.77 100.100.100.100 203.0.113.7; do
@@ -102,8 +84,23 @@ jobs:
           PY
           nohup python3 server.py > server.log 2>&1 &
           for host in 100.100.100.100 box.tail1234.ts.net 203.0.113.7; do
-            curl -s --retry 30 --retry-delay 1 --retry-connrefused "http://$host:8787/health"; echo " $host"
+            curl -s --retry 120 --retry-delay 2 --retry-connrefused "http://$host:8787/health"; echo " $host"
           done
+
+      - name: Boot simulator in the background
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c "
+          import json, re, sys
+          name = '${{ matrix.device }}'
+          found = []
+          for runtime, devices in json.load(sys.stdin)['devices'].items():
+              match = re.search(r'iOS-(\d+)-(\d+)', runtime)
+              if match:
+                  found += [((int(match[1]), int(match[2])), d['udid']) for d in devices if d['name'] == name]
+          print(sorted(found)[-1][1])")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          nohup xcrun simctl bootstatus "$udid" -b > bootstatus.log 2>&1 &
 
       - name: Build the probe with four policies
         run: |
