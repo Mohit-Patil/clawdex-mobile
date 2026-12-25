@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::core::model::{
-    AnswerValue, Choice, ErrorCode, FieldOption, FieldType, FormField, Location, OptionValue, Part,
-    PlanBody, PlanEntry, PlanEntryStatus, QueueItem, Request, RequestChanged, RequestState,
-    Resolution, ResolvedBy, ShownBlock, SlashCommand, SyncMode, TurnError, UserBody, UserIntent,
-    UserOrigin,
+    AnswerValue, Choice, ErrorCode, FieldOption, FieldType, FormField, Location, OptionDesc,
+    OptionValue, Part, PlanBody, PlanEntry, PlanEntryStatus, QueueItem, Request, RequestChanged,
+    RequestState, Resolution, ResolvedBy, ShownBlock, SlashCommand, SyncMode, TurnError, UserBody,
+    UserIntent, UserOrigin,
 };
 use crate::id::instance;
 
@@ -493,6 +493,33 @@ fn a_session_with_too_much_of_everything_still_shows_its_last_item_and_its_oldes
     }
     assert!(session.commands.len() > 100);
     assert_eq!(session.queue.items[0].content.len(), 5);
+    assert!(session.queue.items.len() > 80);
+    assert!(session.history.message.unwrap().len() < 2_000);
+}
+
+#[test]
+fn hundreds_of_settings_and_of_waiting_messages_stop_no_chat_from_opening() {
+    let mut timeline = session_of(1);
+    let setting = OptionDesc {
+        choices: None,
+        description: Some(awkward(2_000)),
+        ..timeline.session().options[0].clone()
+    };
+    let message = |n| QueueItem {
+        id: format!("q_{n}"),
+        turn_id: format!("t_{n}"),
+        message_id: None,
+        content: Vec::new(),
+        created_at: NOW,
+    };
+    let session = timeline.session_mut();
+    session.options = vec![setting; 500];
+    session.queue.items = (0..5_000).map(message).collect();
+    timeline.commit();
+    let opened = timeline.open(None, 1);
+    assert!(frame(&opened) <= FRAME_BYTES);
+    assert!(opened.session.options.len() > 20 && opened.session.queue.items.len() > 200);
+    assert_eq!(opened.items.len(), 1);
 }
 
 #[test]
@@ -606,7 +633,7 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
     plan.body = ItemBody::Plan {
         plan: PlanBody {
             entries: Some(vec![entry; 5_000]),
-            markdown: Some(long.clone()),
+            markdown: Some(long.repeat(3)),
         },
     };
     let mut ask = approval("ask");
@@ -623,7 +650,7 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
         unreachable!()
     };
     let answers = [
-        ("a", AnswerValue::Text(long.clone())),
+        ("a", AnswerValue::Text(long.repeat(3))),
         (
             "b",
             AnswerValue::Multi(vec!["An answer".to_string(); 50_000]),

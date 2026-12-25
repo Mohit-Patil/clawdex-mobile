@@ -388,6 +388,11 @@ fn the_files_of_a_turn_are_those_of_its_edits_that_are_done() {
     ];
     assert_eq!(counts, expected);
 
+    // One that runs has changed nothing yet.
+    timeline.put_item(call("e3", ToolKind::Edit));
+    timeline.set_patches("e3", vec![patch("d.rs", "@@\n+d\n")]);
+    assert_eq!(told(&mut timeline), ["e3"]);
+
     // A client that puts the turn back cannot lose them.
     timeline.put_turn(turn("t_1"));
     assert!(timeline.commit().is_none());
