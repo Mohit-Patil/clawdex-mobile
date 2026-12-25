@@ -1,10 +1,10 @@
 //! The changes of the session list on their way to one app (docs/bridge-protocol.md, sections 9.2
 //! and 9.4): joined, so that a busy list does not keep a phone awake.
 
-use super::frames::{size, Frames, ENVELOPE_BYTES};
+use super::frames::{size, Frames};
 use crate::core::{
     model::{AgentList, AgentView, Rev, SessionId, SessionRow, SessionsChanged},
-    timeline::FRAME_BYTES,
+    timeline::{ENVELOPE_BYTES, FRAME_BYTES},
 };
 use std::{cmp::Reverse, collections::HashMap, future::pending, time::Duration};
 use tokio::time::{sleep_until, Instant};

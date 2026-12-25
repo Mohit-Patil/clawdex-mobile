@@ -181,7 +181,7 @@ async fn an_app_gets_answers_and_changes_until_it_says_goodbye() {
     assert!(matches!(end, Some(Ok(Frame::Close(_)))), "{end:?}");
     assert!(app.0.next().await.is_none());
     assert_eq!(took, Duration::ZERO);
-    assert_eq!(server.edge.front.sockets(), 0);
+    assert_eq!(server.edge.front.sockets(), []);
 }
 
 #[tokio::test(start_paused = true)]
@@ -194,7 +194,7 @@ async fn an_app_that_vanishes_leaves_nothing_behind() {
     let (took, device) = time(lost.recv()).await;
     assert!(device.is_ok());
     assert_eq!(took, Duration::ZERO);
-    assert_eq!(server.edge.front.sockets(), 0);
+    assert_eq!(server.edge.front.sockets(), []);
     assert_eq!(server.core.watching(&session()), 0);
     assert_eq!(server.core.agents().clients(), 0);
 }
@@ -255,7 +255,7 @@ async fn a_frame_may_be_as_large_as_the_limit_and_not_larger() {
     drop(read);
     // The bridge does not wait for the rest of the frame.
     assert!(writing.await.unwrap().is_err());
-    assert_eq!(server.edge.front.sockets(), 0);
+    assert_eq!(server.edge.front.sockets(), []);
 }
 
 #[tokio::test]
@@ -286,7 +286,7 @@ async fn an_app_that_reads_too_slowly_has_to_connect_again() {
     let text = "x".repeat(60_000);
     let first = result::<Opened>("session.open").rev;
     let mut rev = first;
-    while server.edge.front.sockets() > 0 {
+    while !server.edge.front.sockets().is_empty() {
         rev += 1;
         server.change(rev, &text);
         tokio::task::yield_now().await;
@@ -359,12 +359,12 @@ async fn an_app_that_does_not_answer_is_not_in_front_and_then_gone() {
     lost.recv().await.unwrap();
     assert_eq!(last.elapsed(), PING + PONG);
     assert!(!server.sees());
-    assert_eq!(server.edge.front.sockets(), 1);
+    assert_eq!(server.edge.front.sockets().len(), 1);
     // 40 seconds after the first ping that it did not answer.
     sleep_until(last + Duration::from_secs(59)).await;
-    assert_eq!(server.edge.front.sockets(), 1);
+    assert_eq!(server.edge.front.sockets().len(), 1);
     sleep(Duration::from_secs(2)).await;
-    assert_eq!(server.edge.front.sockets(), 0);
+    assert_eq!(server.edge.front.sockets(), []);
 }
 
 #[tokio::test(start_paused = true)]

@@ -14,11 +14,18 @@ use crate::{
     core::{
         api::{AgentsApi, CoreApi},
         hub::Hub,
-        model::{BridgeInfo, Feature},
+        model::{BridgeInfo, Feature, ProtocolRange},
     },
     services::front::Front,
 };
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
+
+/// The number of the protocol in docs/bridge-protocol.md. The bridge speaks no other one.
+const PROTOCOL: u64 = 1;
+pub const PROTOCOLS: ProtocolRange = ProtocolRange {
+    min: PROTOCOL,
+    max: PROTOCOL,
+};
 
 /// Largest frame that an app may send.
 pub const REQUEST_BYTES: usize = 1_048_576;
@@ -32,6 +39,13 @@ pub struct Edge {
     /// What `hello` says about this bridge, except for the time.
     pub bridge: BridgeInfo,
     pub features: Vec<Feature>,
+}
+
+impl Edge {
+    /// Whether the path is the folder of a session that the bridge knows, or lies in one.
+    pub fn in_session_folder(&self, path: &Path) -> bool {
+        self.core.in_session_folder(path)
+    }
 }
 
 #[cfg(test)]

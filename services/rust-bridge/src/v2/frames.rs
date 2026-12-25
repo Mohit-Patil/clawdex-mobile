@@ -9,16 +9,13 @@ use crate::{
         },
         timeline::FRAME_BYTES,
     },
-    services::bug,
+    services::{bug, http::invalid},
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 
 /// Longest id of a call, in bytes. The answer has to carry it back in a frame of its own size.
 const ID_BYTES: usize = 128;
-
-/// Left in a frame for what stands around the objects in it.
-pub const ENVELOPE_BYTES: usize = 1_024;
 
 /// Longest reason in a message about a param: the reason repeats what the app sent.
 const REASON_CHARS: usize = 200;
@@ -83,11 +80,6 @@ pub fn params<T: DeserializeOwned>(params: Value) -> Result<T> {
         let reason: String = reason.chars().take(REASON_CHARS).collect();
         invalid(&field, format!("{field} does not fit: {reason}"))
     })
-}
-
-/// A param that is missing or makes no sense.
-pub fn invalid(field: &str, message: impl Into<String>) -> CoreError {
-    CoreError::new(ErrorCode::InvalidParams, message).with(|data| data.field = Some(field.into()))
 }
 
 /// Frames for one app, in the order in which they are written.

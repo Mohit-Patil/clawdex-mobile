@@ -142,6 +142,33 @@ async fn an_app_and_a_bridge_without_a_common_version_say_who_is_too_old() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_an_app_says_about_itself_does_not_fill_the_frames_of_the_others() {
+    let core = FakeCore::new(&[]);
+    let edge = edge(&core, "hello");
+    let hello = |name: &str, device: &str| {
+        let mut hello = frames("hello.request").remove(0);
+        hello["params"]["client"]["name"] = json!(name);
+        hello["params"]["client"]["deviceId"] = json!(device);
+        hello
+    };
+
+    let mut client = Client::new(edge.clone());
+    let long = hello(&"ä".repeat(100_000), &"d".repeat(128));
+    assert!(answers(&mut client, &long).await[0]["result"].is_object());
+    let known = edge.front.sockets().remove(0).client;
+    assert_eq!(known.name, "ä".repeat(64));
+    assert_eq!(known.device_id, "d".repeat(128));
+
+    // A part of an id is another id.
+    let mut client = Client::new(edge.clone());
+    let refused = answers(&mut client, &hello("app", &"d".repeat(129))).await;
+    let error = &refused[0]["error"]["data"];
+    assert_eq!(error["code"], "invalid_params");
+    assert_eq!(error["field"], "client.deviceId");
+    assert!(!client.is_greeted());
+}
+
+#[tokio::test(start_paused = true)]
 async fn nothing_works_before_hello() {
     let core = FakeCore::new(&[]);
     let mut client = Client::new(edge(&core, "hello"));
@@ -542,7 +569,7 @@ async fn an_app_in_the_background_has_nothing_on_its_screen() {
     drop(client);
     assert_eq!(lost.try_recv(), Ok(device.clone()));
     assert!(!sees());
-    assert_eq!(edge.front.sockets(), 0);
+    assert_eq!(edge.front.sockets(), []);
     assert_eq!(core.agents().clients(), 0);
     assert_eq!(core.watching(&session()), 0);
 }

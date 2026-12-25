@@ -3,8 +3,8 @@
 use super::{
     frames::{params, Call, Frames},
     methods::{self, Started},
-    sync::{Sync, PROTOCOL},
-    Edge,
+    sync::Sync,
+    Edge, PROTOCOL, PROTOCOLS,
 };
 use crate::{
     core::{
@@ -15,7 +15,8 @@ use crate::{
             OldSide, ProtocolRange, SessionParams,
         },
     },
-    services::bug,
+    json_util::cut_utf8,
+    services::{bug, http::invalid},
 };
 use futures_util::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
 use serde_json::Value;
@@ -29,6 +30,10 @@ use tokio::{select, time::timeout};
 
 /// Calls of one app that may wait for an answer. With more of them its frames are not read.
 const OPEN_CALLS: usize = 64;
+
+/// Longest name of an app and longest id of a device, in bytes. Other apps get them with every
+/// request that this one answers.
+const NAME_BYTES: usize = 128;
 
 /// How long a call may keep the later ones waiting, for example while a disk does not answer.
 const START: Duration = Duration::from_secs(10);
@@ -140,8 +145,14 @@ impl Client {
     }
 
     fn hello(&mut self, call: Value) -> Result<HelloResult> {
-        let hello: HelloParams = params(call)?;
+        let mut hello: HelloParams = params(call)?;
         agree(hello.protocol)?;
+        if hello.client.device_id.len() > NAME_BYTES {
+            let message = format!("client.deviceId has at most {NAME_BYTES} bytes.");
+            return Err(invalid("client.deviceId", message));
+        }
+        let name = cut_utf8(&hello.client.name, NAME_BYTES);
+        hello.client.name = name.to_string();
         let greeted = self.greeted.get_or_insert_with(|| Greeted {
             sync: Sync::new(self.edge.clone(), &hello.client),
             info: Arc::new(hello.client),
@@ -254,10 +265,7 @@ fn agree(app: ProtocolRange) -> Result<()> {
     };
     let error = CoreError::new(ErrorCode::ProtocolUnsupported, message);
     Err(error.with(|data| {
-        data.supported = Some(ProtocolRange {
-            min: PROTOCOL,
-            max: PROTOCOL,
-        });
+        data.supported = Some(PROTOCOLS);
         data.side = Some(side);
     }))
 }

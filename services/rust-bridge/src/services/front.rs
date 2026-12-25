@@ -1,9 +1,13 @@
-//! Which phone has which session on its screen (docs/bridge-protocol.md, section 16). The sockets
-//! of the new apps write it. The pushes read it: what a person looks at needs none.
+//! Which phones are connected, and which session each has on its screen (docs/bridge-protocol.md,
+//! section 16). The sockets of the new apps write it. The pushes read it: what a person looks at
+//! needs none.
 
-use crate::core::model::SessionId;
+use crate::{
+    clock::now,
+    core::model::{ClientInfo, Ms, SessionId},
+};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::broadcast;
@@ -17,14 +21,23 @@ pub struct Front {
     lost: broadcast::Sender<String>,
 }
 
+/// A socket that was greeted and is open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connected {
+    /// Another one for every socket.
+    pub id: u64,
+    pub client: ClientInfo,
+    pub since: Ms,
+}
+
 #[derive(Default)]
 struct Seats {
     last: u64,
-    taken: HashMap<u64, Taken>,
+    taken: BTreeMap<u64, Taken>,
 }
 
 struct Taken {
-    device: String,
+    socket: Connected,
     in_front: bool,
     sessions: HashSet<SessionId>,
 }
@@ -37,14 +50,18 @@ impl Front {
         }
     }
 
-    /// A socket of this device was greeted. It counts as in front until it says otherwise, falls
-    /// silent or is dropped.
-    pub fn enter(&self, device: &str) -> Seat {
+    /// A socket of this app was greeted. It counts as in front until it says otherwise, falls silent
+    /// or is dropped.
+    pub fn enter(&self, client: &ClientInfo) -> Seat {
         let mut seats = self.seats();
         seats.last += 1;
         let id = seats.last;
         let taken = Taken {
-            device: device.to_string(),
+            socket: Connected {
+                id,
+                client: client.clone(),
+                since: now(),
+            },
             in_front: true,
             sessions: HashSet::new(),
         };
@@ -57,15 +74,21 @@ impl Front {
 
     /// Whether a socket of the device is in front and follows the session.
     pub fn sees(&self, device: &str, session: &SessionId) -> bool {
-        self.seats()
-            .taken
-            .values()
-            .any(|seat| seat.in_front && seat.device == device && seat.sessions.contains(session))
+        self.seats().taken.values().any(|seat| {
+            seat.in_front
+                && seat.socket.client.device_id == device
+                && seat.sessions.contains(session)
+        })
     }
 
-    /// Sockets that were greeted and are open.
-    pub fn sockets(&self) -> usize {
-        self.seats().taken.len()
+    /// The first one that came is the first in the list.
+    pub fn sockets(&self) -> Vec<Connected> {
+        let seats = self.seats();
+        seats
+            .taken
+            .values()
+            .map(|seat| seat.socket.clone())
+            .collect()
     }
 
     /// Tells a device whenever one of its sockets fell silent, or closed without saying that the
@@ -115,7 +138,7 @@ impl Seat {
         self.change(|seat| {
             if seat.in_front {
                 seat.in_front = false;
-                device = Some(seat.device.clone());
+                device = Some(seat.socket.client.device_id.clone());
             }
         });
         if let Some(device) = device {
@@ -141,16 +164,26 @@ impl Drop for Seat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::model::Platform;
     use tokio::sync::broadcast::error::TryRecvError;
 
     fn session(id: &str) -> SessionId {
         SessionId(id.to_string())
     }
 
+    fn app(device: &str) -> ClientInfo {
+        ClientInfo {
+            name: "clawdex-ios".to_string(),
+            version: "1.0.0".to_string(),
+            platform: Platform::Ios,
+            device_id: device.to_string(),
+        }
+    }
+
     #[test]
     fn a_phone_sees_the_sessions_that_it_follows_while_it_is_in_front() {
         let front = Front::new();
-        let seat = front.enter("phone");
+        let seat = front.enter(&app("phone"));
         assert!(!front.sees("phone", &session("codex:1")));
 
         seat.follow(&session("codex:1"));
@@ -170,35 +203,36 @@ mod tests {
     #[test]
     fn one_socket_in_front_is_enough() {
         let front = Front::new();
-        let old = front.enter("phone");
-        let new = front.enter("phone");
+        let old = front.enter(&app("phone"));
+        let new = front.enter(&app("phone"));
         for seat in [&old, &new] {
             seat.follow(&session("codex:1"));
         }
-        assert_eq!(front.sockets(), 2);
+        let ids = |front: &Front| -> Vec<u64> { front.sockets().iter().map(|it| it.id).collect() };
+        assert_eq!(ids(&front), [1, 2]);
 
         old.silent();
         assert!(front.sees("phone", &session("codex:1")));
         drop(new);
         assert!(!front.sees("phone", &session("codex:1")));
-        assert_eq!(front.sockets(), 1);
+        assert_eq!(ids(&front), [1]);
     }
 
     #[test]
     fn a_phone_that_did_not_say_goodbye_is_lost_once() {
         let front = Front::new();
         let mut lost = front.lost();
-        let silent = front.enter("silent");
+        let silent = front.enter(&app("silent"));
         silent.silent();
         assert_eq!(lost.try_recv(), Ok("silent".to_string()));
         silent.silent();
         drop(silent);
         assert_eq!(lost.try_recv(), Err(TryRecvError::Empty));
 
-        drop(front.enter("closed"));
+        drop(front.enter(&app("closed")));
         assert_eq!(lost.try_recv(), Ok("closed".to_string()));
 
-        let polite = front.enter("polite");
+        let polite = front.enter(&app("polite"));
         polite.set_in_front(false);
         drop(polite);
         assert_eq!(lost.try_recv(), Err(TryRecvError::Empty));

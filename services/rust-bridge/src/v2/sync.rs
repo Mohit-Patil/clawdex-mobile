@@ -6,9 +6,9 @@
 //! for the difference between what the app holds and what is, and writes that as one more change.
 
 use super::{
-    frames::{size, Frames, ENVELOPE_BYTES},
+    frames::{size, Frames},
     list::List,
-    Edge, REQUEST_BYTES,
+    Edge, PROTOCOL, REQUEST_BYTES,
 };
 use crate::{
     core::{
@@ -21,7 +21,8 @@ use crate::{
             SessionEvents, SessionId, SessionsSync, SyncMode,
         },
         timeline::{
-            DIFF_BYTES, FRAME_BYTES, INLINE_TEXT_BYTES, KEEP_BYTES, OUTPUT_TAIL_BYTES, PAGE_ITEMS,
+            DIFF_BYTES, ENVELOPE_BYTES, FRAME_BYTES, INLINE_TEXT_BYTES, KEEP_BYTES,
+            OUTPUT_TAIL_BYTES, PAGE_ITEMS,
         },
     },
     services::{files::FILE_BYTES, front::Seat, uploads::UPLOAD_BYTES},
@@ -37,9 +38,6 @@ use tokio::{
     select,
     sync::broadcast::{error::RecvError, Receiver},
 };
-
-/// The protocol number that the bridge speaks.
-pub const PROTOCOL: u64 = 1;
 
 /// Rows in the first page of the list.
 const PAGE_ROWS: usize = 50;
@@ -110,7 +108,7 @@ impl Sync {
             requests: HashSet::new(),
             follows: HashMap::new(),
             answers: FuturesUnordered::new(),
-            seat: edge.front.enter(&client.device_id),
+            seat: edge.front.enter(client),
             _connected: edge.agents.client_connected(),
             edge,
         }

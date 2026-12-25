@@ -49,7 +49,7 @@ pub const DIFF_BYTES: usize = 196_608;
 pub const KEEP_ITEMS: usize = 20_000;
 
 /// Left for what stands around an answer or a change in its frame.
-const ENVELOPE_BYTES: usize = 1_024;
+pub const ENVELOPE_BYTES: usize = 1_024;
 
 /// Turns and items of a session with everything that `item.read` can ask for.
 #[derive(Debug)]
