@@ -2,6 +2,7 @@
 //! the core.
 
 use crate::{
+    acp::process::reap_orphans,
     agents::{catalog::Catalog, supervisor::Supervisor, Env},
     clock,
     core::{hub::Hub, model::BridgeInfo, registry::Registry, session::loader},
@@ -59,6 +60,11 @@ impl Bridge {
         let catalog = Catalog::load(&env);
         for note in &catalog.notes {
             eprintln!("{note}");
+        }
+        let of_dead_bridge = state.clone();
+        let reaped = spawn_blocking(move || reap_orphans(&of_dead_bridge)).await;
+        if let Some(count) = reaped.ok().map(|agents| agents.len()).filter(|it| *it > 0) {
+            eprintln!("ended {count} agents that a bridge had left behind");
         }
         let (hub, root) = (Hub::new(), paths.root().to_path_buf());
         let now: clock::Clock = Arc::new(clock::now);

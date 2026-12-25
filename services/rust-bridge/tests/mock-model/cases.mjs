@@ -262,7 +262,10 @@ const codex = {
     const terminal = await computer.otherCodex();
     try {
       const sessionId = chat.id.slice("codex:".length);
-      await terminal.call("session/resume", { sessionId, cwd, mcpServers: [] });
+      // Codex lets go of a session a moment after it has closed it.
+      await eventually("the terminal gets it", async () => {
+        return (await terminal.call("session/resume", { sessionId, cwd, mcpServers: [] })).result;
+      });
       const prompt = [{ type: "text", text: "mock:echo from the terminal" }];
       await terminal.call("session/prompt", { sessionId, prompt });
       const turn = await chat.turn(2);

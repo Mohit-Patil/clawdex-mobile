@@ -115,7 +115,9 @@ export class Computer {
   agentProcess(agentId) {
     const file = join(this.place.folder, "state", "children.json");
     const { children } = JSON.parse(readFileSync(file, "utf8"));
-    return children.find((child) => child.agentId === agentId).pid;
+    const own = children.filter((child) => child.agentId === agentId);
+    if (own.length !== 1) throw new Error(`${own.length} programs of ${agentId} are on record`);
+    return own[0].pid;
   }
 
   /** Another program that uses the same Codex, as a terminal would. */
