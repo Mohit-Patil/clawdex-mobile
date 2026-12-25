@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 "use strict";
 
+// Starts the bridge of the current folder with the settings in its .env.secure.
+//
+//   --background    Detaches it, with its output in .bridge.log, and returns when it answers.
+//   --dev           Runs it with cargo.
+//   --prepare-only  Only makes sure that the bridge program is there.
+
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const http = require("node:http");
-const https = require("node:https");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -14,63 +18,24 @@ const {
   packagedBinaryPath,
   resolveRuntimeTarget,
 } = require("./bridge-binary");
+const {
+  ENV_FILE,
+  askBridge,
+  bridgeAddress,
+  bridgeEnvironment,
+  bridgePort,
+  httpAddress,
+  isBridgeHealthy,
+  isUnspecifiedHost,
+  workspaceDir,
+} = require("./bridge-env");
 
-const DEFAULT_HEALTH_TIMEOUT_MS = 15000;
-const DEV_HEALTH_TIMEOUT_MS = 60000;
+const PACKAGE_ROOT = path.resolve(__dirname, "..");
+const HEALTH_TIMEOUT_MS = 60_000;
 let qrcodeTerminal = null;
 let qrcodeTerminalLoaded = false;
 let qrcodeTerminalLoadError = null;
 let pairingQrRenderError = null;
-
-function resolvePackageDir() {
-  return path.resolve(__dirname, "..");
-}
-
-function resolveWorkspaceDir() {
-  const candidates = [
-    process.env.CLAWDEX_WORKSPACE_ROOT,
-    process.env.INIT_CWD,
-    process.cwd(),
-  ];
-
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string" || !candidate.trim()) {
-      continue;
-    }
-    return path.resolve(candidate);
-  }
-
-  return resolvePackageDir();
-}
-
-function readEnvFile(filePath) {
-  const contents = fs.readFileSync(filePath, "utf8");
-  const nextEnv = {};
-
-  for (const rawLine of contents.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) {
-      continue;
-    }
-
-    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match) {
-      continue;
-    }
-
-    const [, key, rawValue] = match;
-    let value = rawValue;
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    nextEnv[key] = value;
-  }
-
-  return nextEnv;
-}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,25 +44,6 @@ function sleep(ms) {
 function readNonEmptyEnv(env, key) {
   const value = env[key];
   return typeof value === "string" && value.trim() ? value.trim() : "";
-}
-
-function formatHostForUrl(host) {
-  if (host.includes(":") && !host.startsWith("[")) {
-    return `[${host}]`;
-  }
-  return host;
-}
-
-function buildBridgeUrl(host, port) {
-  return `http://${formatHostForUrl(host)}:${port}`;
-}
-
-function parsePort(value, fallback) {
-  const parsed = Number.parseInt(String(value ?? ""), 10);
-  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 65535) {
-    return fallback;
-  }
-  return parsed;
 }
 
 function normalizeBaseUrl(rawUrl) {
@@ -137,27 +83,23 @@ function resolveBridgeBuildProfile(env) {
   return "release";
 }
 
-function resolveBridgeAccessUrl(env, endpoint) {
+/** The address that the bridge listens on. */
+function bindAddress(env) {
+  return httpAddress(env.BRIDGE_HOST || "127.0.0.1", bridgePort(env));
+}
+
+/** The address that the phone uses, or "" when it is not known. */
+function resolveBridgeAccessUrl(env) {
   const configured = normalizeBaseUrl(readNonEmptyEnv(env, "BRIDGE_CONNECT_URL"));
   if (configured) {
     return configured;
   }
-
-  if (isUnspecifiedBindHost(endpoint.host)) {
-    return "";
-  }
-
-  return buildBridgeUrl(endpoint.host, endpoint.port);
+  return isUnspecifiedHost(readNonEmptyEnv(env, "BRIDGE_HOST")) ? "" : bindAddress(env);
 }
 
-function isUnspecifiedBindHost(host) {
-  const normalized = String(host || "").trim().toLowerCase();
-  return normalized === "0.0.0.0" || normalized === "::" || normalized === "[::]";
-}
-
-function buildPairingPayload(env, endpoint) {
+function buildPairingPayload(env) {
   const token = readNonEmptyEnv(env, "BRIDGE_AUTH_TOKEN");
-  const bridgeUrl = resolveBridgeAccessUrl(env, endpoint);
+  const bridgeUrl = resolveBridgeAccessUrl(env);
   if (!token || !bridgeUrl) {
     return null;
   }
@@ -197,7 +139,7 @@ function loadQrcodeTerminal() {
   return qrcodeTerminal;
 }
 
-function printPairingQr(env, endpoint) {
+function printPairingQr(env) {
   pairingQrRenderError = null;
   const qr = loadQrcodeTerminal();
   if (!qr) {
@@ -205,7 +147,7 @@ function printPairingQr(env, endpoint) {
   }
 
   try {
-    const payload = buildPairingPayload(env, endpoint);
+    const payload = buildPairingPayload(env);
     if (payload) {
       console.log("");
       console.log("Bridge pairing QR (scan from mobile onboarding):");
@@ -269,106 +211,20 @@ function shouldShowPairingQr(env) {
   return raw ? raw.toLowerCase() !== "false" : true;
 }
 
-function printBridgeAccessDetails(env, endpoint) {
-  const bridgeUrl = resolveBridgeAccessUrl(env, endpoint);
+/** What a person needs to connect the phone. */
+function printPairing(env) {
+  const bridgeUrl = resolveBridgeAccessUrl(env);
   console.log(`Bridge URL: ${bridgeUrl || "not resolved automatically"}`);
-
   const token = readNonEmptyEnv(env, "BRIDGE_AUTH_TOKEN");
   if (token) {
     console.log(`Bridge token: ${token}`);
   }
-
-  if (!bridgeUrl || bridgeUrl !== buildBridgeUrl(endpoint.host, endpoint.port)) {
-    console.log(`Bridge bind: ${buildBridgeUrl(endpoint.host, endpoint.port)}`);
+  if (bridgeUrl !== bindAddress(env)) {
+    console.log(`Bridge bind: ${bindAddress(env)}`);
   }
-
-  return bridgeUrl;
-}
-
-function bridgePidFile(rootDir) {
-  return path.join(rootDir, ".bridge.pid");
-}
-
-function bridgeLogFile(rootDir) {
-  return path.join(rootDir, ".bridge.log");
-}
-
-function readPidFile(rootDir) {
-  try {
-    const raw = fs.readFileSync(bridgePidFile(rootDir), "utf8").trim();
-    const pid = Number.parseInt(raw, 10);
-    return Number.isFinite(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
+  if (shouldShowPairingQr(env) && !printPairingQr(env)) {
+    printPairingQrUnavailableMessage(env);
   }
-}
-
-function writePidFile(rootDir, pid) {
-  fs.writeFileSync(bridgePidFile(rootDir), `${pid}\n`);
-}
-
-function removePidFile(rootDir) {
-  try {
-    fs.unlinkSync(bridgePidFile(rootDir));
-  } catch {}
-}
-
-function isProcessAlive(pid) {
-  if (!pid) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function waitForHealth(env, pid, timeoutMs) {
-  const host = env.BRIDGE_HOST || "127.0.0.1";
-  const port = env.BRIDGE_PORT || "8787";
-  const url = new URL(`http://${formatHostForUrl(host)}:${port}/health`);
-  const startedAt = Date.now();
-
-  while (Date.now() - startedAt < timeoutMs) {
-    const ok = await probeHealth(url);
-
-    if (ok) {
-      if (!isProcessAlive(pid)) {
-        throw new Error("bridge health endpoint responded, but the started process already exited");
-      }
-      return { host, port };
-    }
-
-    if (!isProcessAlive(pid)) {
-      throw new Error("bridge process exited before becoming healthy");
-    }
-
-    await sleep(500);
-  }
-
-  throw new Error("bridge health check did not recover in time");
-}
-
-async function probeHealth(url) {
-  const client = url.protocol === "https:" ? https : http;
-  return await new Promise((resolve) => {
-    const req = client.request(
-      url,
-      { method: "GET", timeout: 3000 },
-      (response) => {
-        resolve(response.statusCode === 200);
-        response.resume();
-      }
-    );
-    req.on("error", () => resolve(false));
-    req.on("timeout", () => {
-      req.destroy();
-      resolve(false);
-    });
-    req.end();
-  });
 }
 
 function commandExists(command) {
@@ -403,255 +259,153 @@ function printMissingCompilerHint() {
   }
 }
 
-function spawnAndRelay(command, args, options) {
-  const child = spawn(command, args, {
-    stdio: "inherit",
-    ...options,
-  });
+/** Runs the bridge in the foreground and ends when it ends. */
+function runInForeground({ command, args, cwd }, env) {
+  // Ctrl-C reaches the bridge as well, `kill` and service managers may reach only this process. A
+  // second signal makes the bridge kill its agents at once, so it gets one from here only when it
+  // still answers after a moment, or when it does so for the first time.
+  const passOn = async (signal) => {
+    do {
+      await sleep(500);
+    } while (!(await isBridgeHealthy(env)));
+    child.kill(signal);
+  };
+  process.on("SIGINT", passOn);
+  process.on("SIGTERM", passOn);
 
-  const env = options?.env ?? process.env;
-  const healthTimeoutMs = options?.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS;
-
+  const child = spawn(command, args, { cwd, env, stdio: "inherit" });
   child.on("error", (error) => {
-    console.error(`error: failed to start ${command}: ${error.message}`);
+    console.error(`error: ${command} could not be started: ${error.message}`);
     process.exit(1);
   });
-
-  if (child.pid) {
-    void waitForHealth(env, child.pid, healthTimeoutMs).catch(() => {});
-  }
-
   child.on("exit", (code, signal) => {
     if (signal) {
+      process.removeAllListeners(signal);
       process.kill(process.pid, signal);
       return;
     }
-    process.exit(code ?? 0);
+    process.exit(code);
   });
 }
 
-async function spawnDetachedAndWait(command, args, options) {
-  const { cwd, env, rootDir, healthTimeoutMs } = options;
-  const logPath = bridgeLogFile(rootDir);
-  const host = env.BRIDGE_HOST || "127.0.0.1";
-  const port = env.BRIDGE_PORT || "8787";
-  const healthUrl = new URL(`http://${formatHostForUrl(host)}:${port}/health`);
-  const existingPid = readPidFile(rootDir);
-
-  if (existingPid && isProcessAlive(existingPid)) {
-    if (await probeHealth(healthUrl)) {
-      console.log(`Bridge already running (pid ${existingPid}).`);
-      console.log(`Logs: ${logPath}`);
-      console.log("Bridge is healthy.");
-      const endpoint = { host, port };
-      printBridgeAccessDetails(env, endpoint);
-      if (shouldShowPairingQr(env) && !printPairingQr(env, endpoint)) {
-        printPairingQrUnavailableMessage(env);
-      }
-      return;
+async function runInBackground({ command, args, cwd }, env, workspace) {
+  const logPath = path.join(workspace, ".bridge.log");
+  if (await isBridgeHealthy(env)) {
+    // Only a bridge that was started with these settings accepts this token.
+    if ((await askBridge(env, "/status", env.BRIDGE_AUTH_TOKEN))?.status !== 200) {
+      throw new Error(
+        `a bridge with other settings already answers at ${bridgeAddress(env)}. Stop it with 'clawdex stop' in the folder it was started in, or choose another BRIDGE_PORT.`
+      );
     }
-  } else if (existingPid) {
-    removePidFile(rootDir);
+    console.log("Bridge already running.");
+    console.log("Changed settings and a new version take effect after 'clawdex stop' and 'clawdex init'.");
+    console.log(`Logs: ${logPath}`);
+    printPairing(env);
+    return;
   }
 
-  if (await probeHealth(healthUrl)) {
-    console.error(
-      `error: another bridge is already responding at http://${formatHostForUrl(host)}:${port}. Stop it first with 'clawdex stop'.`
-    );
-    process.exit(1);
-  }
-
-  const output = fs.openSync(logPath, "a");
-  const error = fs.openSync(logPath, "a");
-
-  const child = spawn(command, args, {
-    cwd,
-    env,
-    detached: true,
-    stdio: ["ignore", output, error],
-  });
-
-  child.on("error", (spawnError) => {
-    console.error(`error: failed to start ${command}: ${spawnError.message}`);
-    removePidFile(rootDir);
-    process.exit(1);
-  });
-
-  if (!child.pid) {
-    console.error(`error: failed to determine pid for ${command}`);
-    process.exit(1);
-  }
-
-  writePidFile(rootDir, child.pid);
+  // `clawdex stop` of version 5 finds the bridge only through this file.
+  const pidFile = path.join(workspace, ".bridge.pid");
+  const log = fs.openSync(logPath, "a");
+  const child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", log, log] });
   child.unref();
-
-  console.log(`Bridge starting in background (pid ${child.pid}).`);
-  console.log(`Logs: ${logPath}`);
-
-  try {
-    const endpoint = await waitForHealth(env, child.pid, healthTimeoutMs);
-    console.log("Bridge is healthy.");
-    printBridgeAccessDetails(env, endpoint);
-
-    if (shouldShowPairingQr(env) && !printPairingQr(env, endpoint)) {
-      printPairingQrUnavailableMessage(env);
-    }
-  } catch (error) {
-    removePidFile(rootDir);
-    console.error(`error: ${error.message}. Check logs: ${logPath}`);
-    process.exit(1);
+  let failure = "";
+  child.on("error", (error) => (failure = `${command} could not be started: ${error.message}`));
+  child.on("exit", (code, signal) => {
+    failure = `the bridge ended with ${signal || `exit code ${code}`}`;
+    fs.rmSync(pidFile, { force: true });
+  });
+  if (child.pid) {
+    fs.writeFileSync(pidFile, `${child.pid}\n`);
+    console.log(`Bridge starting in background (pid ${child.pid}).`);
+    console.log(`Logs: ${logPath}`);
   }
+
+  const deadline = Date.now() + HEALTH_TIMEOUT_MS;
+  let isHealthy = false;
+  while (!isHealthy && !failure && Date.now() < deadline) {
+    await sleep(250);
+    isHealthy = await isBridgeHealthy(env);
+  }
+  if (failure || !isHealthy) {
+    const reason = failure || `the bridge did not answer within ${HEALTH_TIMEOUT_MS / 1000} s`;
+    throw new Error(`${reason}. See ${logPath}`);
+  }
+  console.log("Bridge is healthy.");
+  printPairing(env);
 }
 
-function buildBridgeFromSource(packageDir, env, profile) {
-  const cargoCmd = "cargo";
-  const args = ["build", "--locked"];
-  if (profile === "release") {
-    args.push("--release");
+function buildFromSource(env, profile) {
+  if (!commandExists("cargo")) {
+    throw new Error("CLAWDEX_BRIDGE_FORCE_SOURCE_BUILD=true was set, but cargo is not installed.");
   }
-  const result = spawnSync(cargoCmd, args, {
-    cwd: path.join(packageDir, "services", "rust-bridge"),
+  if (process.platform !== "win32" && !commandExists("cc")) {
+    printMissingCompilerHint();
+    throw new Error("the C compiler 'cc' is missing. The bridge cannot be built without it.");
+  }
+  const result = spawnSync("cargo", ["build", "--locked", ...(profile === "release" ? ["--release"] : [])], {
+    cwd: path.join(PACKAGE_ROOT, "services", "rust-bridge"),
     env,
     stdio: "inherit",
   });
-
-  if (result.error) {
-    console.error(`error: failed to run cargo build: ${result.error.message}`);
-    process.exit(1);
-  }
-
-  if ((result.status ?? 1) !== 0) {
-    process.exit(result.status ?? 1);
+  if (result.status !== 0) {
+    throw new Error(`cargo build failed${result.error ? `: ${result.error.message}` : "."}`);
   }
 }
 
-function resolveLaunch(workspaceDir, packageDir, env, { devMode, forceSourceBuild }) {
-  const defaultHealthTimeoutMs = DEFAULT_HEALTH_TIMEOUT_MS;
-
-  if (devMode) {
+/** The bridge program and the folder it runs in. */
+function resolveLaunch(workspace, env, isDev) {
+  if (isDev) {
     if (!commandExists("cargo")) {
-      console.error("error: missing Rust/Cargo toolchain for dev bridge mode.");
-      process.exit(1);
+      throw new Error("--dev needs Rust, and cargo is not installed.");
     }
-
-    return {
-      command: "cargo",
-      args: ["run"],
-      cwd: path.join(packageDir, "services", "rust-bridge"),
-      env,
-      healthTimeoutMs: DEV_HEALTH_TIMEOUT_MS,
-    };
+    return { command: "cargo", args: ["run"], cwd: path.join(PACKAGE_ROOT, "services", "rust-bridge") };
   }
 
-  const overrideBinary = env.CLAWDEX_BRIDGE_BINARY ? path.resolve(env.CLAWDEX_BRIDGE_BINARY) : "";
-  if (overrideBinary) {
-    if (!fs.existsSync(overrideBinary)) {
-      console.error(`error: CLAWDEX_BRIDGE_BINARY not found at ${overrideBinary}`);
-      process.exit(1);
-    }
-    ensureExecutable(overrideBinary);
-    return {
-      command: overrideBinary,
-      args: [],
-      cwd: workspaceDir,
-      env,
-      healthTimeoutMs: defaultHealthTimeoutMs,
-    };
+  let command = packagedBinaryPath(PACKAGE_ROOT, resolveRuntimeTarget());
+  if (env.CLAWDEX_BRIDGE_BINARY) {
+    command = path.resolve(env.CLAWDEX_BRIDGE_BINARY);
+  } else if (env.CLAWDEX_BRIDGE_FORCE_SOURCE_BUILD === "true") {
+    const profile = resolveBridgeBuildProfile(env);
+    buildFromSource(env, profile);
+    command = builtBinaryPath(PACKAGE_ROOT, os.platform(), profile);
   }
-
-  const buildProfile = resolveBridgeBuildProfile(env);
-  const packagedBinary = packagedBinaryPath(packageDir, resolveRuntimeTarget());
-  if (!forceSourceBuild && packagedBinary && fs.existsSync(packagedBinary)) {
-    ensureExecutable(packagedBinary);
-    return {
-      command: packagedBinary,
-      args: [],
-      cwd: workspaceDir,
-      env,
-      healthTimeoutMs: defaultHealthTimeoutMs,
-    };
+  if (!command || !fs.existsSync(command)) {
+    throw new Error(
+      env.CLAWDEX_BRIDGE_BINARY
+        ? `CLAWDEX_BRIDGE_BINARY not found at ${command}`
+        : "no packaged bridge binary was found for this computer. Reinstall clawdex-mobile, or run in a checkout with CLAWDEX_BRIDGE_FORCE_SOURCE_BUILD=true."
+    );
   }
-
-  const builtBinary = builtBinaryPath(packageDir, os.platform(), buildProfile);
-
-  if (!forceSourceBuild) {
-    console.error("error: no packaged bridge binary was found for this host.");
-    console.error("Reinstall a published clawdex-mobile package with bundled bridge binaries.");
-    process.exit(1);
+  try {
+    fs.accessSync(command, fs.constants.X_OK);
+  } catch {
+    ensureExecutable(command);
   }
-
-  if (!commandExists("cargo")) {
-    console.error("error: CLAWDEX_BRIDGE_FORCE_SOURCE_BUILD=true was set, but cargo is not installed.");
-    process.exit(1);
-  }
-
-  if (process.platform !== "win32" && !commandExists("cc")) {
-    console.error("error: missing system C compiler/linker ('cc'). Rust bridge cannot compile without it.");
-    printMissingCompilerHint();
-    process.exit(1);
-  }
-
-  buildBridgeFromSource(packageDir, env, buildProfile);
-
-  if (!fs.existsSync(builtBinary)) {
-    console.error(`error: expected built bridge binary at ${builtBinary}, but it was not created.`);
-    process.exit(1);
-  }
-
-  ensureExecutable(builtBinary);
-  return {
-    command: builtBinary,
-    args: [],
-    cwd: workspaceDir,
-    env,
-    healthTimeoutMs: defaultHealthTimeoutMs,
-  };
+  return { command, args: [], cwd: workspace };
 }
 
-async function start() {
-  const workspaceDir = resolveWorkspaceDir();
-  const packageDir = resolvePackageDir();
-  const secureEnvFile = path.join(workspaceDir, ".env.secure");
-  if (!fs.existsSync(secureEnvFile)) {
-    console.error(`error: ${secureEnvFile} not found. Run: npm run secure:setup`);
-    process.exit(1);
+async function main(args) {
+  const workspace = workspaceDir();
+  const envFile = path.join(workspace, ENV_FILE);
+  if (!fs.existsSync(envFile)) {
+    throw new Error(`${envFile} not found. Run 'clawdex init', or 'npm run secure:setup' in a checkout.`);
   }
 
-  const fileEnv = readEnvFile(secureEnvFile);
-  const env = {
-    ...process.env,
-    ...fileEnv,
-    CLAWDEX_WORKSPACE_ROOT: workspaceDir,
-    INIT_CWD: process.env.INIT_CWD || workspaceDir,
-  };
-  const devMode = process.argv.includes("--dev") || env.BRIDGE_RUN_MODE === "dev";
-  if (devMode) {
-    env.BRIDGE_RUN_MODE = "dev";
-  }
-  const backgroundMode = process.argv.includes("--background");
-  const prepareOnly = process.argv.includes("--prepare-only");
-  const forceSourceBuild = env.CLAWDEX_BRIDGE_FORCE_SOURCE_BUILD === "true";
-  const launch = resolveLaunch(workspaceDir, packageDir, env, { devMode, forceSourceBuild });
+  const env = bridgeEnvironment(workspace);
+  const isDev = args.includes("--dev") || env.BRIDGE_RUN_MODE === "dev";
+  const launch = resolveLaunch(workspace, env, isDev);
 
-  if (prepareOnly) {
+  if (args.includes("--prepare-only")) {
     console.log(`Bridge binary ready: ${launch.command}`);
-    return;
+  } else if (args.includes("--background")) {
+    await runInBackground(launch, env, workspace);
+  } else {
+    runInForeground(launch, env);
   }
-
-  if (backgroundMode) {
-    await spawnDetachedAndWait(launch.command, launch.args, {
-      cwd: launch.cwd,
-      env: launch.env,
-      rootDir: workspaceDir,
-      healthTimeoutMs: launch.healthTimeoutMs,
-    });
-    return;
-  }
-
-  spawnAndRelay(launch.command, launch.args, { cwd: launch.cwd, env: launch.env });
 }
 
-start().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
+main(process.argv.slice(2)).catch((error) => {
+  console.error(`error: ${error.message}`);
+  process.exitCode = 1;
 });

@@ -1,528 +1,152 @@
 #!/usr/bin/env node
 "use strict";
 
-const { spawn, spawnSync } = require("node:child_process");
+// Updates or restarts the bridge. The bridge starts this script when the phone asks for it, and the
+// script stops that bridge, so the result goes to a status file: the next bridge shows it.
+
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const http = require("node:http");
-const https = require("node:https");
 
+const { ENV_FILE, replaceFile } = require("./bridge-env");
+const { PACKAGE_ROOT, installClawdex } = require("./npm");
+
+const LAUNCHER = path.join(PACKAGE_ROOT, "scripts", "start-bridge-secure.js");
+
+/** Reads `--name value` pairs. */
 function parseArgs(argv) {
-  const parsed = {
-    action: "update",
-    jobId: "",
-    bridgePid: 0,
-    version: "latest",
-    statusPath: "",
-    logPath: "",
-    startedAt: new Date().toISOString(),
-  };
-
+  const args = {};
   for (let index = 0; index < argv.length; index += 2) {
-    const flag = argv[index];
-    const value = argv[index + 1];
-    if (!flag?.startsWith("--") || typeof value !== "string") {
-      throw new Error("invalid updater arguments");
-    }
-
-    switch (flag) {
-      case "--action":
-        parsed.action = value;
-        break;
-      case "--job-id":
-        parsed.jobId = value;
-        break;
-      case "--bridge-pid":
-        parsed.bridgePid = Number.parseInt(value, 10);
-        break;
-      case "--version":
-        parsed.version = value;
-        break;
-      case "--status-path":
-        parsed.statusPath = value;
-        break;
-      case "--log-path":
-        parsed.logPath = value;
-        break;
-      case "--started-at":
-        parsed.startedAt = value;
-        break;
-      default:
-        throw new Error(`unknown updater flag: ${flag}`);
-    }
+    args[argv[index].replace(/^--/, "")] = argv[index + 1];
   }
-
-  if (!parsed.jobId || !parsed.bridgePid || !parsed.statusPath) {
-    throw new Error("missing updater arguments");
+  const pid = Number(args["bridge-pid"]);
+  const isComplete =
+    ["update", "restart"].includes(args.action) &&
+    Number.isInteger(pid) &&
+    pid > 1 &&
+    ["job-id", "version", "status-path", "log-path", "started-at"].every((name) => args[name]);
+  if (!isComplete) {
+    throw new Error("only the bridge starts this script");
   }
-
-  if (parsed.action !== "update" && parsed.action !== "restart") {
-    throw new Error(`unsupported bridge maintenance action: ${parsed.action}`);
-  }
-
-  return parsed;
-}
-
-function readEnvFile(filePath) {
-  const contents = fs.readFileSync(filePath, "utf8");
-  const nextEnv = {};
-
-  for (const rawLine of contents.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) {
-      continue;
-    }
-
-    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match) {
-      continue;
-    }
-
-    const [, key, rawValue] = match;
-    let value = rawValue;
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    nextEnv[key] = value;
-  }
-
-  return nextEnv;
-}
-
-function writeStatus(statusPath, payload) {
-  const nextPayload = {
-    ...payload,
-    updatedAt: new Date().toISOString(),
-  };
-  fs.mkdirSync(path.dirname(statusPath), { recursive: true });
-  fs.writeFileSync(statusPath, `${JSON.stringify(nextPayload, null, 2)}\n`);
-}
-
-function readNonEmptyEnv(env, key) {
-  const value = env?.[key];
-  return typeof value === "string" && value.trim() ? value.trim() : "";
-}
-
-function formatHostForUrl(host) {
-  if (host.includes(":") && !host.startsWith("[")) {
-    return `[${host}]`;
-  }
-  return host;
-}
-
-function backupSecureEnv(packageRoot, jobId) {
-  const secureEnvPath = path.join(packageRoot, ".env.secure");
-  if (!fs.existsSync(secureEnvPath)) {
-    return null;
-  }
-
-  const backupPath = path.join(os.tmpdir(), `${jobId}.env.secure.backup`);
-  fs.copyFileSync(secureEnvPath, backupPath);
-  return {
-    originalPath: secureEnvPath,
-    backupPath,
-  };
-}
-
-function restoreSecureEnv(backup) {
-  if (!backup || !fs.existsSync(backup.backupPath)) {
-    return;
-  }
-
-  fs.mkdirSync(path.dirname(backup.originalPath), { recursive: true });
-  fs.copyFileSync(backup.backupPath, backup.originalPath);
-}
-
-function cleanupSecureEnvBackup(backup) {
-  if (!backup) {
-    return;
-  }
-
-  try {
-    fs.unlinkSync(backup.backupPath);
-  } catch {}
+  return { ...args, pid };
 }
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function npmCommand() {
-  return process.platform === "win32" ? "npm.cmd" : "npm";
-}
-
-function nodeCommand() {
-  return process.execPath || (process.platform === "win32" ? "node.exe" : "node");
-}
-
-async function runCommand(command, args, options = {}) {
-  return await new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: "inherit",
-    });
-
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-      reject(new Error(`${command} exited with status ${code ?? -1}`));
-    });
-  });
-}
-
-function killBridgeProcess(pid) {
+function sendSignal(pid, signal) {
   try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    return;
-  }
-}
-
-function isProcessAlive(pid) {
-  try {
-    process.kill(pid, 0);
+    process.kill(pid, signal);
     return true;
   } catch {
     return false;
   }
 }
 
-function forceKillBridgeProcess(pid) {
-  if (process.platform === "win32") {
-    const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore",
-    });
-    if (result.error && result.error.code !== "ENOENT") {
-      throw result.error;
-    }
-    return;
+/**
+ * False also for a process that has ended and stays as a zombie (Z), because its parent does not
+ * collect it. The first process of a container often does not.
+ */
+function isRunning(pid) {
+  if (!sendSignal(pid, 0)) {
+    return false;
   }
-
-  process.kill(pid, "SIGKILL");
-}
-
-function listMatchingPids(pattern) {
-  const result = spawnSync("ps", ["-ax", "-o", "pid=", "-o", "command="], {
-    encoding: "utf8",
-  });
-  if (result.error || result.status !== 0) {
-    return [];
-  }
-
-  return result.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const match = line.match(/^(\d+)\s+(.*)$/);
-      if (!match) {
-        return null;
-      }
-      return {
-        pid: Number.parseInt(match[1], 10),
-        command: match[2],
-      };
-    })
-    .filter((entry) => entry && Number.isFinite(entry.pid) && pattern.test(entry.command))
-    .map((entry) => entry.pid);
-}
-
-function isOpencodeEnabled(env) {
-  const activeEngine = readNonEmptyEnv(env, "BRIDGE_ACTIVE_ENGINE");
-  const enabledEngines = readNonEmptyEnv(env, "BRIDGE_ENABLED_ENGINES");
-  return [activeEngine, enabledEngines].some((value) =>
-    value
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .includes("opencode")
-  );
-}
-
-function buildOpencodeServePattern(port) {
-  const normalizedPort = String(port).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`\\bopencode(?:\\.cmd|\\.exe)?\\b.*\\bserve\\b.*--port\\s+${normalizedPort}\\b`);
-}
-
-async function stopLingeringOpencodeServer(packageRoot) {
-  const secureEnvPath = path.join(packageRoot, ".env.secure");
-  if (!fs.existsSync(secureEnvPath)) {
-    return;
-  }
-
-  const secureEnv = readEnvFile(secureEnvPath);
-  if (!isOpencodeEnabled(secureEnv)) {
-    return;
-  }
-
-  const opencodePort = readNonEmptyEnv(secureEnv, "BRIDGE_OPENCODE_PORT") || "4090";
-  const pids = listMatchingPids(buildOpencodeServePattern(opencodePort));
-  if (pids.length === 0) {
-    return;
-  }
-
-  for (const pid of pids) {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {}
-  }
-
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const stillRunning = pids.filter((pid) => isProcessAlive(pid));
-    if (stillRunning.length === 0) {
-      return;
-    }
-    await sleep(250);
-  }
-
-  for (const pid of pids) {
-    if (!isProcessAlive(pid)) {
-      continue;
-    }
-    try {
-      forceKillBridgeProcess(pid);
-    } catch {}
-  }
-}
-
-async function waitForBridgeExit(pid) {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    if (!isProcessAlive(pid)) {
-      return;
-    }
-    await sleep(250);
-  }
-
   try {
-    forceKillBridgeProcess(pid);
+    return !/^State:\s*Z/m.test(fs.readFileSync(`/proc/${pid}/status`, "utf8"));
   } catch {
-    return;
+    return true; // macOS and Windows have no /proc and no such first process.
   }
+}
 
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (!isProcessAlive(pid)) {
-      return;
+/**
+ * Ends the bridge. It needs up to 8 s to stop its agents, and a second signal makes it kill them at
+ * once.
+ */
+async function stopBridge(pid) {
+  for (const [signal, seconds] of [["SIGTERM", 9], ["SIGTERM", 1], ["SIGKILL", 5]]) {
+    sendSignal(pid, signal);
+    for (const deadline = Date.now() + seconds * 1000; Date.now() < deadline; await sleep(200)) {
+      if (!isRunning(pid)) {
+        return;
+      }
     }
-    await sleep(250);
   }
-
-  throw new Error("bridge process did not exit in time");
+  throw new Error("the running bridge could not be stopped");
 }
 
-function startBridge(packageRoot, logPath) {
-  const bridgeLogPath = path.join(packageRoot, ".bridge.log");
-  const output = fs.openSync(bridgeLogPath, "a");
-  const error = fs.openSync(bridgeLogPath, "a");
-  const child = spawn(
-    nodeCommand(),
-    [path.join(packageRoot, "scripts", "start-bridge-secure.js")],
-    {
-      cwd: packageRoot,
-      env: process.env,
-      detached: true,
-      stdio: ["ignore", output, error],
-    }
-  );
-  child.unref();
-  if (logPath) {
-    console.log(`Bridge restart command launched. Logs: ${bridgeLogPath}`);
-  }
-}
-
-async function waitForHealth(envFilePath, timeoutMs) {
-  const secureEnv = readEnvFile(envFilePath);
-  const host = secureEnv.BRIDGE_HOST || "127.0.0.1";
-  const port = secureEnv.BRIDGE_PORT || "8787";
-  const url = new URL(`http://${formatHostForUrl(host)}:${port}/health`);
-  const client = url.protocol === "https:" ? https : http;
-  const startedAt = Date.now();
-
-  while (Date.now() - startedAt < timeoutMs) {
-    const ok = await new Promise((resolve) => {
-      const req = client.request(
-        url,
-        { method: "GET", timeout: 3000 },
-        (response) => {
-          resolve(response.statusCode === 200);
-          response.resume();
-        }
-      );
-      req.on("error", () => resolve(false));
-      req.on("timeout", () => {
-        req.destroy();
-        resolve(false);
-      });
-      req.end();
-    });
-
-    if (ok) {
-      return;
-    }
-
-    await sleep(750);
-  }
-
-  throw new Error("bridge health check did not recover in time");
-}
-
-async function restartBridge(packageRoot, statusPath, payload, message) {
-  await stopLingeringOpencodeServer(packageRoot);
-  writeStatus(statusPath, {
-    ...payload,
-    state: "starting",
-    message,
+/** Starts the bridge the way `clawdex init` does. Returns why it did not start, or null. */
+function startBridge(workspace) {
+  const result = spawnSync(process.execPath, [LAUNCHER, "--background"], {
+    cwd: workspace,
+    env: { ...process.env, CLAWDEX_WORKSPACE_ROOT: workspace },
+    encoding: "utf8",
+    // Its normal output has the token and the pairing code: that must not get into a log.
+    stdio: ["ignore", "ignore", "pipe"],
   });
-  startBridge(packageRoot, payload.logPath);
-  writeStatus(statusPath, {
-    ...payload,
-    state: "waitingForHealth",
-    message: "Waiting for bridge health to recover.",
-  });
-  await waitForHealth(path.join(packageRoot, ".env.secure"), 45_000);
-}
-
-async function stopCurrentBridge(statusPath, payload, bridgePid) {
-  writeStatus(statusPath, {
-    ...payload,
-    state: "stopping",
-    message: "Stopping the current bridge process.",
-  });
-  killBridgeProcess(bridgePid);
-  await waitForBridgeExit(bridgePid);
+  return result.status === 0 ? null : result.stderr.trim().replace(/^error: /, "");
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const packageRoot = path.resolve(__dirname, "..");
-  const secureEnvBackup = backupSecureEnv(packageRoot, args.jobId);
-  const baseStatus = {
-    jobId: args.jobId,
-    targetVersion: args.action === "restart" ? args.version || "current" : args.version,
-    startedAt: args.startedAt,
-    logPath: args.logPath || null,
+  const report = (state, message) => {
+    const now = new Date().toISOString();
+    const status = {
+      jobId: args["job-id"],
+      targetVersion: args.version,
+      startedAt: args["started-at"],
+      logPath: args["log-path"],
+      state,
+      message,
+      updatedAt: now,
+      completedAt: ["completed", "recovered", "failed"].includes(state) ? now : undefined,
+    };
+    replaceFile(args["status-path"], `${JSON.stringify(status, null, 2)}\n`);
+    // Not standard output: that is the log of the folder that npm deletes.
+    fs.appendFileSync(args["log-path"], `${now} ${state}: ${message}\n`);
   };
 
-  writeStatus(args.statusPath, {
-    ...baseStatus,
-    state: "scheduled",
-    message:
-      args.action === "restart"
-        ? "Bridge restart scheduled."
-        : `Bridge update scheduled for ${args.version}.`,
-  });
   try {
-    await sleep(800);
-    await stopCurrentBridge(args.statusPath, baseStatus, args.bridgePid);
-
-    if (args.action === "restart") {
-      try {
-        await restartBridge(
-          packageRoot,
-          args.statusPath,
-          baseStatus,
-          "Starting the bridge process."
-        );
-        writeStatus(args.statusPath, {
-          ...baseStatus,
-          state: "completed",
-          message: "Bridge restarted successfully.",
-          completedAt: new Date().toISOString(),
-        });
-      } catch (error) {
-        writeStatus(args.statusPath, {
-          ...baseStatus,
-          state: "failed",
-          message:
-            error instanceof Error
-              ? error.message
-              : "Bridge restart failed and the bridge did not recover automatically.",
-          completedAt: new Date().toISOString(),
-        });
-        process.exitCode = 1;
-      }
-      return;
+    // A bridge that somebody started by hand names no workspace.
+    const workspace = [process.env.CLAWDEX_WORKSPACE_ROOT, PACKAGE_ROOT].find(
+      (folder) => folder && fs.existsSync(path.join(folder, ENV_FILE)),
+    );
+    if (!workspace) {
+      throw new Error(`there is no ${ENV_FILE}, so the bridge could not be started again`);
     }
 
-    let upgraded = false;
-    try {
-      writeStatus(args.statusPath, {
-        ...baseStatus,
-        state: "upgrading",
-        message: `Installing clawdex-mobile@${args.version}.`,
-      });
-      await runCommand(npmCommand(), ["install", "-g", `clawdex-mobile@${args.version}`], {
-        cwd: packageRoot,
-        env: process.env,
-      });
-      restoreSecureEnv(secureEnvBackup);
-      upgraded = true;
-      await restartBridge(
-        packageRoot,
-        args.statusPath,
-        baseStatus,
-        "Starting the updated bridge process."
-      );
-      writeStatus(args.statusPath, {
-        ...baseStatus,
-        state: "completed",
-        message: `Bridge updated to ${args.version} and restarted successfully.`,
-        completedAt: new Date().toISOString(),
-      });
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
+    report("scheduled", args.action === "update" ? `Updating to ${args.version}.` : "Restarting.");
+    await sleep(800); // the bridge still has to answer the phone
+    report("stopping", "Stopping the bridge.");
+    await stopBridge(args.pid);
+
+    let updateError = null;
+    if (args.action === "update") {
+      report("upgrading", `Installing clawdex-mobile@${args.version}.`);
       try {
-        restoreSecureEnv(secureEnvBackup);
-        await restartBridge(
-          packageRoot,
-          args.statusPath,
-          baseStatus,
-          upgraded
-            ? "Updated bridge failed to come up; restarting the previous bridge."
-            : "Upgrade failed; restarting the previous bridge."
-        );
-        writeStatus(args.statusPath, {
-          ...baseStatus,
-          state: "recovered",
-          message: upgraded
-            ? "Bridge update failed after install. The previous bridge was restarted."
-            : "Bridge upgrade failed. The previous bridge was restarted.",
-          completedAt: new Date().toISOString(),
-        });
-      } catch (restartError) {
-        writeStatus(args.statusPath, {
-          ...baseStatus,
-          state: "failed",
-          message:
-            restartError instanceof Error
-              ? restartError.message
-              : "Bridge update failed and automatic recovery did not complete.",
-          completedAt: new Date().toISOString(),
-        });
-        process.exitCode = 1;
+        installClawdex(args.version);
+      } catch (error) {
+        updateError = error.message;
       }
+    }
+
+    report("starting", "Starting the bridge.");
+    const startError = startBridge(workspace);
+    if (startError) {
+      throw new Error([updateError, startError].filter(Boolean).join(". "));
+    }
+    if (updateError) {
+      report("recovered", `The update failed: ${updateError}. The bridge runs again as before.`);
+    } else {
+      report("completed", args.action === "update" ? `Updated to ${args.version}.` : "Restarted.");
     }
   } catch (error) {
-    writeStatus(args.statusPath, {
-      ...baseStatus,
-      state: "failed",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Bridge maintenance failed before restart or recovery could begin.",
-      completedAt: new Date().toISOString(),
-    });
+    report("failed", `The ${args.action} failed: ${error.message}`);
     process.exitCode = 1;
-  } finally {
-    cleanupSecureEnvBackup(secureEnvBackup);
   }
 }
 
-void main();
+main().catch((error) => {
+  console.error(`error: ${error.message}`);
+  process.exitCode = 1;
+});
