@@ -459,10 +459,6 @@ pub(crate) fn normalize_thread_record(value: Value, engine: BridgeRuntimeEngine)
         return value;
     };
 
-    if engine == BridgeRuntimeEngine::Codex {
-        enrich_thread_record_with_rollout_mcp_media(&mut object);
-    }
-
     if let Some(id) = object.get("id").and_then(Value::as_str) {
         object.insert(
             "id".to_string(),

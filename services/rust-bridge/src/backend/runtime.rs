@@ -30,7 +30,6 @@ impl RuntimeBackend {
                 if codex_enabled {
                     let app_server =
                         AppServerBridge::start_codex(&config.cli_bin, hub.clone()).await?;
-                    spawn_rollout_live_sync(hub.clone());
                     Self::store_codex_backend(&codex, app_server);
                 }
 
@@ -66,7 +65,6 @@ impl RuntimeBackend {
                     .await
                     {
                         Ok(app_server) => {
-                            spawn_rollout_live_sync(hub.clone());
                             Self::store_codex_backend(&codex, app_server);
                         }
                         Err(error) => eprintln!(
@@ -94,7 +92,6 @@ impl RuntimeBackend {
                 if codex_enabled {
                     match AppServerBridge::start_codex(&config.cli_bin, hub.clone()).await {
                         Ok(app_server) => {
-                            spawn_rollout_live_sync(hub.clone());
                             Self::store_codex_backend(&codex, app_server);
                         }
                         Err(error) => eprintln!(

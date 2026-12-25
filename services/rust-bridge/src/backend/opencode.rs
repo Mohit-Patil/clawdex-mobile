@@ -1614,7 +1614,7 @@ impl OpencodeBackend {
     }
 }
 
-pub(crate) fn parse_rollout_mcp_tool_name(name: &str) -> Option<(String, String)> {
+pub(crate) fn parse_mcp_tool_name(name: &str) -> Option<(String, String)> {
     if !name.starts_with("mcp__") {
         return None;
     }
@@ -2162,7 +2162,7 @@ pub(crate) fn opencode_tool_part_item(
     let result = opencode_tool_result_value(state, metadata);
     let error = opencode_tool_error_value(state, metadata);
 
-    if let Some((server, tool)) = parse_rollout_mcp_tool_name(&tool_name) {
+    if let Some((server, tool)) = parse_mcp_tool_name(&tool_name) {
         let mut item = json!({
             "id": item_id,
             "type": "mcpToolCall",

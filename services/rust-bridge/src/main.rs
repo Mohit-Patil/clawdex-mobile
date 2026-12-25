@@ -16,7 +16,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose, Engine as _};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use futures_util::{stream, SinkExt, StreamExt};
 use reqwest::{Client as HttpClient, Method as HttpMethod, Url};
 use serde::{Deserialize, Serialize};
@@ -27,8 +27,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     env,
-    hash::{Hash, Hasher},
-    io::{SeekFrom, Write},
+    hash::Hash,
+    io::Write,
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::{
@@ -39,7 +39,7 @@ use std::{
 };
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{broadcast, mpsc, oneshot, watch, Mutex, RwLock},
     time::{sleep, timeout},
@@ -65,7 +65,6 @@ mod process_ctl;
 mod protocol;
 mod push;
 mod queue;
-mod rollout;
 mod server;
 mod services;
 mod state;
@@ -90,7 +89,6 @@ pub(crate) use process_ctl::*;
 pub(crate) use protocol::*;
 pub(crate) use push::*;
 pub(crate) use queue::*;
-pub(crate) use rollout::*;
 pub(crate) use server::*;
 pub(crate) use state::*;
 pub(crate) use thread_list_stream::*;
