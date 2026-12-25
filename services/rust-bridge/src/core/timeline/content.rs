@@ -66,6 +66,13 @@ impl Rest {
         new
     }
 
+    pub fn bytes(&self) -> usize {
+        let texts = [&self.text, &self.input].into_iter().flatten();
+        let patches = self.patches.iter().map(|file| file.patch.len());
+        let output = self.output.start.len() + self.output.end.capacity();
+        output + texts.map(String::len).chain(patches).sum::<usize>()
+    }
+
     pub fn files(&self) -> Option<Vec<FileChange>> {
         let changes = self.patches.iter().map(|file| file.change.clone());
         let mut files = changes.collect();

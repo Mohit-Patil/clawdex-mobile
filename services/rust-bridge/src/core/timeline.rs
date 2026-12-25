@@ -132,6 +132,14 @@ impl Timeline {
             None => &[],
         }
     }
+
+    /// About what it takes of the memory.
+    pub fn bytes(&self) -> usize {
+        let texts = self.items.iter().map(|item| item.text.len());
+        let rest = self.rest.iter().map(Rest::bytes);
+        let each = mem::size_of::<Item>() + mem::size_of::<Rest>();
+        texts.chain(rest).sum::<usize>() + self.items.len() * each
+    }
 }
 
 /// Changes. They can be read at once and belong to one step until the next `commit`. A function that

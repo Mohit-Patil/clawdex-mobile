@@ -4,12 +4,16 @@
 use super::{
     cut, json_len, limits, tool, Timeline, DIFF_BYTES, ENVELOPE_BYTES, FRAME_BYTES, PAGE_ITEMS,
 };
-use crate::core::{
-    error::{CoreError, Result},
-    model::{
-        ErrorCode, HistoryPage, Item, ItemBody, Opened, Part, PartChunk, RequestState, Rev,
-        SyncMode, Turn,
+use crate::{
+    core::{
+        api::Whole,
+        error::{CoreError, Result},
+        model::{
+            ErrorCode, HistoryPage, Item, ItemBody, Opened, Part, PartChunk, RequestState, Rev,
+            SyncMode, Turn,
+        },
     },
+    id::instance,
 };
 use std::collections::BTreeSet;
 
@@ -36,6 +40,18 @@ impl Timeline {
             items: page.items,
             before: page.before,
         }
+    }
+
+    /// Everything, nothing cut. `None` when `have` is the value of now.
+    pub fn whole(&self, have: Option<Rev>) -> Option<Whole> {
+        let content = (0..self.items.len()).filter_map(|at| self.content(at));
+        (have != Some(self.rev)).then(|| Whole {
+            rev: self.rev,
+            session: self.session.clone(),
+            turns: self.turns.clone(),
+            items: self.items.clone(),
+            content: content.collect(),
+        })
     }
 
     /// `session.history`: the items directly before the cursor. The error is a cursor that does not
@@ -166,15 +182,20 @@ impl Timeline {
 
     /// Stands for the items before this place. It is good for as long as these items are held.
     fn cursor(&self, place: usize) -> String {
-        format!("{}.{}", self.since, self.first + place as u64)
+        format!("{}{}", self.cursor_start(), self.first + place as u64)
     }
 
     fn place_of(&self, cursor: &str) -> Option<usize> {
-        let (since, number) = cursor.split_once('.')?;
+        let number = cursor.strip_prefix(&self.cursor_start())?;
         let number: u64 = number.parse().ok()?;
         // Before the items that are held there is nothing: the history starts there.
         let place = number.saturating_sub(self.first) as usize;
-        (since.parse() == Ok(self.since) && place <= self.items.len()).then_some(place)
+        (place <= self.items.len()).then_some(place)
+    }
+
+    /// The counter of the same session starts with the same values in another bridge.
+    fn cursor_start(&self) -> String {
+        format!("{}.{}.", instance(), self.since)
     }
 }
 

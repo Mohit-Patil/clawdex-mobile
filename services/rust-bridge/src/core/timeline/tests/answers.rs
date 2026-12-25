@@ -6,6 +6,7 @@ use crate::core::model::{
     QueueItem, Request, RequestChanged, RequestState, ShownBlock, SlashCommand, SyncMode, UserBody,
     UserIntent, UserOrigin,
 };
+use crate::id::instance;
 
 /// What goes over the socket: an answer with the longest id that a client may use for its call.
 fn frame<T: Serialize>(result: &T) -> usize {
@@ -271,6 +272,50 @@ fn an_open_request_is_in_every_snapshot() {
 }
 
 #[test]
+fn everything_comes_uncut_unless_nothing_changed() {
+    let mut timeline = session_of(PAGE_ITEMS + 1);
+    let long = "0123456789".repeat(INLINE_TEXT_BYTES);
+    timeline.put_item(answer("long", &long));
+    timeline.put_item(call("command", ToolKind::Execute));
+    timeline.append_output("command", &long);
+    timeline.put_item(call("edit", ToolKind::Edit));
+    timeline.set_patches("edit", vec![patch("a.rs", "@@\n+a\n")]);
+    timeline.commit();
+
+    let whole = timeline.whole(None).unwrap();
+    assert_eq!(
+        (whole.rev, &whole.session),
+        (timeline.rev(), timeline.session())
+    );
+    assert_eq!((whole.turns.len(), whole.items.len()), (1, PAGE_ITEMS + 4));
+    let more: Vec<_> = whole
+        .content
+        .iter()
+        .map(|content| content.item_id.as_str())
+        .collect();
+    assert_eq!(more, ["long", "command", "edit"]);
+    assert_eq!(whole.content[0].text, Some(long));
+    assert!(whole.content[1].output_head.is_some() && whole.content[2].patch.is_some());
+
+    assert_eq!(timeline.whole(Some(whole.rev)), None);
+    timeline.append_text("i0", "more");
+    timeline.commit();
+    assert_eq!(timeline.whole(Some(whole.rev)).unwrap().rev, whole.rev + 1);
+}
+
+#[test]
+fn the_size_counts_what_the_items_do_not_show() {
+    let mut timeline = timeline();
+    assert_eq!(timeline.bytes(), 0);
+    timeline.put_item(answer("a", &"x".repeat(KEEP_BYTES)));
+    timeline.put_item(call("c", ToolKind::Execute));
+    timeline.append_output("c", &"x".repeat(KEEP_BYTES));
+    timeline.set_patches("c", vec![patch("a.rs", &"x".repeat(DIFF_BYTES))]);
+    let size = timeline.bytes() as f64 / (2 * KEEP_BYTES + DIFF_BYTES) as f64;
+    assert!((1.0..1.5).contains(&size), "{size}");
+}
+
+#[test]
 fn a_cursor_is_good_until_the_items_it_was_made_for_are_gone() {
     let mut timeline = session_of(10);
     let cursor = timeline.open(None, 4).before.unwrap();
@@ -283,7 +328,13 @@ fn a_cursor_is_good_until_the_items_it_was_made_for_are_gone() {
         let error = timeline.page_before(cursor, 4).unwrap_err();
         assert_eq!(error.code(), ErrorCode::InvalidParams);
     };
-    for wrong in ["", ".", "1", "1.", "1.x", "1.99", "2.3", "-1.3", "i3"] {
+    let (start, place) = cursor.rsplit_once('.').unwrap();
+    assert_eq!(place, "6");
+    for wrong in ["", "x", "99", "-1", "6.6"] {
+        refused(&timeline, &format!("{start}.{wrong}"));
+    }
+    let of_another_bridge = cursor.replacen(instance(), "0123456789abcdef", 1);
+    for wrong in ["", ".", "6", "i3", "1.6", &of_another_bridge] {
         refused(&timeline, wrong);
     }
     timeline.replace(session_of(10), "rebuilt");
