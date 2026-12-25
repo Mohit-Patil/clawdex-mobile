@@ -256,7 +256,7 @@ A session detail has every field of the summary, plus:
 | `state` | string | | `starting` (accepted, the agent has not been prompted yet), `running`, `stopping` (Stop was asked, the agent has not confirmed), `completed`, `interrupted`, `failed`. |
 | `startedAt` | integer | opt | Missing for history the bridge did not see. |
 | `endedAt` | integer | opt | |
-| `endReason` | string | opt | Set when the turn ended. `end_turn`; `stopped` (the person stopped it); `declined` (the person rejected a request and the agent ended the turn); `refusal`; `max_tokens`; `max_turn_requests`; `error`; `agent_exited`; `bridge_restarted`; `unknown` (history from elsewhere). |
+| `endReason` | string | opt | Set when the turn ended. `end_turn`; `stopped` (the person stopped it, or restarted the agent or switched it off); `declined` (the person rejected a request and the agent ended the turn); `refusal`; `max_tokens`; `max_turn_requests`; `error`; `agent_exited`; `bridge_restarted`; `unknown` (history from elsewhere). |
 | `error` | object | opt | For `failed`: `code` (section 14), `message`, `retryable`, `retryAt` (opt). |
 | `messageId` | string | opt | The client's id of the message that started the turn. |
 | `finalItemId` | string | opt | The assistant item that is the turn's answer. Set when the turn completes. |
@@ -1925,7 +1925,7 @@ Stores a per-agent default on the bridge, so every device agrees. Params: `agent
 
 #### `agents.restart`
 
-Stops the agent's process and starts it again. Running turns of that agent fail with `agent_exited`, in every session, so a client asks first. It is also the only way to end work that the agent itself cannot stop (`session.stop` answered `stopped: false`). Params: `agentId`. Result: `agent`. Errors: `not_found`, `agent_not_installed`.
+Stops the agent's process and starts it again. Running turns of that agent end as `interrupted` with `stopped`, in every session, so a client asks first. It is also the only way to end work that the agent itself cannot stop (`session.stop` answered `stopped: false`). Params: `agentId`. Result: `agent`. Errors: `not_found`, `agent_not_installed`.
 
 <!-- fixture: agents.restart.request -->
 ```json
@@ -2376,7 +2376,7 @@ The bridge answers with `delta` when `have.rev` is still valid for this session 
 
 When the bridge has not read this session's history yet, the call waits for the agent: normally well under a second, at most 5 s. If the read is still running then, the result is a snapshot with `history.state` `loading` and the items the bridge holds, often none; when the read ends the bridge sends a `reset` event and the client opens the session again. If the agent cannot be asked, the result is a snapshot with `history.state` `unavailable`, `history.message` and the items the bridge holds; that is not an error. In both cases a client keeps showing its cached copy (section 10, step 8).
 
-Errors: `not_found`, `folder_untrusted` (reading the history hands the folder to the agent).
+Errors: `not_found`, `folder_untrusted` (only for an agent that has to load a session to read it, such as OpenCode: loading hands it the folder. Codex reads the history without the folder, so its sessions can be read before anybody trusts it).
 
 A session row of an agent whose list has not been read yet does not exist on the bridge: `not_found` for it is not final (section 10, step 7).
 

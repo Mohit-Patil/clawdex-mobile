@@ -594,18 +594,19 @@ async fn t22_what_arrives_for_a_session_that_is_not_open_is_dropped() {
 
 #[tokio::test(start_paused = true)]
 async fn t23_the_bridge_stops_the_agent() {
-    for (reason, ended, code, notices) in [
+    for (reason, state, ended, code) in [
         (
             StopReason::BridgeExit,
+            TurnState::Failed,
             EndReason::BridgeRestarted,
-            ErrorCode::BridgeRestarted,
-            0,
+            Some(ErrorCode::BridgeRestarted),
         ),
+        // A person restarted the agent or switched it off.
         (
             StopReason::AgentStop,
-            EndReason::AgentExited,
-            ErrorCode::AgentCrashed,
-            1,
+            TurnState::Interrupted,
+            EndReason::Stopped,
+            None,
         ),
     ] {
         let bridge = codex();
@@ -617,11 +618,8 @@ async fn t23_the_bridge_stops_the_agent() {
         assert!(asked.answer().await.is_ok());
         assert_eq!(bridge.asked().await.state, RequestState::Expired);
         assert_eq!(bridge.item("c").await.status, ItemStatus::Interrupted);
-        assert_eq!(
-            end(&bridge.turn(&turn).await),
-            (TurnState::Failed, ended, Some(code))
-        );
-        assert_eq!(bridge.notices().await.len(), notices);
+        assert_eq!(end(&bridge.turn(&turn).await), (state, ended, code));
+        assert!(bridge.notices().await.is_empty());
         let last = bridge.registry.ledger.last_turn(&bridge.id).unwrap();
         assert_eq!(last.end_reason, ended);
     }

@@ -158,7 +158,7 @@ Text deltas are kept out of the ring's way: the bridge joins the deltas of one i
 | `bridge/runtime/read` | kept | `{version, installKind, selfUpdateSupported, safeRestartSupported, latestVersion, updaterStatus}` | | `api/client.ts` 359 |
 | `bridge/update/start`, `bridge/restart/start` | kept | `{ok, jobId, targetVersion?, message, logPath}` | | `api/client.ts` 385, 391 |
 | `bridge/events/replay` | `Replay::after` | section 3.3 | | `api/ws.ts` 555 |
-| `bridge/codex/app-server/restart` | `AgentsApi::restart` | `{ok:true, message:"Codex restarted."}` | Running Codex turns end as failed. | `api/client.ts` |
+| `bridge/codex/app-server/restart` | `AgentsApi::restart` | `{ok:true, message:"Codex restarted."}` | Running Codex turns end as interrupted. | `api/client.ts` |
 | `bridge/cursor/credentials/read` | `AgentsApi::view` | below | The old fields, filled from the state of the agent `cursor`. The bridge no longer sends the key to Cursor's web API to check it. | `api/client.ts` 379; `screens/SettingsScreen.tsx` 1918 to 1927 |
 | `bridge/codex/auth/callback/forward` | not served | `-32000` "Sign in on the computer: run `codex login`." | No screen calls it. | `api/client.ts` 471 |
 

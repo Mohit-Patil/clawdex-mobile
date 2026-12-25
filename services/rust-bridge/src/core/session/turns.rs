@@ -488,6 +488,12 @@ impl Actor {
             let (state, reason) = (TurnState::Failed, EndReason::BridgeRestarted);
             return self.end_with(state, reason, Some(turn_error(error)));
         }
+        if let (Lost::Stopped(_), Some(turn)) = (why, &mut self.turn) {
+            // A person restarted the agent or switched it off.
+            turn.stop = Stop::Forced;
+            self.person_ended_at.get_or_insert(self.messages);
+            return self.end(TurnState::Interrupted, EndReason::Stopped);
+        }
         let error = turn_error(error.clone());
         self.say(TurnNotice::Failed(&error));
         self.end_with(TurnState::Failed, EndReason::AgentExited, Some(error));
