@@ -39,6 +39,7 @@
     "scripts/bridge-binary.js",
     "scripts/bridge-env.js",
     "scripts/bridge-self-update.js",
+    "scripts/dev-bridge.js",
     "scripts/npm.js",
     "scripts/setup-common.sh",
     "scripts/setup-menu.sh",

@@ -5,6 +5,7 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 
 const agents = require("../scripts/agents");
+const devBridge = require("../scripts/dev-bridge");
 const { PACKAGE_ROOT, installClawdex, installedVersion } = require("../scripts/npm");
 const trust = require("../scripts/trust");
 
@@ -38,6 +39,9 @@ Commands:
 
   trust --remove <folder> [--agent codex|opencode|claude]
       Take a decision back, for one agent or for all.
+
+  dev-bridge [--port <number>] [--script <name>]
+      For developers, in a checkout: a bridge with a scripted agent, until its input is closed.
 
   upgrade [--version <latest|x.y.z>] [--restart]
   update  [--version <latest|x.y.z>] [--restart]
@@ -140,6 +144,8 @@ async function main([command, ...args]) {
       return agents.main(args);
     case "trust":
       return trust.main(args);
+    case "dev-bridge":
+      return devBridge.main(args);
     case "upgrade":
     case "update":
       return upgrade(args);
