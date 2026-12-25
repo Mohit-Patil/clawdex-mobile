@@ -20,6 +20,7 @@
               "phase": "idle",
               "phaseAt": 1798188249000,
               "activeTurnId": null,
+              "activeTurnStartedAt": null,
               "lastTurn": null,
               "open": {
                 "approvals": 0,
@@ -73,6 +74,7 @@
             "phase": "idle",
             "phaseAt": 1798188249000,
             "activeTurnId": null,
+            "activeTurnStartedAt": null,
             "lastTurn": null,
             "open": {
               "approvals": 0,
@@ -251,12 +253,14 @@
               "messageId": null,
               "finalItemId": "msg_7f3a11",
               "files": [],
+              "steps": 0,
               "rev": 1
             }
           ],
           "items": [
             {
               "id": "h_91c2d7e04ab35f68:user",
+              "seq": 1,
               "turnId": "h_91c2d7e04ab35f68",
               "kind": "user",
               "status": "done",
@@ -280,6 +284,7 @@
             },
             {
               "id": "msg_7f3a11",
+              "seq": 2,
               "turnId": "h_91c2d7e04ab35f68",
               "kind": "assistant",
               "status": "done",
@@ -291,6 +296,7 @@
               "rev": 1
             }
           ],
+          "requests": [],
           "before": null
         }
       },
@@ -320,6 +326,7 @@
                 "messageId": null,
                 "finalItemId": "msg_8a4b22",
                 "files": [],
+                "steps": 0,
                 "rev": 2
               }
             },
@@ -327,6 +334,7 @@
               "type": "item",
               "item": {
                 "id": "h_3e8b40f1c95a2d77:user",
+                "seq": 3,
                 "turnId": "h_3e8b40f1c95a2d77",
                 "kind": "user",
                 "status": "done",
@@ -353,6 +361,7 @@
               "type": "item",
               "item": {
                 "id": "msg_8a4b22",
+                "seq": 4,
                 "turnId": "h_3e8b40f1c95a2d77",
                 "kind": "assistant",
                 "status": "done",
@@ -376,6 +385,7 @@
                 "phase": "idle",
                 "phaseAt": 1798188249000,
                 "activeTurnId": null,
+                "activeTurnStartedAt": null,
                 "lastTurn": null,
                 "open": {
                   "approvals": 0,
@@ -570,6 +580,202 @@
     },
     {
       "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+          "prev": 2,
+          "rev": 3,
+          "events": [
+            {
+              "type": "session",
+              "session": {
+                "id": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+                "agentId": "codex",
+                "title": "Refactor config loader",
+                "cwd": "/home/dev/tools",
+                "createdAt": 1798185690000,
+                "updatedAt": 1798219204000,
+                "phase": "idle",
+                "phaseAt": 1798188249000,
+                "activeTurnId": null,
+                "activeTurnStartedAt": null,
+                "lastTurn": null,
+                "open": {
+                  "approvals": 0,
+                  "questions": 0
+                },
+                "queued": 0,
+                "preview": "Added a test for the loader.",
+                "unread": false,
+                "seenAt": null,
+                "archived": false,
+                "origin": "elsewhere",
+                "lock": "elsewhere",
+                "elsewhereAt": 1798219204000,
+                "listRev": 1857,
+                "options": [
+                  {
+                    "id": "mode",
+                    "label": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "agent",
+                    "choices": [
+                      {
+                        "value": "read-only",
+                        "label": "Read-only",
+                        "description": "Requires approval to edit files and access the internet.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "workspace-write",
+                        "label": "Workspace access",
+                        "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                        "access": "ask"
+                      },
+                      {
+                        "value": "agent",
+                        "label": "Auto review",
+                        "description": "Only ask for actions detected as potentially unsafe",
+                        "access": "auto"
+                      },
+                      {
+                        "value": "agent-full-access",
+                        "label": "Full access",
+                        "description": "Unrestricted access to the internet and any file on your computer",
+                        "access": "full"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "model",
+                    "label": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "value": "model-a",
+                    "choices": [
+                      {
+                        "value": "model-a",
+                        "label": "Model A",
+                        "description": "Default model."
+                      },
+                      {
+                        "value": "model-b",
+                        "label": "Model B",
+                        "description": "Smaller and faster."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "reasoning_effort",
+                    "label": "Reasoning effort",
+                    "category": "effort",
+                    "type": "select",
+                    "value": "medium",
+                    "choices": [
+                      {
+                        "value": "low",
+                        "label": "Low",
+                        "description": "Fast responses with lighter reasoning"
+                      },
+                      {
+                        "value": "medium",
+                        "label": "Medium",
+                        "description": "Balances speed and reasoning depth for everyday tasks"
+                      },
+                      {
+                        "value": "high",
+                        "label": "High",
+                        "description": "Greater reasoning depth for complex problems"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "fast-mode",
+                    "label": "Speed",
+                    "category": "other",
+                    "type": "select",
+                    "value": "off",
+                    "choices": [
+                      {
+                        "value": "off",
+                        "label": "Standard",
+                        "description": "Default speed, normal usage"
+                      },
+                      {
+                        "value": "fast",
+                        "label": "Fast",
+                        "description": "1.5x speed, increased usage"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collaboration_mode",
+                    "label": "Collaboration mode",
+                    "category": "other",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {
+                        "value": "default",
+                        "label": "Default"
+                      },
+                      {
+                        "value": "plan",
+                        "label": "Plan",
+                        "description": "Plan before making changes",
+                        "access": "plan"
+                      }
+                    ]
+                  }
+                ],
+                "commands": [
+                  {
+                    "name": "compact",
+                    "description": "Summarise the conversation to free context."
+                  },
+                  {
+                    "name": "review",
+                    "description": "Review uncommitted changes."
+                  },
+                  {
+                    "name": "plan",
+                    "description": "Switch to plan mode.",
+                    "hint": "what to plan"
+                  }
+                ],
+                "queue": {
+                  "held": null,
+                  "items": []
+                },
+                "can": {
+                  "send": true,
+                  "steer": false,
+                  "stop": false,
+                  "queue": true,
+                  "fork": true,
+                  "rename": true,
+                  "delete": true,
+                  "images": true,
+                  "release": false,
+                  "setOptions": true
+                },
+                "usage": null,
+                "history": {
+                  "state": "ready"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "note": "The refusal taught the bridge that another program holds the chat. lock is a summary field, so the open chat gets a session event."
+    },
+    {
+      "direction": "bridge",
       "kind": "error",
       "frame": {
         "jsonrpc": "2.0",
@@ -610,6 +816,7 @@
               "phase": "idle",
               "phaseAt": 1798188249000,
               "activeTurnId": null,
+              "activeTurnStartedAt": null,
               "lastTurn": null,
               "open": {
                 "approvals": 0,
@@ -659,8 +866,8 @@
         "method": "session.event",
         "params": {
           "sessionId": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
-          "prev": 2,
-          "rev": 3,
+          "prev": 3,
+          "rev": 4,
           "events": [
             {
               "type": "turn",
@@ -675,13 +882,15 @@
                 "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
                 "finalItemId": null,
                 "files": [],
-                "rev": 3
+                "steps": 0,
+                "rev": 4
               }
             },
             {
               "type": "item",
               "item": {
                 "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:user",
+                "seq": 5,
                 "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
                 "kind": "user",
                 "status": "done",
@@ -690,7 +899,7 @@
                 "text": "Now run it.",
                 "textBytes": 11,
                 "truncated": false,
-                "rev": 3,
+                "rev": 4,
                 "user": {
                   "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
                   "intent": "turn",
@@ -716,6 +925,7 @@
                 "phase": "working",
                 "phaseAt": 1798219350000,
                 "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "activeTurnStartedAt": 1798219350000,
                 "lastTurn": null,
                 "open": {
                   "approvals": 0,
@@ -724,7 +934,7 @@
                 "queued": 0,
                 "preview": "Added a test for the loader.",
                 "unread": false,
-                "seenAt": null,
+                "seenAt": 1798219350000,
                 "archived": false,
                 "origin": "elsewhere",
                 "lock": "here",

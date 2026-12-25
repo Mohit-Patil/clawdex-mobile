@@ -1,6 +1,6 @@
 //! The calls that talk to another computer.
 
-use super::{invalid, Git, NETWORK, OUTPUT};
+use super::{invalid, Git, LONG, OUTPUT};
 use crate::{
     core::{
         error::Result,
@@ -13,7 +13,7 @@ use std::path::{Component, Path};
 
 /// Sends the commits of the current branch to its upstream. A branch without one gets it.
 pub async fn push(rules: &PathRules, cwd: &str) -> Result<GitPushed> {
-    let git = Git::open(rules, cwd, NETWORK).await?;
+    let git = Git::open(rules, cwd, LONG).await?;
     let listing = git.listing("no").await?;
     let output = if listing.upstream.is_some() || listing.branch.is_none() {
         git.change(&["push"], &[]).await?
@@ -33,7 +33,7 @@ pub async fn push(rules: &PathRules, cwd: &str) -> Result<GitPushed> {
 /// Takes over the commits of the upstream, but only when the branch has none of its own that the
 /// upstream does not have.
 pub async fn pull(rules: &PathRules, cwd: &str) -> Result<GitPulled> {
-    let git = Git::open(rules, cwd, NETWORK).await?;
+    let git = Git::open(rules, cwd, LONG).await?;
     // Old versions of Git rebase in spite of the second flag when the settings ask for it.
     let output = git
         .change(&["pull", "--no-rebase", "--ff-only"], &[])
@@ -46,7 +46,7 @@ pub async fn pull(rules: &PathRules, cwd: &str) -> Result<GitPulled> {
 
 /// Asks all remotes what is new, and forgets the branches that they no longer have.
 pub async fn fetch(rules: &PathRules, cwd: &str) -> Result<GitFetched> {
-    let git = Git::open(rules, cwd, NETWORK).await?;
+    let git = Git::open(rules, cwd, LONG).await?;
     let output = git.change(&["fetch", "--all", "--prune"], &[]).await?;
     Ok(GitFetched {
         fetched: output.ok,
@@ -72,7 +72,7 @@ pub async fn clone(
     let parent = Path::new(parent_path.unwrap_or("."));
     let parent = rules.check(parent, Purpose::Git, &|_| false)?;
     let folder = parent.join(name);
-    let mut git = Git::new(parent, NETWORK);
+    let mut git = Git::new(parent, LONG);
     git.cwd = folder.to_string_lossy().into_owned();
     // Git would clone into an empty folder that exists, and through a link to any other place.
     let output = if folder.symlink_metadata().is_ok() {

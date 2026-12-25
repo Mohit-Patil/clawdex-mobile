@@ -219,7 +219,7 @@ describe("clawdex agents doctor", { concurrency: 4 }, () => {
 
   test("a computer where all is well", async (t) => {
     const computer = await createComputer(t, [READY, NO_CURSOR]);
-    await startBridge(computer, { agents: [{ id: "codex", state: "ready" }], staleFrames: 3 });
+    await startBridge(computer, { agents: [{ id: "codex", state: "ready" }] });
 
     const { status, output, good, bad } = await doctor(computer);
 
@@ -232,7 +232,6 @@ describe("clawdex agents doctor", { concurrency: 4 }, () => {
       "The bridge has a token.",
       `The state folder ${computer.home}/.clawdex/bridge-${computer.port} is writable.`,
       `The bridge answers at http://127.0.0.1:${computer.port}/health.`,
-      "Frames dropped as stale: 3.",
     ]);
     assert.equal(fs.existsSync(path.join(computer.home, ".clawdex")), false, "looking must leave nothing behind");
   });

@@ -143,16 +143,23 @@ pub struct Agent {
     pub events: mpsc::Receiver<AgentEvent>,
     pub state: StateDir,
     folder: TempDir,
-    routed: Vec<String>,
+    routed: Vec<(String, mpsc::Sender<AgentMsg>)>,
 }
 
 impl Agent {
     /// The mailbox of a session, with room for so many messages.
     pub fn route(&mut self, session: &str, capacity: usize) -> Mailbox {
         let (mailbox, messages) = mpsc::channel(capacity);
-        self.conn.route(session, mailbox);
-        self.routed.push(session.to_string());
+        self.conn.route(session, mailbox.clone());
+        self.routed.push((session.to_string(), mailbox));
         Mailbox(messages)
+    }
+
+    /// Ends the routes of the session that `route` made.
+    pub fn unroute(&self, session: &str) {
+        for (_, mailbox) in self.routed.iter().filter(|(id, _)| id == session) {
+            self.conn.unroute(session, mailbox);
+        }
     }
 
     /// A call that is about no session.
@@ -183,8 +190,8 @@ impl Agent {
     /// Stops the agent. The test fails when the agent did not play its script to the end. Returns
     /// what the agent received, `initialize` first.
     pub async fn finish(mut self) -> Vec<Value> {
-        for session in &self.routed {
-            self.conn.unroute(session);
+        for (session, mailbox) in &self.routed {
+            self.conn.unroute(session, mailbox);
         }
         within(self.conn.stop(StopReason::AgentStop)).await;
         let reason = self.end().await;

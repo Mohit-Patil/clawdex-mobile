@@ -49,8 +49,8 @@ use tokio::{
 /// Time for a call that stays on the computer.
 const LOCAL: Duration = Duration::from_secs(30);
 
-/// Time for a call that talks to a remote.
-const NETWORK: Duration = Duration::from_secs(120);
+/// Time for a call that talks to a remote, and for a commit, whose hooks can run linters and tests.
+const LONG: Duration = Duration::from_secs(120);
 
 /// How much an app gets of each output of a call that changes something.
 const OUTPUT: usize = 64 * 1024;
@@ -118,7 +118,9 @@ pub async fn unstage_all(rules: &PathRules, cwd: &str) -> Result<GitUnstagedAll>
 
 /// Commits what is staged.
 pub async fn commit(rules: &PathRules, cwd: &str, message: &str) -> Result<GitCommitted> {
-    let git = Git::open_alone(rules, cwd).await?;
+    let mut git = Git::open_alone(rules, cwd).await?;
+    git.limit = LONG;
+    git.end = Instant::now() + LONG;
     let mut command = git.command(&["commit", "--file=-"], &[]);
     let ended = git.run(&mut command, message, Keep::Last(OUTPUT)).await?;
     let output = git.answer(&ended);

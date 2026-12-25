@@ -13,17 +13,19 @@
           "state": "completed",
           "startedAt": null,
           "endedAt": null,
-          "endReason": null,
+          "endReason": "unknown",
           "error": null,
           "messageId": null,
           "finalItemId": "msg_02c4aa",
           "files": [],
+          "steps": 0,
           "rev": 1
         }
       ],
       "items": [
         {
           "id": "h_5d0c93ab17e4f2a6:user",
+          "seq": 1,
           "turnId": "h_5d0c93ab17e4f2a6",
           "kind": "user",
           "status": "done",
@@ -47,6 +49,7 @@
         },
         {
           "id": "msg_02c4aa",
+          "seq": 2,
           "turnId": "h_5d0c93ab17e4f2a6",
           "kind": "assistant",
           "status": "done",

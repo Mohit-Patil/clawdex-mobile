@@ -39,13 +39,13 @@ async fn before_an_agent_is_stopped_its_sessions_end_their_turns() {
     let sessions = async {
         assert_eq!(first.text().await, "stopping: AgentStop");
         assert_eq!(second.text().await, "stopping: AgentStop");
-        conn.unroute("s2");
+        agent.unroute("s2");
         conn.notify("session/cancel", json!({"sessionId": "s1"}));
         assert_eq!(
             first.text().await,
             format!(r#"{call} done: {{"stopReason":"cancelled"}}"#)
         );
-        conn.unroute("s1");
+        agent.unroute("s1");
     };
     within(async { tokio::join!(conn.stop(StopReason::AgentStop), sessions) }).await;
 

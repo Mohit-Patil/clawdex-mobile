@@ -12,7 +12,8 @@
       "body": [
         {
           "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
-          "title": "Codex finished",
+          "title": "app · dev-laptop",
+          "subtitle": "Finished",
           "body": "I moved it into the request.",
           "sound": "default",
           "priority": "high",

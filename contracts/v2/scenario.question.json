@@ -16,13 +16,14 @@
               "type": "item",
               "item": {
                 "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+                "seq": 31,
                 "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
                 "kind": "request",
                 "status": "pending",
                 "createdAt": 1798191065400,
                 "title": "Question",
-                "text": "Which environment should I deploy to?",
-                "textBytes": 37,
+                "text": "Which environment? (+1 more)",
+                "textBytes": 28,
                 "truncated": false,
                 "rev": 2301,
                 "request": {
@@ -33,23 +34,27 @@
                   "aboutItemId": null,
                   "kind": "question",
                   "state": "open",
-                  "title": "Which environment should I deploy to?",
+                  "title": "Which environment? (+1 more)",
                   "detail": {},
                   "fields": [
                     {
                       "id": "question_0",
-                      "label": "Which environment should I deploy to?",
+                      "label": "Which environment?",
                       "type": "choice",
-                      "required": true,
+                      "required": false,
                       "options": [
                         {
                           "value": "Staging",
-                          "label": "Staging",
-                          "description": "Safe to break."
+                          "label": "Staging"
                         },
                         {
                           "value": "Production",
                           "label": "Production"
+                        },
+                        {
+                          "value": "None of the above",
+                          "label": "None of the above",
+                          "description": "Provide a different answer in the note field."
                         }
                       ],
                       "otherFieldId": "question_0_note",
@@ -57,12 +62,20 @@
                     },
                     {
                       "id": "question_0_note",
-                      "label": "Other",
+                      "label": "Additional answer or note",
+                      "type": "text",
+                      "required": false,
+                      "secret": false
+                    },
+                    {
+                      "id": "question_1",
+                      "label": "Any notes?",
                       "type": "text",
                       "required": false,
                       "secret": false
                     }
                   ],
+                  "declineEndsTurn": false,
                   "createdAt": 1798191065400,
                   "resolvedAt": null,
                   "resolution": null
@@ -81,6 +94,7 @@
                 "phase": "needsAnswer",
                 "phaseAt": 1798191065400,
                 "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "activeTurnStartedAt": 1798191060000,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -93,8 +107,8 @@
                 },
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
-                "unread": false,
-                "seenAt": 1798190398000,
+                "unread": true,
+                "seenAt": 1798191060000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -259,7 +273,7 @@
           ]
         }
       },
-      "note": "The agent asked through a form. The bridge parsed the schema into fields."
+      "note": "The agent asked through a form. The bridge parsed the schema into fields. question_0_note is the companion of question_0."
     },
     {
       "direction": "bridge",
@@ -276,23 +290,27 @@
             "aboutItemId": null,
             "kind": "question",
             "state": "open",
-            "title": "Which environment should I deploy to?",
+            "title": "Which environment? (+1 more)",
             "detail": {},
             "fields": [
               {
                 "id": "question_0",
-                "label": "Which environment should I deploy to?",
+                "label": "Which environment?",
                 "type": "choice",
-                "required": true,
+                "required": false,
                 "options": [
                   {
                     "value": "Staging",
-                    "label": "Staging",
-                    "description": "Safe to break."
+                    "label": "Staging"
                   },
                   {
                     "value": "Production",
                     "label": "Production"
+                  },
+                  {
+                    "value": "None of the above",
+                    "label": "None of the above",
+                    "description": "Provide a different answer in the note field."
                   }
                 ],
                 "otherFieldId": "question_0_note",
@@ -300,12 +318,20 @@
               },
               {
                 "id": "question_0_note",
-                "label": "Other",
+                "label": "Additional answer or note",
+                "type": "text",
+                "required": false,
+                "secret": false
+              },
+              {
+                "id": "question_1",
+                "label": "Any notes?",
                 "type": "text",
                 "required": false,
                 "secret": false
               }
             ],
+            "declineEndsTurn": false,
             "createdAt": 1798191065400,
             "resolvedAt": null,
             "resolution": null
@@ -332,6 +358,7 @@
               "phase": "needsAnswer",
               "phaseAt": 1798191065400,
               "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+              "activeTurnStartedAt": 1798191060000,
               "lastTurn": {
                 "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                 "state": "completed",
@@ -344,8 +371,8 @@
               },
               "queued": 0,
               "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
-              "unread": false,
-              "seenAt": 1798190398000,
+              "unread": true,
+              "seenAt": 1798191060000,
               "archived": false,
               "origin": "bridge",
               "lock": "here",
@@ -367,7 +394,8 @@
         "params": {
           "requestId": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
           "answers": {
-            "question_0": "Staging"
+            "question_0": "Staging",
+            "question_1": "Deploy after the tests pass."
           }
         }
       }
@@ -388,23 +416,27 @@
             "aboutItemId": null,
             "kind": "question",
             "state": "answered",
-            "title": "Which environment should I deploy to?",
+            "title": "Which environment? (+1 more)",
             "detail": {},
             "fields": [
               {
                 "id": "question_0",
-                "label": "Which environment should I deploy to?",
+                "label": "Which environment?",
                 "type": "choice",
-                "required": true,
+                "required": false,
                 "options": [
                   {
                     "value": "Staging",
-                    "label": "Staging",
-                    "description": "Safe to break."
+                    "label": "Staging"
                   },
                   {
                     "value": "Production",
                     "label": "Production"
+                  },
+                  {
+                    "value": "None of the above",
+                    "label": "None of the above",
+                    "description": "Provide a different answer in the note field."
                   }
                 ],
                 "otherFieldId": "question_0_note",
@@ -412,12 +444,20 @@
               },
               {
                 "id": "question_0_note",
-                "label": "Other",
+                "label": "Additional answer or note",
+                "type": "text",
+                "required": false,
+                "secret": false
+              },
+              {
+                "id": "question_1",
+                "label": "Any notes?",
                 "type": "text",
                 "required": false,
                 "secret": false
               }
             ],
+            "declineEndsTurn": false,
             "createdAt": 1798191065400,
             "resolvedAt": 1798191100000,
             "resolution": {
@@ -427,7 +467,8 @@
                 "deviceId": "d_3f9a52c17e04"
               },
               "answers": {
-                "question_0": "Staging"
+                "question_0": "Staging",
+                "question_1": "Deploy after the tests pass."
               }
             }
           }
@@ -449,23 +490,27 @@
             "aboutItemId": null,
             "kind": "question",
             "state": "answered",
-            "title": "Which environment should I deploy to?",
+            "title": "Which environment? (+1 more)",
             "detail": {},
             "fields": [
               {
                 "id": "question_0",
-                "label": "Which environment should I deploy to?",
+                "label": "Which environment?",
                 "type": "choice",
-                "required": true,
+                "required": false,
                 "options": [
                   {
                     "value": "Staging",
-                    "label": "Staging",
-                    "description": "Safe to break."
+                    "label": "Staging"
                   },
                   {
                     "value": "Production",
                     "label": "Production"
+                  },
+                  {
+                    "value": "None of the above",
+                    "label": "None of the above",
+                    "description": "Provide a different answer in the note field."
                   }
                 ],
                 "otherFieldId": "question_0_note",
@@ -473,12 +518,20 @@
               },
               {
                 "id": "question_0_note",
-                "label": "Other",
+                "label": "Additional answer or note",
+                "type": "text",
+                "required": false,
+                "secret": false
+              },
+              {
+                "id": "question_1",
+                "label": "Any notes?",
                 "type": "text",
                 "required": false,
                 "secret": false
               }
             ],
+            "declineEndsTurn": false,
             "createdAt": 1798191065400,
             "resolvedAt": 1798191100000,
             "resolution": {
@@ -488,7 +541,8 @@
                 "deviceId": "d_3f9a52c17e04"
               },
               "answers": {
-                "question_0": "Staging"
+                "question_0": "Staging",
+                "question_1": "Deploy after the tests pass."
               }
             }
           }
@@ -510,13 +564,14 @@
               "type": "item",
               "item": {
                 "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+                "seq": 31,
                 "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
                 "kind": "request",
                 "status": "done",
                 "createdAt": 1798191065400,
                 "title": "Question",
-                "text": "Which environment should I deploy to?",
-                "textBytes": 37,
+                "text": "Which environment? (+1 more)",
+                "textBytes": 28,
                 "truncated": false,
                 "rev": 2302,
                 "request": {
@@ -527,23 +582,27 @@
                   "aboutItemId": null,
                   "kind": "question",
                   "state": "answered",
-                  "title": "Which environment should I deploy to?",
+                  "title": "Which environment? (+1 more)",
                   "detail": {},
                   "fields": [
                     {
                       "id": "question_0",
-                      "label": "Which environment should I deploy to?",
+                      "label": "Which environment?",
                       "type": "choice",
-                      "required": true,
+                      "required": false,
                       "options": [
                         {
                           "value": "Staging",
-                          "label": "Staging",
-                          "description": "Safe to break."
+                          "label": "Staging"
                         },
                         {
                           "value": "Production",
                           "label": "Production"
+                        },
+                        {
+                          "value": "None of the above",
+                          "label": "None of the above",
+                          "description": "Provide a different answer in the note field."
                         }
                       ],
                       "otherFieldId": "question_0_note",
@@ -551,12 +610,20 @@
                     },
                     {
                       "id": "question_0_note",
-                      "label": "Other",
+                      "label": "Additional answer or note",
+                      "type": "text",
+                      "required": false,
+                      "secret": false
+                    },
+                    {
+                      "id": "question_1",
+                      "label": "Any notes?",
                       "type": "text",
                       "required": false,
                       "secret": false
                     }
                   ],
+                  "declineEndsTurn": false,
                   "createdAt": 1798191065400,
                   "resolvedAt": 1798191100000,
                   "resolution": {
@@ -566,7 +633,8 @@
                       "deviceId": "d_3f9a52c17e04"
                     },
                     "answers": {
-                      "question_0": "Staging"
+                      "question_0": "Staging",
+                      "question_1": "Deploy after the tests pass."
                     }
                   }
                 }
@@ -584,6 +652,7 @@
                 "phase": "working",
                 "phaseAt": 1798191100000,
                 "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "activeTurnStartedAt": 1798191060000,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -597,7 +666,7 @@
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798191100000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",

@@ -4,7 +4,7 @@ use super::{Loaded, Registry};
 use crate::core::{
     api::{Guard, Outgoing, QueueChange, Reply, SessionApi, Whole},
     model::{
-        HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueView, Rev, SendResult,
+        HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueResult, Rev, SendResult,
         SessionDetail, SessionId, StopResult,
     },
 };
@@ -64,7 +64,7 @@ impl SessionApi for Handle {
         self.call(|session| session.stop())
     }
 
-    fn queue(&self, change: QueueChange) -> Reply<QueueView> {
+    fn queue(&self, change: QueueChange) -> Reply<QueueResult> {
         self.call(move |session| session.queue(change))
     }
 

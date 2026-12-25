@@ -1,0 +1,9 @@
+{
+  "name": "pairing.qr.token",
+  "direction": "bridge",
+  "kind": "pairing",
+  "frame": {
+    "type": "clawdex-bridge-token",
+    "bridgeToken": "3f9c1e7a5b2d4c6e8f0a1b3c5d7e9f1a3f9c1e7a5b2d4c6e"
+  }
+}

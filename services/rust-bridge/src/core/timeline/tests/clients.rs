@@ -45,7 +45,7 @@ impl Client {
             match event {
                 SessionEvent::Session { session } => self.session = *session,
                 SessionEvent::Turn { turn } => self.turn(turn),
-                SessionEvent::Item { item } => self.item(item),
+                SessionEvent::Item { item } => self.item(*item),
                 SessionEvent::Delta {
                     item_id,
                     field,

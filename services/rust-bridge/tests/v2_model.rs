@@ -108,6 +108,8 @@ fn rewrite(example: &Example) -> Result<Value, String> {
                 (notification.params)(&frame.params).map_err(|error| error.to_string())?;
             write(frame)
         }
+        // The bridge shows it as a picture, and no part of it reads one.
+        "pairing" => Ok(example.frame.clone()),
         "error" => write(read::<ErrorFrame>(&example.frame)?),
         "http" => rewrite_http(&example.frame),
         kind => Err(format!("frames of kind {kind} are not checked")),

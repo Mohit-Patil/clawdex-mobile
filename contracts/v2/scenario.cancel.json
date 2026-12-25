@@ -38,6 +38,7 @@
                 "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
                 "finalItemId": null,
                 "files": [],
+                "steps": 1,
                 "rev": 2251
               }
             }
@@ -53,7 +54,8 @@
         "id": 71,
         "result": {
           "state": "stopping",
-          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0"
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "stopped": true
         }
       }
     },
@@ -72,6 +74,7 @@
               "type": "item",
               "item": {
                 "id": "exec-c41d77e9",
+                "seq": 9,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "tool",
                 "status": "interrupted",
@@ -112,6 +115,7 @@
                 "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
                 "finalItemId": null,
                 "files": [],
+                "steps": 1,
                 "rev": 2252
               }
             },
@@ -127,6 +131,7 @@
                 "phase": "idle",
                 "phaseAt": 1798190420028,
                 "activeTurnId": null,
+                "activeTurnStartedAt": null,
                 "lastTurn": {
                   "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                   "state": "interrupted",
@@ -138,9 +143,9 @@
                   "questions": 0
                 },
                 "queued": 1,
-                "preview": "",
+                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190405000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -293,7 +298,7 @@
                           "text": "Then update the changelog."
                         }
                       ],
-                      "createdAt": 1798190430000
+                      "createdAt": 1798190405000
                     }
                   ]
                 },
@@ -321,7 +326,7 @@
           ]
         }
       },
-      "note": "The agent confirmed after 28 ms. Without a confirmation the bridge ends the turn itself after 10 s."
+      "note": "The agent confirmed after 28 ms. Without a confirmation the bridge ends the turn itself after 10 s. The message was queued before the stop, so the queue is held."
     },
     {
       "direction": "bridge",
@@ -342,6 +347,7 @@
               "phase": "idle",
               "phaseAt": 1798190420028,
               "activeTurnId": null,
+              "activeTurnStartedAt": null,
               "lastTurn": {
                 "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "state": "interrupted",
@@ -353,9 +359,9 @@
                 "questions": 0
               },
               "queued": 1,
-              "preview": "",
+              "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
               "unread": false,
-              "seenAt": 1798190398000,
+              "seenAt": 1798190405000,
               "archived": false,
               "origin": "bridge",
               "lock": "here",
@@ -388,7 +394,8 @@
         "id": 72,
         "result": {
           "state": "idle",
-          "turnId": null
+          "turnId": null,
+          "stopped": false
         }
       }
     },
@@ -429,6 +436,7 @@
                 "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
                 "finalItemId": null,
                 "files": [],
+                "steps": 0,
                 "rev": 2253
               }
             },
@@ -436,6 +444,7 @@
               "type": "item",
               "item": {
                 "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:user",
+                "seq": 13,
                 "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
                 "kind": "user",
                 "status": "done",
@@ -470,6 +479,7 @@
                 "phase": "working",
                 "phaseAt": 1798190460000,
                 "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "activeTurnStartedAt": 1798190460000,
                 "lastTurn": {
                   "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                   "state": "interrupted",
@@ -483,7 +493,7 @@
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190460000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",

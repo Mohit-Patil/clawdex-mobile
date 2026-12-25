@@ -9,7 +9,7 @@
 "shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
 {"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaac0206001d1X4BeOMpCo42Q","files":[],"steps":1},
-{"id":"t2","origin":"agent","state":"completed","startedAt":12,"endedAt":13,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaac11b0001W9dwiYXAqdJhaI","files":[]}
+{"id":"t2","origin":"agent","state":"completed","startedAt":12,"endedAt":13,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaac11b0001W9dwiYXAqdJhaI","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:background","textBytes":15,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:background"}]}},

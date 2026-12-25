@@ -92,7 +92,9 @@ impl Server {
             session_id: session(),
             prev: rev - 1,
             rev,
-            events: vec![SessionEvent::Item { item }],
+            events: vec![SessionEvent::Item {
+                item: Box::new(item),
+            }],
         };
         self.core.publish(Change::Session {
             events,

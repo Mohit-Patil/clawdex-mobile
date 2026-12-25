@@ -7,7 +7,7 @@
 ],
 "shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t1","origin":"user","state":"completed","startedAt":18,"endedAt":25,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]}
+{"id":"t1","origin":"user","state":"completed","startedAt":18,"endedAt":25,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":18,"title":"You","text":"mock:text hi","textBytes":12,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text hi"}]}},

@@ -6,12 +6,12 @@ use crate::{
         agent::{AcpError, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND},
         sentence::first_sentence,
     },
+    clock,
     core::{
         error::CoreError,
         model::{Action, ActionKind, AgentView, AuthState, ErrorAction, ErrorCode, Ms},
     },
 };
-use chrono::DateTime;
 use serde_json::Value;
 
 const SET_OPTION: &str = "session/set_config_option";
@@ -182,8 +182,7 @@ fn works_again_at(error: &RpcError, now: Ms) -> Option<Ms> {
     if let Some(wait) = field(error, "retryAfterMs").as_i64() {
         return Some(now.saturating_add(wait));
     }
-    let time = DateTime::parse_from_rfc3339(text(error, "resetsAt")).ok()?;
-    Some(time.timestamp_millis())
+    clock::read(text(error, "resetsAt"))
 }
 
 /// A field of the error's data. `null` when there is none.

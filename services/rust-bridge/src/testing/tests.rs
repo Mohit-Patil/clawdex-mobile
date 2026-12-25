@@ -6,8 +6,8 @@ use crate::{
     acp::agent::{AgentConn, AgentMsg, InitInfo},
     core::{
         api::{
-            AgentsApi, Answer, CoreApi, CreateSession, ListQuery, Message, NewSession,
-            OptionChange, OptionRef, Outgoing, QueueChange,
+            AgentsApi, Answer, CoreApi, CreateSession, ListQuery, Message, OptionChange, OptionRef,
+            Outgoing, QueueChange,
         },
         error::{CoreError, Result},
         hub::{Change, Hub, ItemContent},
@@ -48,6 +48,7 @@ fn text(text: &str) -> Outgoing {
         delivery: Delivery::Auto,
         force: false,
         options: Vec::new(),
+        keep: false,
     }
 }
 
@@ -84,13 +85,6 @@ async fn answer(core: &FakeCore, call: &Value) -> Result<Value> {
             content: content.into_iter().map(shown).collect(),
         }
     }
-    async fn created(core: &FakeCore, new: NewSession) -> Result<Value> {
-        Ok(json(Created {
-            session: core.session(&new.id).detail().await?,
-            send: new.send,
-            duplicate: new.duplicate,
-        }))
-    }
     let params = call["params"].clone();
     let session = |id: &SessionId| core.session(id);
     Ok(match call["method"].as_str().unwrap() {
@@ -121,12 +115,26 @@ async fn answer(core: &FakeCore, call: &Value) -> Result<Value> {
                 options: options.collect(),
                 message: params.message.map(|m| message(m.message_id, m.content)),
             };
-            created(core, core.create(new).await?).await?
+            let new = core.create(new).await?;
+            let (opened, _) = core.session(&new.id).open(None, 60).await?;
+            json(Created {
+                rev: opened.rev,
+                session: opened.session,
+                turns: opened.turns,
+                items: opened.items,
+                requests: opened.requests,
+                before: opened.before,
+                send: new.send,
+                duplicate: new.duplicate,
+            })
         }
         "session.fork" => {
             let params: ForkParams = read(params);
             let new = core.fork(&params.session_id, &params.create_id).await?;
-            created(core, new).await?
+            json(Forked {
+                session: core.session(&new.id).detail().await?,
+                duplicate: new.duplicate,
+            })
         }
         "session.open" => {
             let params: OpenParams = read(params);
@@ -195,6 +203,7 @@ async fn answer(core: &FakeCore, call: &Value) -> Result<Value> {
                 delivery: params.delivery.unwrap_or(Delivery::Auto),
                 force: params.force.unwrap_or(false),
                 options: Vec::new(),
+                keep: false,
             };
             json(session(&params.session_id).send(outgoing).await?)
         }
@@ -211,8 +220,7 @@ async fn answer(core: &FakeCore, call: &Value) -> Result<Value> {
                 QueueOp::Resume => QueueChange::Resume,
                 QueueOp::Clear => QueueChange::Clear,
             };
-            let queue = session(&params.session_id).queue(change).await?;
-            json(QueueUpdateResult { queue })
+            json(session(&params.session_id).queue(change).await?)
         }
         "request.resolve" => {
             let params: ResolveParams = read(params);
@@ -317,7 +325,11 @@ async fn without_a_script_the_state_answers_as_the_examples_do() {
     let core = FakeCore::new(&[]);
     for name in ["session.open", "session.open.delta", "sessions.list"] {
         let call = frames(&format!("{name}.request")).remove(0);
-        let example = frames(&format!("{name}.response")).remove(0);
+        let mut example = frames(&format!("{name}.response")).remove(0);
+        if name == "sessions.list" {
+            // What a cursor looks like is up to the core.
+            example["result"]["nextCursor"] = json!("2");
+        }
         assert_eq!(response(&core, &call).await, example, "{name}");
     }
 
@@ -350,7 +362,7 @@ async fn the_state_follows_what_is_played() {
     let item = |at: usize| {
         let events: SessionEvents = read(frames[at]["params"].clone());
         let mut items = events.events.into_iter().filter_map(|event| match event {
-            SessionEvent::Item { item } => Some(item),
+            SessionEvent::Item { item } => Some(*item),
             _ => None,
         });
         items.next_back().unwrap()
@@ -395,7 +407,7 @@ async fn a_long_session_opens_with_its_newest_items() {
 
     let ids: Vec<&str> = opened.items.iter().map(|item| &*item.id).collect();
     assert_eq!(ids, ["patch-7e19b4c0", "msg_0b7d1e"]);
-    assert_eq!(opened.before.as_deref(), Some("c_3"));
+    assert_eq!(opened.before.as_deref(), Some("c_6"));
 }
 
 #[tokio::test]

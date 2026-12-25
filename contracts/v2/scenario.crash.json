@@ -136,6 +136,46 @@
               "defaults": {
                 "mode": null
               },
+              "listedAt": null,
+              "quota": null
+            },
+            {
+              "id": "cursor",
+              "name": "Cursor",
+              "iconKey": "cursor",
+              "state": "notInstalled",
+              "problem": {
+                "code": "agent_not_installed",
+                "message": "Cursor is not installed on this computer.",
+                "action": {
+                  "kind": "command",
+                  "label": "Install Cursor",
+                  "command": "curl https://cursor.com/install -fsS | bash"
+                }
+              },
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": null,
               "quota": null
             }
           ]
@@ -158,6 +198,7 @@
               "type": "item",
               "item": {
                 "id": "exec-c41d77e9",
+                "seq": 9,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "tool",
                 "status": "interrupted",
@@ -189,6 +230,7 @@
               "type": "item",
               "item": {
                 "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:x1",
+                "seq": 10,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "notice",
                 "status": "done",
@@ -221,6 +263,7 @@
                 "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
                 "finalItemId": null,
                 "files": [],
+                "steps": 1,
                 "rev": 2252
               }
             },
@@ -236,20 +279,22 @@
                 "phase": "failed",
                 "phaseAt": 1798190415003,
                 "activeTurnId": null,
+                "activeTurnStartedAt": null,
                 "lastTurn": {
                   "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                   "state": "failed",
                   "endReason": "agent_exited",
-                  "endedAt": 1798190415003
+                  "endedAt": 1798190415003,
+                  "errorCode": "agent_crashed"
                 },
                 "open": {
                   "approvals": 0,
                   "questions": 0
                 },
                 "queued": 0,
-                "preview": "",
+                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": true,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190400012,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "none",
@@ -414,7 +459,7 @@
           ]
         }
       },
-      "note": "Open tool items end as interrupted, the turn fails once, open requests expire."
+      "note": "Open tool items end as interrupted, the turn fails once, open requests expire. The row says why in lastTurn.errorCode."
     },
     {
       "direction": "bridge",
@@ -435,20 +480,22 @@
               "phase": "failed",
               "phaseAt": 1798190415003,
               "activeTurnId": null,
+              "activeTurnStartedAt": null,
               "lastTurn": {
                 "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "state": "failed",
                 "endReason": "agent_exited",
-                "endedAt": 1798190415003
+                "endedAt": 1798190415003,
+                "errorCode": "agent_crashed"
               },
               "open": {
                 "approvals": 0,
                 "questions": 0
               },
               "queued": 0,
-              "preview": "",
+              "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
               "unread": true,
-              "seenAt": 1798190398000,
+              "seenAt": 1798190400012,
               "archived": false,
               "origin": "bridge",
               "lock": "none",
@@ -609,6 +656,46 @@
               "defaults": {
                 "mode": null
               },
+              "listedAt": null,
+              "quota": null
+            },
+            {
+              "id": "cursor",
+              "name": "Cursor",
+              "iconKey": "cursor",
+              "state": "notInstalled",
+              "problem": {
+                "code": "agent_not_installed",
+                "message": "Cursor is not installed on this computer.",
+                "action": {
+                  "kind": "command",
+                  "label": "Install Cursor",
+                  "command": "curl https://cursor.com/install -fsS | bash"
+                }
+              },
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": null,
               "quota": null
             }
           ]
@@ -666,22 +753,7 @@
                 "mode": null
               },
               "listedAt": 1798180202410,
-              "quota": [
-                {
-                  "id": "primary",
-                  "label": "5h limit",
-                  "usedPercent": 42,
-                  "window": "PT5H",
-                  "resetsAt": 1798203600000
-                },
-                {
-                  "id": "secondary",
-                  "label": "Weekly limit",
-                  "usedPercent": 7,
-                  "window": "P7D",
-                  "resetsAt": 1798585200000
-                }
-              ]
+              "quota": null
             },
             {
               "id": "opencode",
@@ -758,6 +830,46 @@
               "defaults": {
                 "mode": null
               },
+              "listedAt": null,
+              "quota": null
+            },
+            {
+              "id": "cursor",
+              "name": "Cursor",
+              "iconKey": "cursor",
+              "state": "notInstalled",
+              "problem": {
+                "code": "agent_not_installed",
+                "message": "Cursor is not installed on this computer.",
+                "action": {
+                  "kind": "command",
+                  "label": "Install Cursor",
+                  "command": "curl https://cursor.com/install -fsS | bash"
+                }
+              },
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": null,
               "quota": null
             }
           ]
@@ -788,6 +900,7 @@
                 "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
                 "finalItemId": null,
                 "files": [],
+                "steps": 0,
                 "rev": 2253
               }
             },
@@ -795,6 +908,7 @@
               "type": "item",
               "item": {
                 "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:user",
+                "seq": 13,
                 "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
                 "kind": "user",
                 "status": "done",
@@ -829,11 +943,13 @@
                 "phase": "working",
                 "phaseAt": 1798190520000,
                 "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "activeTurnStartedAt": 1798190520000,
                 "lastTurn": {
                   "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                   "state": "failed",
                   "endReason": "agent_exited",
-                  "endedAt": 1798190415003
+                  "endedAt": 1798190415003,
+                  "errorCode": "agent_crashed"
                 },
                 "open": {
                   "approvals": 0,
@@ -842,7 +958,7 @@
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190520000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",

@@ -1,0 +1,18 @@
+{
+  "name": "error.turn_running",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9036,
+    "error": {
+      "code": -32000,
+      "message": "Wait until the turn has ended, or stop it first.",
+      "data": {
+        "code": "turn_running",
+        "retryable": false,
+        "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10"
+      }
+    }
+  }
+}

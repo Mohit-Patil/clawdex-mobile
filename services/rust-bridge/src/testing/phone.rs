@@ -280,7 +280,7 @@ impl Phone {
             match event {
                 SessionEvent::Session { session } => chat.session = Some(*session),
                 SessionEvent::Turn { turn } => chat.turn(turn),
-                SessionEvent::Item { item } => chat.item(item),
+                SessionEvent::Item { item } => chat.item(*item),
                 SessionEvent::Delta {
                     item_id,
                     field,

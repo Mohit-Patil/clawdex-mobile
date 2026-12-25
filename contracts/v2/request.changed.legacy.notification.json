@@ -1,0 +1,53 @@
+{
+  "name": "request.changed.legacy.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "request.changed",
+    "params": {
+      "request": {
+        "id": "r_01KDA7QF6H9L2P5S8V1Y4B7E0G",
+        "sessionId": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+        "agentId": "opencode",
+        "turnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+        "aboutItemId": "call_3f9a",
+        "kind": "approval",
+        "state": "answered",
+        "title": "npm test",
+        "detail": {
+          "toolKind": "execute",
+          "command": "npm test",
+          "cwd": "/home/dev/app"
+        },
+        "options": [
+          {
+            "optionId": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "always",
+            "name": "Always allow",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once",
+            "endsTurn": true
+          }
+        ],
+        "createdAt": 1798217920511,
+        "resolvedAt": 1798217930000,
+        "resolution": {
+          "by": "client",
+          "client": {
+            "name": "Clawdex"
+          },
+          "optionId": "once"
+        }
+      }
+    }
+  }
+}

@@ -18,8 +18,9 @@
       "body": {
         "error": {
           "code": "path_outside_root",
-          "message": "This bridge only allows folders inside /home/dev.",
+          "message": "The bridge does not give access to /etc/passwd.",
           "retryable": false,
+          "path": "/etc/passwd",
           "root": "/home/dev"
         }
       }

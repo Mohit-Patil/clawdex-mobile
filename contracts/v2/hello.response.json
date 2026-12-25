@@ -24,6 +24,7 @@
         "fileBytes": 67108864,
         "pageItems": 100,
         "inlineTextBytes": 65536,
+        "blockTextBytes": 4096,
         "outputTailBytes": 8192,
         "outputKeepBytes": 1048576,
         "diffBytes": 196608,
@@ -88,7 +89,7 @@
               "label": "5h limit",
               "usedPercent": 42,
               "window": "PT5H",
-              "resetsAt": 1798203600000
+              "resetsAt": 1798225200000
             },
             {
               "id": "secondary",
@@ -174,6 +175,46 @@
           "defaults": {
             "mode": null
           },
+          "listedAt": null,
+          "quota": null
+        },
+        {
+          "id": "cursor",
+          "name": "Cursor",
+          "iconKey": "cursor",
+          "state": "notInstalled",
+          "problem": {
+            "code": "agent_not_installed",
+            "message": "Cursor is not installed on this computer.",
+            "action": {
+              "kind": "command",
+              "label": "Install Cursor",
+              "command": "curl https://cursor.com/install -fsS | bash"
+            }
+          },
+          "version": null,
+          "adapterVersion": null,
+          "experimental": true,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": []
+          },
+          "can": {
+            "list": false,
+            "follow": false,
+            "steer": false,
+            "fork": false,
+            "delete": false,
+            "rename": false,
+            "images": false,
+            "questions": false,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "listedAt": null,
           "quota": null
         }
       ],
@@ -191,6 +232,7 @@
             "phase": "needsApproval",
             "phaseAt": 1798217920511,
             "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+            "activeTurnStartedAt": 1798217882040,
             "lastTurn": null,
             "open": {
               "approvals": 1,
@@ -216,6 +258,7 @@
             "phase": "idle",
             "phaseAt": 1798190172870,
             "activeTurnId": null,
+            "activeTurnStartedAt": null,
             "lastTurn": {
               "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
               "state": "completed",
@@ -246,6 +289,7 @@
             "phase": "idle",
             "phaseAt": 1798188249000,
             "activeTurnId": null,
+            "activeTurnStartedAt": null,
             "lastTurn": null,
             "open": {
               "approvals": 0,

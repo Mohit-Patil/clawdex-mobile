@@ -7,12 +7,12 @@
     "id": 9021,
     "error": {
       "code": -32000,
-      "message": "OpenCode cannot rename chats.",
+      "message": "Claude cannot continue a chat in a copy.",
       "data": {
         "code": "not_supported",
         "retryable": false,
-        "agentId": "opencode",
-        "capability": "rename"
+        "agentId": "claude",
+        "capability": "fork"
       }
     }
   }

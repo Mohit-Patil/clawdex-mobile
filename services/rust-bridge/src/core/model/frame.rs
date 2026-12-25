@@ -201,7 +201,7 @@ words! { "snake_case";
         AgentNotInstalled, AgentUnsupportedVersion, AgentAdapterMissing, AgentDisabled,
         AgentSignedOut, AgentCrashed, AgentUnresponsive, AgentError, QuotaExceeded,
         SessionOpenElsewhere, SessionActiveElsewhere, OptionRejected, OptionUnknown, InvalidAnswer,
-        NotSupported, CwdInvalid, PathOutsideRoot, PathNotFound, TerminalDisabled,
+        NotSupported, TurnRunning, CwdInvalid, PathOutsideRoot, PathNotFound, TerminalDisabled,
         CommandNotAllowed, NotAGitRepo, TooLarge, Timeout, UploadNotFound,
         TranscriptionUnavailable, BridgeShuttingDown, Internal,
         Refused, OutputLimit, RequestLimit, ProviderError, BridgeRestarted,

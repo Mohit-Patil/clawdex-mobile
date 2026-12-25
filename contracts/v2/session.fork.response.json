@@ -16,6 +16,7 @@
         "phase": "idle",
         "phaseAt": 1798218570000,
         "activeTurnId": null,
+        "activeTurnStartedAt": null,
         "lastTurn": null,
         "open": {
           "approvals": 0,

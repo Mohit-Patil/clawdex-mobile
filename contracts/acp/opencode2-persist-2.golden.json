@@ -9,11 +9,11 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"],"elsewhere":false},
 "turns": [
-{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":10,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaa969d0014lITunnIQEYVPp","files":[]},
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":10,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaa969d0014lITunnIQEYVPp","files":[],"steps":0},
 {"id":"t2","origin":"user","state":"completed","startedAt":10,"endedAt":18,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaa99fc001PdYdJk4y76Cx2p","files":[],"steps":1},
 {"id":"t3","origin":"user","state":"completed","startedAt":18,"endedAt":25,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaa9c130014OcdPCSqmOD1l0","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":1},
 {"id":"t4","origin":"user","state":"completed","startedAt":25,"endedAt":33,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaa9df5001ol5hOFph2WSvPQ","files":[],"steps":1},
-{"id":"t5","origin":"user","state":"completed","startedAt":33,"endedAt":36,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaa9fc70011ssOgWoRAadslq","files":[]}
+{"id":"t5","origin":"user","state":"completed","startedAt":33,"endedAt":36,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaa9fc70011ssOgWoRAadslq","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:reasoning","textBytes":14,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:reasoning"}]}},
@@ -47,7 +47,7 @@
 ],
 "shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t2","origin":"user","state":"completed","startedAt":45,"endedAt":48,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaab1fb001VGQFPPgp5wiiB3","files":[]}
+{"id":"t2","origin":"user","state":"completed","startedAt":45,"endedAt":48,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaab1fb001VGQFPPgp5wiiB3","files":[],"steps":0}
 ],
 "items": [
 {"id":"t2:user","turnId":"t2","status":"done","createdAt":45,"title":"You","text":"mock:text after resume","textBytes":22,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text after resume"}]}},
@@ -62,12 +62,12 @@
 ],
 "shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"],"elsewhere":true},
 "turns": [
-{"id":"h_85c404d6acd0664d","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aaaab388001SkBZ5IElkBsfnN_7","files":[]},
+{"id":"h_85c404d6acd0664d","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aaaab388001SkBZ5IElkBsfnN_7","files":[],"steps":0},
 {"id":"h_e30c8c12ca1cced8","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aaaab388001SkBZ5IElkBsfnN_27","files":[],"steps":1},
 {"id":"h_44f37e3b0232b042","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aaaab388001SkBZ5IElkBsfnN_45","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":1},
 {"id":"h_b7d4199ea18e8694","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aaaab388001SkBZ5IElkBsfnN_63","files":[],"steps":1},
-{"id":"h_a99833e21362836d","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aaaab388001SkBZ5IElkBsfnN_73","files":[]},
-{"id":"t1","origin":"user","state":"completed","startedAt":50,"endedAt":53,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaab548001i0Nw6rfqqcGLLb","files":[]}
+{"id":"h_a99833e21362836d","origin":"elsewhere","state":"completed","startedAt":null,"endedAt":null,"endReason":"unknown","error":null,"messageId":null,"finalItemId":"msg_2aaaab388001SkBZ5IElkBsfnN_73","files":[],"steps":0},
+{"id":"t1","origin":"user","state":"completed","startedAt":50,"endedAt":53,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaab548001i0Nw6rfqqcGLLb","files":[],"steps":0}
 ],
 "items": [
 {"id":"h_85c404d6acd0664d:user","turnId":"h_85c404d6acd0664d","status":"done","createdAt":1798159643528,"title":"You","text":"mock:reasoning","textBytes":14,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"elsewhere","content":[{"type":"text","text":"mock:reasoning"}]}},

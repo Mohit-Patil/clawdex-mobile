@@ -55,7 +55,7 @@
             "label": "5h limit",
             "usedPercent": 42,
             "window": "PT5H",
-            "resetsAt": 1798203600000
+            "resetsAt": 1798225200000
           },
           {
             "id": "secondary",

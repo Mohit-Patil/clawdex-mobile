@@ -140,6 +140,8 @@ pub struct GitBranches {
     /// `null` when no branch is checked out.
     pub current: Option<String>,
     pub branches: Vec<GitBranch>,
+    /// There are more branches than fit a frame.
+    pub truncated: bool,
 }
 
 /// A branch of the repository or of a remote.

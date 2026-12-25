@@ -211,8 +211,12 @@ impl AgentConn for Client {
         self.router.route(session, mailbox);
     }
 
-    fn unroute(&self, session: &str) {
+    fn unroute(&self, session: &str, mailbox: &mpsc::Sender<AgentMsg>) {
         let mut routes = lock(&self.router.routes);
+        let known = routes.mailboxes.get(session);
+        if known.is_some_and(|known| !known.same_channel(mailbox)) {
+            return;
+        }
         routes.mailboxes.remove(session);
         routes.early.remove(session);
         self.router.unrouted.notify_one();

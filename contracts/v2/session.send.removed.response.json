@@ -1,0 +1,16 @@
+{
+  "name": "session.send.removed.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 65,
+    "result": {
+      "disposition": "removed",
+      "turnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+      "itemId": null,
+      "queueItemId": null,
+      "duplicate": true
+    }
+  }
+}

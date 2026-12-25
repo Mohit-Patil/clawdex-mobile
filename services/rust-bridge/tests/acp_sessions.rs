@@ -10,7 +10,7 @@ use codex_rust_bridge::acp::{
 use harness::{play, play_as, script, update, within, Stage, LIMIT};
 use serde_json::{json, Value};
 use std::time::Duration;
-use tokio::time;
+use tokio::{sync::mpsc, time};
 
 #[tokio::test]
 async fn a_session_also_gets_what_is_about_its_child_sessions() {
@@ -135,10 +135,29 @@ async fn nothing_is_kept_for_a_new_session_that_is_given_up() {
     agent.call("session/new").await.unwrap();
     agent.call("session/list").await.unwrap();
 
-    agent.conn.unroute("s1");
+    agent.conn.unroute("s1", &mpsc::channel(1).0);
 
     agent.call("session/list").await.unwrap();
     assert!(agent.route("s1", 64).0.is_empty());
+    agent.finish().await;
+}
+
+/// The end of an old task can come after the start of the one that took its place.
+#[tokio::test]
+async fn whoever_is_late_does_not_take_the_route_of_the_next() {
+    let mut agent = play(json!([
+        {"expect": "session/list"},
+        update("s1", json!("for the second")),
+    ]))
+    .await;
+    let (old, _) = mpsc::channel(8);
+    agent.conn.route("s1", old.clone());
+    let mut second = agent.route("s1", 8);
+
+    agent.conn.unroute("s1", &old);
+
+    agent.call("session/list").await.unwrap();
+    assert_eq!(second.text().await, r#"s1: "for the second""#);
     agent.finish().await;
 }
 
@@ -158,7 +177,7 @@ async fn nobody_waits_for_a_session_that_the_bridge_does_not_have_open() {
     let mut other = agent.route("s2", 8);
     // One that was open and is not any more.
     drop(agent.route("s1", 8));
-    agent.conn.unroute("s1");
+    agent.unroute("s1");
 
     agent.call("session/list").await.unwrap();
     agent.call("session/new").await.unwrap();

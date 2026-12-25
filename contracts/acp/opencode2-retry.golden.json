@@ -8,7 +8,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"interrupted","startedAt":3,"endedAt":15,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"interrupted","startedAt":3,"endedAt":15,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:http-500","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-500"}]}},

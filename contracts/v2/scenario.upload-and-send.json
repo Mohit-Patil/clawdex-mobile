@@ -23,8 +23,8 @@
             "Content-Type": "application/json"
           },
           "body": {
-            "uploadId": "u_01KDA7W1C4F7J0M3Q6T9W2Z5B8",
-            "path": "/home/dev/.clawdex-mobile-attachments/2026-12/u_01KDA7W1C4F7J0M3Q6T9W2Z5B8-screenshot.png",
+            "uploadId": "u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c",
+            "path": "/home/dev/.clawdex-mobile-attachments/2026-12/u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c-screenshot.png",
             "name": "screenshot.png",
             "mime": "image/png",
             "bytes": 48213,
@@ -51,7 +51,7 @@
           "content": [
             {
               "type": "upload",
-              "uploadId": "u_01KDA7W1C4F7J0M3Q6T9W2Z5B8"
+              "uploadId": "u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c"
             },
             {
               "type": "text",
@@ -85,6 +85,7 @@
                 "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
                 "finalItemId": null,
                 "files": [],
+                "steps": 0,
                 "rev": 2232
               }
             },
@@ -92,6 +93,7 @@
               "type": "item",
               "item": {
                 "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:user",
+                "seq": 13,
                 "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
                 "kind": "user",
                 "status": "done",
@@ -108,7 +110,7 @@
                   "content": [
                     {
                       "type": "image",
-                      "path": "/home/dev/.clawdex-mobile-attachments/2026-12/u_01KDA7W1C4F7J0M3Q6T9W2Z5B8-screenshot.png",
+                      "path": "/home/dev/.clawdex-mobile-attachments/2026-12/u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c-screenshot.png",
                       "name": "screenshot.png",
                       "mime": "image/png",
                       "bytes": 48213,
@@ -135,6 +137,7 @@
                 "phase": "working",
                 "phaseAt": 1798218900000,
                 "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "activeTurnStartedAt": 1798218900000,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -148,7 +151,7 @@
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798218900000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -313,7 +316,7 @@
           ]
         }
       },
-      "note": "The item carries the image's path and size. The app fetches the bytes from GET /v2/files."
+      "note": "The item's text is the message text. user.content carries the image's path and size; the app fetches the bytes from GET /v2/files."
     },
     {
       "direction": "bridge",

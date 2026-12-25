@@ -1,0 +1,17 @@
+{
+  "name": "item.read.dropped.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 71,
+    "result": {
+      "part": "output",
+      "text": "building 51201/90000\nbuilding 51202/90000\nbuilding 51203/90000\n",
+      "offset": 3145728,
+      "nextOffset": 3145791,
+      "bytes": 4194304,
+      "dropped": 3145728
+    }
+  }
+}

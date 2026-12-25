@@ -1,0 +1,292 @@
+{
+  "name": "legacy.scenario.two-approvals",
+  "title": "Two approvals open at once: the older one is written again when the newer one is answered",
+  "frames": [
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/started",
+        "eventId": 1798189200000401,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-3d8e61f0",
+            "type": "commandExecution",
+            "command": "npm run build",
+            "cwd": "/home/dev/app",
+            "status": "running"
+          }
+        }
+      },
+      "note": "the agent starts two commands at once, and both ask"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.requested",
+        "eventId": 1798189200000402,
+        "params": {
+          "id": "r_01KDA7V1A4D7G0K3N6R9U2X5B8",
+          "kind": "commandExecution",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "exec-3d8e61f0",
+          "requestedAt": "2026-12-25T09:24:03.120Z",
+          "reason": null,
+          "command": "npm run build",
+          "cwd": "/home/dev/app",
+          "grantRoot": null,
+          "proposedExecpolicyAmendment": null
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/started",
+        "eventId": 1798189200000403,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-3d8e7a42",
+            "type": "commandExecution",
+            "command": "npm run lint",
+            "cwd": "/home/dev/app",
+            "status": "running"
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.requested",
+        "eventId": 1798189200000404,
+        "params": {
+          "id": "r_01KDA7V1C6F9J2M5Q8T1W4Z7D0",
+          "kind": "commandExecution",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "exec-3d8e7a42",
+          "requestedAt": "2026-12-25T09:24:03.180Z",
+          "reason": null,
+          "command": "npm run lint",
+          "cwd": "/home/dev/app",
+          "grantRoot": null,
+          "proposedExecpolicyAmendment": null
+        }
+      },
+      "note": "the app shows this one; the first is still open"
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-60",
+        "method": "bridge/approvals/resolve",
+        "params": {
+          "id": "r_01KDA7V1C6F9J2M5Q8T1W4Z7D0",
+          "decision": "accept"
+        }
+      },
+      "note": "Allow once, for the request on the screen"
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-60",
+        "result": {
+          "ok": true,
+          "approval": {
+            "id": "r_01KDA7V1C6F9J2M5Q8T1W4Z7D0",
+            "kind": "commandExecution",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "itemId": "exec-3d8e7a42",
+            "requestedAt": "2026-12-25T09:24:03.180Z",
+            "reason": null,
+            "command": "npm run lint",
+            "cwd": "/home/dev/app",
+            "grantRoot": null,
+            "proposedExecpolicyAmendment": null
+          },
+          "decision": "accept"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.resolved",
+        "eventId": 1798189200000405,
+        "params": {
+          "id": "r_01KDA7V1C6F9J2M5Q8T1W4Z7D0",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "decision": "accept",
+          "resolvedAt": "2026-12-25T09:24:08.040Z"
+        }
+      },
+      "note": "the response and this frame leave before the next requested frame of the thread"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.requested",
+        "eventId": 1798189200000406,
+        "params": {
+          "id": "r_01KDA7V1A4D7G0K3N6R9U2X5B8",
+          "kind": "commandExecution",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "itemId": "exec-3d8e61f0",
+          "requestedAt": "2026-12-25T09:24:03.120Z",
+          "reason": null,
+          "command": "npm run build",
+          "cwd": "/home/dev/app",
+          "grantRoot": null,
+          "proposedExecpolicyAmendment": null
+        }
+      },
+      "note": "the oldest request that is still open, again: a new eventId, the same request id, not sooner than one second after the answer"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000407,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-3d8e7a42",
+            "type": "commandExecution",
+            "command": "npm run lint",
+            "cwd": "/home/dev/app",
+            "status": "completed",
+            "aggregatedOutput": "No problems found.\n",
+            "exitCode": 0
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-61",
+        "method": "bridge/approvals/resolve",
+        "params": {
+          "id": "r_01KDA7V1A4D7G0K3N6R9U2X5B8",
+          "decision": "decline"
+        }
+      },
+      "note": "Deny"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.resolved",
+        "eventId": 1798189200000408,
+        "params": {
+          "id": "r_01KDA7V1A4D7G0K3N6R9U2X5B8",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "decision": "decline",
+          "resolvedAt": "2026-12-25T09:24:15.300Z"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-61",
+        "result": {
+          "ok": true,
+          "approval": {
+            "id": "r_01KDA7V1A4D7G0K3N6R9U2X5B8",
+            "kind": "commandExecution",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "itemId": "exec-3d8e61f0",
+            "requestedAt": "2026-12-25T09:24:03.120Z",
+            "reason": null,
+            "command": "npm run build",
+            "cwd": "/home/dev/app",
+            "grantRoot": null,
+            "proposedExecpolicyAmendment": null
+          },
+          "decision": "decline"
+        }
+      },
+      "note": "the bridge answered the agent with optionId cancel, which ends the turn for Codex"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000409,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-3d8e61f0",
+            "type": "commandExecution",
+            "command": "npm run build",
+            "cwd": "/home/dev/app",
+            "status": "declined"
+          }
+        }
+      },
+      "note": "declined in the live frame, failed in thread/read"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/status/changed",
+        "eventId": 1798189200000410,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "status": "completed"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/completed",
+        "eventId": 1798189200000411,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "status": "completed",
+          "turn": {
+            "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "status": "completed",
+            "error": null
+          }
+        }
+      },
+      "note": "a declined request is not a failure of the turn"
+    }
+  ]
+}

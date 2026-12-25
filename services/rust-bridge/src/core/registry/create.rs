@@ -170,6 +170,7 @@ impl Registry {
             delivery: Delivery::Auto,
             force: false,
             options,
+            keep: false,
         };
         Ok(Some(self.session(id).send(outgoing).await?))
     }

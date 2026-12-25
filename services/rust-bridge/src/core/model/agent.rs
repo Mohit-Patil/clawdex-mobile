@@ -49,7 +49,6 @@ pub struct AgentView {
     pub defaults: AgentDefaults,
     /// When this run of the bridge last read the sessions of the agent. Without it the list of
     /// sessions lacks them, which does not mean that there are none.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub listed_at: Option<Ms>,
     /// `null` when the agent does not report usage limits.
     pub quota: Option<Vec<Quota>>,

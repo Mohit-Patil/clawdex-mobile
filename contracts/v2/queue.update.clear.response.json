@@ -1,0 +1,15 @@
+{
+  "name": "queue.update.clear.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 67,
+    "result": {
+      "queue": {
+        "held": null,
+        "items": []
+      }
+    }
+  }
+}

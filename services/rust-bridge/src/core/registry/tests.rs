@@ -8,7 +8,7 @@ use crate::{
         api::{Guard, Outgoing, QueueChange, Whole},
         model::{
             AgentView, Disposition, HistoryPage, Item, ItemBody, ItemStatus, Lock, Opened,
-            OptionValue, Part, PartChunk, Problem, QueueView, ResolveAction, SendResult,
+            OptionValue, Part, PartChunk, Problem, QueueResult, ResolveAction, SendResult,
             SessionDetail, StopResult,
         },
         timeline::Timeline,
@@ -225,7 +225,7 @@ impl SessionApi for FakeSession {
         answered(Err(no_session()))
     }
 
-    fn queue(&self, change: QueueChange) -> Reply<QueueView> {
+    fn queue(&self, change: QueueChange) -> Reply<QueueResult> {
         self.note(&format!("queue {change:?}"));
         answered(Err(no_session()))
     }

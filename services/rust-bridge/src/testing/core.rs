@@ -11,8 +11,8 @@ use crate::core::{
     error::Result,
     hub::{Change, Hub, ItemContent},
     model::{
-        AgentId, ArchiveResult, Created, Empty, HistoryPage, Lock, Ms, Opened, OptionValue, Part,
-        PartChunk, QueueUpdateResult, QueueView, ReleaseResult, RenameResult, Request, Resolved,
+        AgentId, ArchiveResult, Created, Empty, Forked, HistoryPage, Lock, Ms, Opened, OptionValue,
+        Part, PartChunk, QueueResult, ReleaseResult, RenameResult, Request, Resolved,
         ResolvingClient, Rev, SeenResult, SendResult, SessionDetail, SessionId, SessionRow,
         SessionsChanged, SessionsPage, SetOptionResult, StopResult, Workspace, Workspaces,
     },
@@ -213,16 +213,6 @@ impl FakeCore {
         }
     }
 
-    fn add(&self, created: Created) -> NewSession {
-        let id = created.session.row.id.clone();
-        self.put_session(empty(created.session));
-        NewSession {
-            id,
-            send: created.send,
-            duplicate: created.duplicate,
-        }
-    }
-
     fn reply<T: Send + 'static>(&self, result: Result<T>) -> Reply<T> {
         let mut held = self.0.held.subscribe();
         Box::pin(async move {
@@ -284,12 +274,34 @@ impl CoreApi for FakeCore {
 
     fn create(&self, new: CreateSession) -> Reply<NewSession> {
         let created = self.act(CoreCall::Create(new));
-        self.reply(created.map(|created| self.add(created)))
+        self.reply(created.map(|created: Created| {
+            let id = created.session.row.id.clone();
+            self.put_session(Whole {
+                rev: created.rev,
+                session: created.session,
+                turns: created.turns,
+                items: created.items,
+                content: Vec::new(),
+            });
+            NewSession {
+                id,
+                send: created.send,
+                duplicate: created.duplicate,
+            }
+        }))
     }
 
     fn fork(&self, id: &SessionId, create_id: &str) -> Reply<NewSession> {
-        let created = self.act(CoreCall::Fork(id.clone(), create_id.to_string()));
-        self.reply(created.map(|created| self.add(created)))
+        let forked = self.act(CoreCall::Fork(id.clone(), create_id.to_string()));
+        self.reply(forked.map(|forked: Forked| {
+            let id = forked.session.row.id.clone();
+            self.put_session(empty(forked.session));
+            NewSession {
+                id,
+                send: None,
+                duplicate: forked.duplicate,
+            }
+        }))
     }
 
     fn set_archived(&self, id: &SessionId, archived: bool) -> Result<()> {
@@ -377,10 +389,9 @@ impl SessionApi for FakeSession {
         self.core.reply(stopped)
     }
 
-    fn queue(&self, change: QueueChange) -> Reply<QueueView> {
+    fn queue(&self, change: QueueChange) -> Reply<QueueResult> {
         let changed = self.core.act(CoreCall::Queue(self.id.clone(), change));
-        self.core
-            .reply(changed.map(|changed: QueueUpdateResult| changed.queue))
+        self.core.reply(changed)
     }
 
     fn set_option(&self, option_id: &str, value: OptionValue) -> Reply<OptionValue> {

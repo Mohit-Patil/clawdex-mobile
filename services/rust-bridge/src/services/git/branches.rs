@@ -14,9 +14,13 @@ pub async fn branches(rules: &PathRules, cwd: &str) -> Result<GitBranches> {
     let git = Git::open(rules, cwd, LOCAL).await?;
     let branches = git.branches().await?;
     let current = branches.iter().find(|branch| branch.current);
+    let current = current.map(|branch| branch.name.clone());
+    let all = branches.len();
+    let branches = first_items(branches);
     Ok(GitBranches {
-        current: current.map(|branch| branch.name.clone()),
-        branches: first_items(branches),
+        current,
+        truncated: branches.len() < all,
+        branches,
         cwd: git.cwd,
     })
 }

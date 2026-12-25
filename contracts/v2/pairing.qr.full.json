@@ -1,0 +1,10 @@
+{
+  "name": "pairing.qr.full",
+  "direction": "bridge",
+  "kind": "pairing",
+  "frame": {
+    "type": "clawdex-bridge-pair",
+    "bridgeUrl": "http://100.101.102.103:8787",
+    "bridgeToken": "3f9c1e7a5b2d4c6e8f0a1b3c5d7e9f1a3f9c1e7a5b2d4c6e"
+  }
+}

@@ -155,9 +155,19 @@ impl World {
         let request = Change::Request(request);
         if dice.roll(2) == 0 {
             self.core.publish(request);
-            self.change(number, SessionEvent::Item { item });
+            self.change(
+                number,
+                SessionEvent::Item {
+                    item: Box::new(item),
+                },
+            );
         } else {
-            self.change(number, SessionEvent::Item { item });
+            self.change(
+                number,
+                SessionEvent::Item {
+                    item: Box::new(item),
+                },
+            );
             self.core.publish(request);
         }
     }
@@ -193,7 +203,9 @@ impl World {
                 item.text = format!("Answer {}. ", self.steps);
                 item.text_bytes = item.text.len() as u64;
                 self.sessions[number].text = Some(item.clone());
-                SessionEvent::Item { item }
+                SessionEvent::Item {
+                    item: Box::new(item),
+                }
             }
         };
         self.change(number, event);

@@ -134,6 +134,46 @@
           "defaults": {
             "mode": null
           },
+          "listedAt": null,
+          "quota": null
+        },
+        {
+          "id": "cursor",
+          "name": "Cursor",
+          "iconKey": "cursor",
+          "state": "notInstalled",
+          "problem": {
+            "code": "agent_not_installed",
+            "message": "Cursor is not installed on this computer.",
+            "action": {
+              "kind": "command",
+              "label": "Install Cursor",
+              "command": "curl https://cursor.com/install -fsS | bash"
+            }
+          },
+          "version": null,
+          "adapterVersion": null,
+          "experimental": true,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": []
+          },
+          "can": {
+            "list": false,
+            "follow": false,
+            "steer": false,
+            "fork": false,
+            "delete": false,
+            "rename": false,
+            "images": false,
+            "questions": false,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "listedAt": null,
           "quota": null
         }
       ]

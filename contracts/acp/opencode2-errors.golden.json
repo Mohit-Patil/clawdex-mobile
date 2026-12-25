@@ -7,7 +7,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"failed","startedAt":3,"endedAt":4,"endReason":"error","error":{"code":"agent_signed_out","message":"OpenCode is signed out on this computer.","retryable":false},"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"failed","startedAt":3,"endedAt":4,"endReason":"error","error":{"code":"agent_signed_out","message":"OpenCode is signed out on this computer.","retryable":false},"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:http-401","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-401"}]}},
@@ -21,7 +21,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"failed","startedAt":6,"endedAt":7,"endReason":"error","error":{"code":"provider_error","message":"mock bad request","retryable":false},"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"failed","startedAt":6,"endedAt":7,"endReason":"error","error":{"code":"provider_error","message":"mock bad request","retryable":false},"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":6,"title":"You","text":"mock:http-400","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-400"}]}},
@@ -35,7 +35,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"failed","startedAt":9,"endedAt":14,"endReason":"error","error":{"code":"provider_error","message":"Your input exceeds the context window of this model.","retryable":false},"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"failed","startedAt":9,"endedAt":14,"endReason":"error","error":{"code":"provider_error","message":"Your input exceeds the context window of this model.","retryable":false},"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":9,"title":"You","text":"mock:context-window","textBytes":19,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:context-window"}]}},
@@ -51,7 +51,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"interrupted","startedAt":16,"endedAt":25,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"interrupted","startedAt":16,"endedAt":25,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":16,"title":"You","text":"mock:failed","textBytes":11,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:failed"}]}},
@@ -67,7 +67,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"interrupted","startedAt":27,"endedAt":36,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"interrupted","startedAt":27,"endedAt":36,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":27,"title":"You","text":"mock:drop","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:drop"}]}},
@@ -82,7 +82,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"failed","startedAt":38,"endedAt":39,"endReason":"error","error":{"code":"quota_exceeded","message":"The usage limit has been reached","retryable":true},"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"failed","startedAt":38,"endedAt":39,"endReason":"error","error":{"code":"quota_exceeded","message":"The usage limit has been reached","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":38,"title":"You","text":"mock:http-429-usage","textBytes":19,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-429-usage"}]}},

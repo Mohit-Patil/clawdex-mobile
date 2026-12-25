@@ -1,0 +1,22 @@
+{
+  "name": "legacy.item.completed.nonzero.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "item/completed",
+    "eventId": 1798189200000071,
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+      "item": {
+        "id": "exec-5c9e0b13",
+        "type": "commandExecution",
+        "command": "npm run lint",
+        "cwd": "/home/dev/app",
+        "status": "completed",
+        "aggregatedOutput": "src/upload.ts\n  14:9  error  'timer' is never reassigned\n",
+        "exitCode": 1
+      }
+    }
+  }
+}

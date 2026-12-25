@@ -7,7 +7,7 @@
     "id": 9005,
     "error": {
       "code": -32000,
-      "message": "This chat no longer exists on the bridge.",
+      "message": "This chat is not on the computer any more.",
       "data": {
         "code": "not_found",
         "retryable": false,

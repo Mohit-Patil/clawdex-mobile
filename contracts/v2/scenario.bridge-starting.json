@@ -1,0 +1,863 @@
+{
+  "name": "scenario.bridge-starting",
+  "frames": [
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 141,
+        "method": "hello",
+        "params": {
+          "protocol": {
+            "min": 1,
+            "max": 1
+          },
+          "client": {
+            "name": "clawdex-ios",
+            "version": "6.0.0",
+            "platform": "ios",
+            "deviceId": "d_3f9a52c17e04"
+          },
+          "resume": {
+            "instanceId": "in_01KDA7M2Q4",
+            "listRev": 1846
+          }
+        }
+      },
+      "note": "One second after the bridge was restarted, for example by an update."
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 141,
+        "result": {
+          "protocol": 1,
+          "bridge": {
+            "id": "br_4f7c2a9e1b3d",
+            "instanceId": "in_01KDAR5T9W",
+            "version": "6.0.0",
+            "name": "dev-laptop",
+            "platform": "linux-x64",
+            "now": 1798220401250,
+            "root": "/home/dev",
+            "allowOutsideRoot": true
+          },
+          "limits": {
+            "frameBytes": 262144,
+            "requestBytes": 1048576,
+            "uploadBytes": 26214400,
+            "fileBytes": 67108864,
+            "pageItems": 100,
+            "inlineTextBytes": 65536,
+            "blockTextBytes": 4096,
+            "outputTailBytes": 8192,
+            "outputKeepBytes": 1048576,
+            "diffBytes": 196608,
+            "messageIdTtlMs": 86400000
+          },
+          "features": [
+            "git",
+            "terminal",
+            "voice",
+            "preview",
+            "push",
+            "update"
+          ],
+          "defaultAgentId": "codex",
+          "agents": [
+            {
+              "id": "codex",
+              "name": "Codex",
+              "iconKey": "codex",
+              "state": "checking",
+              "problem": null,
+              "version": null,
+              "adapterVersion": null,
+              "experimental": false,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": null,
+              "quota": null
+            },
+            {
+              "id": "opencode",
+              "name": "OpenCode",
+              "iconKey": "opencode",
+              "state": "checking",
+              "problem": null,
+              "version": null,
+              "adapterVersion": null,
+              "experimental": false,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": null,
+              "quota": null
+            },
+            {
+              "id": "claude",
+              "name": "Claude",
+              "iconKey": "claude",
+              "state": "checking",
+              "problem": null,
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "quota": null,
+              "listedAt": null
+            },
+            {
+              "id": "cursor",
+              "name": "Cursor",
+              "iconKey": "cursor",
+              "state": "checking",
+              "problem": null,
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "quota": null,
+              "listedAt": null
+            }
+          ],
+          "sessions": {
+            "mode": "snapshot",
+            "rev": 0,
+            "sessions": [],
+            "removed": [],
+            "nextCursor": null
+          },
+          "requests": []
+        }
+      },
+      "note": "A new instanceId. No agent has listedAt, so the empty list means loading: the client keeps its cached rows as placeholders."
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 142,
+        "method": "session.open",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "limit": 60
+        }
+      },
+      "note": "The chat that was on screen."
+    },
+    {
+      "direction": "bridge",
+      "kind": "error",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 142,
+        "error": {
+          "code": -32000,
+          "message": "This chat is not on the computer any more.",
+          "data": {
+            "code": "not_found",
+            "retryable": false,
+            "what": "session"
+          }
+        }
+      },
+      "note": "Not final: codex has no listedAt yet. The cached chat stays on screen."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "sessions.changed",
+        "params": {
+          "rev": 2,
+          "sessions": [
+            {
+              "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+              "agentId": "codex",
+              "title": "Fix flaky upload test",
+              "cwd": "/home/dev/app",
+              "createdAt": 1798189331000,
+              "updatedAt": 1798190172870,
+              "phase": "idle",
+              "phaseAt": 1798190172870,
+              "activeTurnId": null,
+              "activeTurnStartedAt": null,
+              "lastTurn": {
+                "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+                "state": "completed",
+                "endReason": "end_turn",
+                "endedAt": 1798190172870
+              },
+              "open": {
+                "approvals": 0,
+                "questions": 0
+              },
+              "queued": 0,
+              "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+              "unread": true,
+              "seenAt": 1798190040000,
+              "archived": false,
+              "origin": "bridge",
+              "lock": "none",
+              "elsewhereAt": null,
+              "listRev": 1
+            },
+            {
+              "id": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+              "agentId": "codex",
+              "title": "Refactor config loader",
+              "cwd": "/home/dev/tools",
+              "createdAt": 1798185690000,
+              "updatedAt": 1798188249000,
+              "phase": "idle",
+              "phaseAt": 1798188249000,
+              "activeTurnId": null,
+              "activeTurnStartedAt": null,
+              "lastTurn": null,
+              "open": {
+                "approvals": 0,
+                "questions": 0
+              },
+              "queued": 0,
+              "preview": "Done. The loader now reads one file.",
+              "unread": false,
+              "seenAt": null,
+              "archived": false,
+              "origin": "elsewhere",
+              "lock": "none",
+              "elsewhereAt": null,
+              "listRev": 2
+            }
+          ],
+          "removed": []
+        }
+      },
+      "note": "The sessions of codex, read from the agent."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "agents.changed",
+        "params": {
+          "agents": [
+            {
+              "id": "codex",
+              "name": "Codex",
+              "iconKey": "codex",
+              "state": "ready",
+              "problem": null,
+              "version": "0.180.0",
+              "adapterVersion": "2.18.0",
+              "experimental": false,
+              "auth": {
+                "state": "signedIn",
+                "account": "ChatGPT",
+                "methods": [
+                  {
+                    "id": "chat-gpt-device-code",
+                    "kind": "deviceCode",
+                    "label": "Sign in with ChatGPT",
+                    "fromPhone": true
+                  },
+                  {
+                    "id": "api-key",
+                    "kind": "apiKey",
+                    "label": "Use an API key",
+                    "fromPhone": false,
+                    "command": "codex login --with-api-key"
+                  }
+                ]
+              },
+              "can": {
+                "list": true,
+                "follow": true,
+                "steer": true,
+                "fork": true,
+                "delete": true,
+                "rename": true,
+                "images": true,
+                "questions": true,
+                "signOut": true
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": 1798220403080,
+              "quota": null
+            },
+            {
+              "id": "opencode",
+              "name": "OpenCode",
+              "iconKey": "opencode",
+              "state": "checking",
+              "problem": null,
+              "version": null,
+              "adapterVersion": null,
+              "experimental": false,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": null,
+              "quota": null
+            },
+            {
+              "id": "claude",
+              "name": "Claude",
+              "iconKey": "claude",
+              "state": "checking",
+              "problem": null,
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "quota": null,
+              "listedAt": null
+            },
+            {
+              "id": "cursor",
+              "name": "Cursor",
+              "iconKey": "cursor",
+              "state": "checking",
+              "problem": null,
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "quota": null,
+              "listedAt": null
+            }
+          ]
+        }
+      },
+      "note": "codex has listedAt now, and its rows came first. Cached rows of codex that no row confirmed are dropped."
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 143,
+        "method": "session.open",
+        "params": {
+          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "limit": 60
+        }
+      }
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 143,
+        "result": {
+          "mode": "snapshot",
+          "rev": 1,
+          "session": {
+            "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "agentId": "codex",
+            "title": "Fix flaky upload test",
+            "cwd": "/home/dev/app",
+            "createdAt": 1798189331000,
+            "updatedAt": 1798190172870,
+            "phase": "idle",
+            "phaseAt": 1798190172870,
+            "activeTurnId": null,
+            "activeTurnStartedAt": null,
+            "lastTurn": {
+              "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "state": "completed",
+              "endReason": "end_turn",
+              "endedAt": 1798190172870
+            },
+            "open": {
+              "approvals": 0,
+              "questions": 0
+            },
+            "queued": 0,
+            "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+            "unread": true,
+            "seenAt": 1798190040000,
+            "archived": false,
+            "origin": "bridge",
+            "lock": "none",
+            "elsewhereAt": null,
+            "listRev": 1,
+            "options": [
+              {
+                "id": "mode",
+                "label": "Mode",
+                "category": "mode",
+                "type": "select",
+                "value": "agent",
+                "choices": [
+                  {
+                    "value": "read-only",
+                    "label": "Read-only",
+                    "description": "Requires approval to edit files and access the internet.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "workspace-write",
+                    "label": "Workspace access",
+                    "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "agent",
+                    "label": "Auto review",
+                    "description": "Only ask for actions detected as potentially unsafe",
+                    "access": "auto"
+                  },
+                  {
+                    "value": "agent-full-access",
+                    "label": "Full access",
+                    "description": "Unrestricted access to the internet and any file on your computer",
+                    "access": "full"
+                  }
+                ]
+              },
+              {
+                "id": "model",
+                "label": "Model",
+                "category": "model",
+                "type": "select",
+                "value": "model-a",
+                "choices": [
+                  {
+                    "value": "model-a",
+                    "label": "Model A",
+                    "description": "Default model."
+                  },
+                  {
+                    "value": "model-b",
+                    "label": "Model B",
+                    "description": "Smaller and faster."
+                  }
+                ]
+              },
+              {
+                "id": "reasoning_effort",
+                "label": "Reasoning effort",
+                "category": "effort",
+                "type": "select",
+                "value": "medium",
+                "choices": [
+                  {
+                    "value": "low",
+                    "label": "Low",
+                    "description": "Fast responses with lighter reasoning"
+                  },
+                  {
+                    "value": "medium",
+                    "label": "Medium",
+                    "description": "Balances speed and reasoning depth for everyday tasks"
+                  },
+                  {
+                    "value": "high",
+                    "label": "High",
+                    "description": "Greater reasoning depth for complex problems"
+                  }
+                ]
+              },
+              {
+                "id": "fast-mode",
+                "label": "Speed",
+                "category": "other",
+                "type": "select",
+                "value": "off",
+                "choices": [
+                  {
+                    "value": "off",
+                    "label": "Standard",
+                    "description": "Default speed, normal usage"
+                  },
+                  {
+                    "value": "fast",
+                    "label": "Fast",
+                    "description": "1.5x speed, increased usage"
+                  }
+                ]
+              },
+              {
+                "id": "collaboration_mode",
+                "label": "Collaboration mode",
+                "category": "other",
+                "type": "select",
+                "value": "default",
+                "choices": [
+                  {
+                    "value": "default",
+                    "label": "Default"
+                  },
+                  {
+                    "value": "plan",
+                    "label": "Plan",
+                    "description": "Plan before making changes",
+                    "access": "plan"
+                  }
+                ]
+              }
+            ],
+            "commands": [
+              {
+                "name": "compact",
+                "description": "Summarise the conversation to free context."
+              },
+              {
+                "name": "review",
+                "description": "Review uncommitted changes."
+              },
+              {
+                "name": "plan",
+                "description": "Switch to plan mode.",
+                "hint": "what to plan"
+              }
+            ],
+            "queue": {
+              "held": null,
+              "items": []
+            },
+            "can": {
+              "send": true,
+              "steer": false,
+              "stop": false,
+              "queue": true,
+              "fork": true,
+              "rename": true,
+              "delete": true,
+              "images": true,
+              "release": false,
+              "setOptions": true
+            },
+            "usage": {
+              "used": 58210,
+              "size": 200000
+            },
+            "history": {
+              "state": "ready"
+            }
+          },
+          "turns": [
+            {
+              "id": "h_5d0c93ab17e4f2a6",
+              "origin": "elsewhere",
+              "state": "completed",
+              "startedAt": null,
+              "endedAt": null,
+              "endReason": "unknown",
+              "error": null,
+              "messageId": null,
+              "finalItemId": "msg_02c4aa",
+              "files": [],
+              "steps": 0,
+              "rev": 1
+            },
+            {
+              "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "origin": "user",
+              "state": "completed",
+              "startedAt": 1798190020002,
+              "endedAt": 1798190172870,
+              "endReason": "end_turn",
+              "error": null,
+              "messageId": "6f1d2c1e-0c7b-4e0e-9a51-0d0e6f1b2a33",
+              "finalItemId": "msg_0b7d1e",
+              "files": [
+                {
+                  "path": "src/upload.ts",
+                  "change": "modify",
+                  "added": 6,
+                  "removed": 2
+                }
+              ],
+              "steps": 2,
+              "rev": 1
+            }
+          ],
+          "items": [
+            {
+              "id": "h_5d0c93ab17e4f2a6:user",
+              "seq": 1,
+              "turnId": "h_5d0c93ab17e4f2a6",
+              "kind": "user",
+              "status": "done",
+              "createdAt": 1798189331000,
+              "title": "You",
+              "text": "Where is the upload retry configured?",
+              "textBytes": 37,
+              "truncated": false,
+              "rev": 1,
+              "user": {
+                "messageId": null,
+                "intent": "turn",
+                "origin": "elsewhere",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Where is the upload retry configured?"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "msg_02c4aa",
+              "seq": 2,
+              "turnId": "h_5d0c93ab17e4f2a6",
+              "kind": "assistant",
+              "status": "done",
+              "createdAt": null,
+              "title": "Codex",
+              "text": "In src/upload.ts, in the function retryUpload.",
+              "textBytes": 46,
+              "truncated": false,
+              "rev": 1
+            },
+            {
+              "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3:user",
+              "seq": 3,
+              "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "kind": "user",
+              "status": "done",
+              "createdAt": 1798190020002,
+              "title": "You",
+              "text": "Find out why the upload test is flaky and fix it.",
+              "textBytes": 49,
+              "truncated": false,
+              "rev": 1,
+              "user": {
+                "messageId": "6f1d2c1e-0c7b-4e0e-9a51-0d0e6f1b2a33",
+                "intent": "turn",
+                "origin": "client",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Find out why the upload test is flaky and fix it."
+                  }
+                ]
+              }
+            },
+            {
+              "id": "rs_41c07a",
+              "seq": 4,
+              "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "kind": "thought",
+              "status": "done",
+              "createdAt": 1798190021310,
+              "title": "Thinking",
+              "text": "The timer is module-level, so two tests share it.",
+              "textBytes": 49,
+              "truncated": false,
+              "rev": 1
+            },
+            {
+              "id": "exec-41c0e2aa",
+              "seq": 5,
+              "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "kind": "tool",
+              "status": "done",
+              "createdAt": 1798190046410,
+              "title": "npm test -- upload",
+              "text": "",
+              "textBytes": 0,
+              "truncated": false,
+              "rev": 1,
+              "tool": {
+                "kind": "execute",
+                "name": "exec_command",
+                "command": "npm test -- upload",
+                "cwd": "/home/dev/app",
+                "exitCode": 0,
+                "background": false,
+                "startedAt": 1798190046410,
+                "endedAt": 1798190059095,
+                "locations": [],
+                "output": {
+                  "bytes": 44,
+                  "tail": "> vitest run upload\n ✓ upload.spec.ts (3)\n",
+                  "truncated": false
+                }
+              }
+            },
+            {
+              "id": "patch-7e19b4c0",
+              "seq": 6,
+              "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "kind": "tool",
+              "status": "done",
+              "createdAt": 1798190102077,
+              "title": "Edit src/upload.ts",
+              "text": "",
+              "textBytes": 0,
+              "truncated": false,
+              "rev": 1,
+              "tool": {
+                "kind": "edit",
+                "name": "apply_patch",
+                "startedAt": 1798190102077,
+                "endedAt": 1798190102140,
+                "locations": [
+                  {
+                    "path": "/home/dev/app/src/upload.ts"
+                  }
+                ],
+                "files": [
+                  {
+                    "path": "src/upload.ts",
+                    "change": "modify",
+                    "added": 6,
+                    "removed": 2
+                  }
+                ]
+              }
+            },
+            {
+              "id": "msg_0b7d1e",
+              "seq": 7,
+              "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "kind": "assistant",
+              "status": "done",
+              "createdAt": 1798190170114,
+              "title": "Codex",
+              "text": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+              "textBytes": 90,
+              "truncated": false,
+              "rev": 1
+            }
+          ],
+          "requests": [],
+          "before": null
+        }
+      }
+    }
+  ]
+}

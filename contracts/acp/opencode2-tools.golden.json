@@ -15,8 +15,8 @@
 ],
 "shown": {"title":"Mock title","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
-{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":7,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaace731001EOe7pkwa2hl3wB","files":[]},
-{"id":"t2","origin":"user","state":"completed","startedAt":7,"endedAt":13,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaace908001qWW3p63Yg7mhFM","files":[]},
+{"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":7,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaace731001EOe7pkwa2hl3wB","files":[],"steps":0},
+{"id":"t2","origin":"user","state":"completed","startedAt":7,"endedAt":13,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaace908001qWW3p63Yg7mhFM","files":[],"steps":0},
 {"id":"t3","origin":"user","state":"completed","startedAt":13,"endedAt":21,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaaceb1a001HzLaMnXU5T4m4k","files":[],"steps":1},
 {"id":"t4","origin":"user","state":"completed","startedAt":21,"endedAt":29,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacf1aa001fZdZCNa3y1pysa","files":[],"steps":1},
 {"id":"t5","origin":"user","state":"completed","startedAt":29,"endedAt":37,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaacf353001zR3mUjoSy942iX","files":[],"steps":1},

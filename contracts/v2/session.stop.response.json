@@ -7,7 +7,8 @@
     "id": 20,
     "result": {
       "state": "stopping",
-      "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0"
+      "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+      "stopped": true
     }
   }
 }

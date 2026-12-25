@@ -7,7 +7,7 @@
 ],
 "shown": {"title":"","usage":null,"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t1","origin":"user","state":"running","startedAt":7,"endedAt":null,"endReason":null,"error":null,"messageId":null,"finalItemId":null,"files":[]}
+{"id":"t1","origin":"user","state":"running","startedAt":7,"endedAt":null,"endReason":null,"error":null,"messageId":null,"finalItemId":null,"files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":7,"title":"You","text":"mock:text","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text"}]}},

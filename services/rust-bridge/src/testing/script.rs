@@ -351,6 +351,7 @@ pub fn opened(whole: &Whole, requests: Vec<Request>, have: Option<Rev>, limit: u
                 .any(|item| item.turn_id.as_ref() == Some(&turn.id))
         });
     }
+    let oldest = items.first().map_or(0, |item| item.seq);
     Opened {
         mode: SyncMode::Snapshot,
         rev: whole.rev,
@@ -358,7 +359,7 @@ pub fn opened(whole: &Whole, requests: Vec<Request>, have: Option<Rev>, limit: u
         turns,
         items,
         requests,
-        before: (first > 0).then(|| format!("c_{first}")),
+        before: (oldest > 1).then(|| format!("c_{oldest}")),
     }
 }
 
@@ -405,8 +406,8 @@ fn apply(session: &mut Whole, events: &SessionEvents) {
             }
             SessionEvent::Item { item } => {
                 match session.items.iter_mut().find(|known| known.id == item.id) {
-                    Some(known) => *known = item.clone(),
-                    None => session.items.push(item.clone()),
+                    Some(known) => *known = item.as_ref().clone(),
+                    None => session.items.push(item.as_ref().clone()),
                 }
             }
             SessionEvent::Delta {

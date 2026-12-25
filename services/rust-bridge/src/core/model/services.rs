@@ -120,8 +120,8 @@ pub struct PushUnregisterResult {
 }
 
 words! { "camelCase";
-    /// Why a push is sent. `Approval` stands for plan reviews too.
-    PushKind { Approval, Question, Finished, Failed }
+    /// Why a push is sent. A device gets `PlanReview` with the events of `PushEvents::approval`.
+    PushKind { Approval, PlanReview, Question, Finished, Failed }
 }
 
 words! { "snake_case";
@@ -136,6 +136,9 @@ pub struct PushMessage {
     /// The device's token.
     pub to: String,
     pub title: String,
+    /// What happened. Apps on the older protocol get none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
     pub body: String,
     pub sound: String,
     pub priority: String,

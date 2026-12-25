@@ -1,0 +1,178 @@
+{
+  "name": "hello.starting.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 60,
+    "result": {
+      "protocol": 1,
+      "bridge": {
+        "id": "br_4f7c2a9e1b3d",
+        "instanceId": "in_01KDAR5T9W",
+        "version": "6.0.0",
+        "name": "dev-laptop",
+        "platform": "linux-x64",
+        "now": 1798220401250,
+        "root": "/home/dev",
+        "allowOutsideRoot": true
+      },
+      "limits": {
+        "frameBytes": 262144,
+        "requestBytes": 1048576,
+        "uploadBytes": 26214400,
+        "fileBytes": 67108864,
+        "pageItems": 100,
+        "inlineTextBytes": 65536,
+        "blockTextBytes": 4096,
+        "outputTailBytes": 8192,
+        "outputKeepBytes": 1048576,
+        "diffBytes": 196608,
+        "messageIdTtlMs": 86400000
+      },
+      "features": [
+        "git",
+        "terminal",
+        "voice",
+        "preview",
+        "push",
+        "update"
+      ],
+      "defaultAgentId": "codex",
+      "agents": [
+        {
+          "id": "codex",
+          "name": "Codex",
+          "iconKey": "codex",
+          "state": "checking",
+          "problem": null,
+          "version": null,
+          "adapterVersion": null,
+          "experimental": false,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": []
+          },
+          "can": {
+            "list": false,
+            "follow": false,
+            "steer": false,
+            "fork": false,
+            "delete": false,
+            "rename": false,
+            "images": false,
+            "questions": false,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "listedAt": null,
+          "quota": null
+        },
+        {
+          "id": "opencode",
+          "name": "OpenCode",
+          "iconKey": "opencode",
+          "state": "checking",
+          "problem": null,
+          "version": null,
+          "adapterVersion": null,
+          "experimental": false,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": []
+          },
+          "can": {
+            "list": false,
+            "follow": false,
+            "steer": false,
+            "fork": false,
+            "delete": false,
+            "rename": false,
+            "images": false,
+            "questions": false,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "listedAt": null,
+          "quota": null
+        },
+        {
+          "id": "claude",
+          "name": "Claude",
+          "iconKey": "claude",
+          "state": "checking",
+          "problem": null,
+          "version": null,
+          "adapterVersion": null,
+          "experimental": true,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": []
+          },
+          "can": {
+            "list": false,
+            "follow": false,
+            "steer": false,
+            "fork": false,
+            "delete": false,
+            "rename": false,
+            "images": false,
+            "questions": false,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "quota": null,
+          "listedAt": null
+        },
+        {
+          "id": "cursor",
+          "name": "Cursor",
+          "iconKey": "cursor",
+          "state": "checking",
+          "problem": null,
+          "version": null,
+          "adapterVersion": null,
+          "experimental": true,
+          "auth": {
+            "state": "unknown",
+            "account": null,
+            "methods": []
+          },
+          "can": {
+            "list": false,
+            "follow": false,
+            "steer": false,
+            "fork": false,
+            "delete": false,
+            "rename": false,
+            "images": false,
+            "questions": false,
+            "signOut": false
+          },
+          "defaults": {
+            "mode": null
+          },
+          "quota": null,
+          "listedAt": null
+        }
+      ],
+      "sessions": {
+        "mode": "snapshot",
+        "rev": 0,
+        "sessions": [],
+        "removed": [],
+        "nextCursor": null
+      },
+      "requests": []
+    }
+  }
+}

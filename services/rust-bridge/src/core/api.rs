@@ -20,7 +20,7 @@ use super::{
     hub::ItemContent,
     model::{
         AgentId, AgentOptions, AgentOptionsResult, AgentView, Answers, Delivery, HistoryPage, Item,
-        Lock, Ms, Opened, OptionCategory, OptionValue, Part, PartChunk, QueueView, Request,
+        Lock, Ms, Opened, OptionCategory, OptionValue, Part, PartChunk, QueueResult, Request,
         ResolveAction, Resolved, ResolvingClient, Rev, SeenResult, SendResult, SessionDetail,
         SessionId, SessionRow, SessionsChanged, SessionsPage, ShownBlock, StopResult,
         TrustFolderResult, Turn, Workspace,
@@ -135,8 +135,7 @@ pub trait SessionApi: Send + Sync {
     /// and the queue is held. Without a turn it ends the commands that run in the background.
     fn stop(&self) -> Reply<StopResult>;
 
-    /// The queue after the change.
-    fn queue(&self, change: QueueChange) -> Reply<QueueView>;
+    fn queue(&self, change: QueueChange) -> Reply<QueueResult>;
 
     /// The value that the agent reports after the change. The options follow as a change.
     fn set_option(&self, option_id: &str, value: OptionValue) -> Reply<OptionValue>;
@@ -298,6 +297,10 @@ pub struct Outgoing {
     pub force: bool,
     /// Applied before the message is given to the agent.
     pub options: Vec<OptionChange>,
+    /// For the shipped apps, which cannot send a refused message again: when another program holds
+    /// the session, the message waits at the head of the queue, and the queue is held with
+    /// `HeldReason::OpenElsewhere`.
+    pub keep: bool,
 }
 
 /// An option to set along with something else. The session compares it with its current options

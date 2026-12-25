@@ -10,9 +10,9 @@
 ],
 "shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t1","origin":"agent","state":"completed","startedAt":7,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]},
+{"id":"t1","origin":"agent","state":"completed","startedAt":7,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[],"steps":0},
 {"id":"t2","origin":"user","state":"completed","startedAt":12,"endedAt":20,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0009","files":[],"steps":1},
-{"id":"t3","origin":"user","state":"completed","startedAt":20,"endedAt":32,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000d","files":[]}
+{"id":"t3","origin":"user","state":"completed","startedAt":20,"endedAt":32,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000d","files":[],"steps":0}
 ],
 "items": [
 {"id":"msg_mock_0002","turnId":"t1","status":"done","createdAt":8,"title":"Codex","text":"pong","textBytes":4,"truncated":false,"kind":"assistant"},

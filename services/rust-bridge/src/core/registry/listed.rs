@@ -2,13 +2,13 @@
 
 use crate::{
     acp::profile::{AgentProfile, ListSkip},
+    clock,
     core::{
         model::{AgentId, Ms, SessionId},
         timeline,
     },
     id::made_at,
 };
-use chrono::DateTime;
 use serde_json::Value;
 
 /// Longer ids and folders are no use to anybody, and an app must get every row in a frame.
@@ -40,13 +40,13 @@ pub fn read(
     let own_id = text("sessionId").filter(|id| id.len() <= LONGEST)?;
     let cwd = text("cwd").filter(|cwd| cwd.len() <= LONGEST)?;
     let title = text("title").unwrap_or_default();
-    let updated_at = text("updatedAt").and_then(time);
+    let updated_at = text("updatedAt").and_then(clock::read);
     let id = SessionId(format!("{}:{own_id}", agent_id.0));
     let hidden = profile.list_skip.iter().any(|skip| match skip {
         ListSkip::IdContains(part) => own_id.contains(part),
         ListSkip::MetaKey(key) => row["_meta"].get(key).is_some(),
         ListSkip::UntouchedTitle(prefix) => {
-            let made = title.strip_prefix(prefix).and_then(time);
+            let made = title.strip_prefix(prefix).and_then(clock::read);
             let since = made.zip(updated_at).map(|(made, updated)| updated - made);
             since.is_some_and(|since| since.abs() <= UNTOUCHED_MS) && !has_turns(&id)
         }
@@ -58,11 +58,6 @@ pub fn read(
         created_at: made_at(profile.time_from_id, own_id, updated_at.unwrap_or(now)),
         updated_at,
     })
-}
-
-fn time(text: &str) -> Option<Ms> {
-    let time = DateTime::parse_from_rfc3339(text).ok()?;
-    Some(time.timestamp_millis())
 }
 
 #[cfg(test)]
@@ -100,7 +95,7 @@ mod tests {
         let read = |profile: &AgentProfile, name| {
             read(&agent(), profile, &recorded(name)[0], |_| false, NOW).unwrap()
         };
-        let time = |text| super::time(text);
+        let time = |text| clock::read(text);
         assert_eq!(
             read(profile("codex"), "codex-persist-2"),
             Listed {

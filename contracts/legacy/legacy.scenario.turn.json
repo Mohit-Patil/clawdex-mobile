@@ -23,13 +23,20 @@
             "cwd": "/home/dev/app",
             "approvalPolicy": "never",
             "sandboxPolicy": null,
-            "model": null,
-            "effort": null,
+            "model": "model-a",
+            "effort": "medium",
             "serviceTier": null,
             "summary": "auto",
             "personality": null,
             "outputSchema": null,
-            "collaborationMode": null
+            "collaborationMode": {
+              "mode": "default",
+              "settings": {
+                "model": "model-a",
+                "reasoning_effort": "medium",
+                "developer_instructions": null
+              }
+            }
           }
         }
       },
@@ -237,7 +244,7 @@
                 }
               }
             ],
-            "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -12,4 +12,8 @@\n export async function upload(file: File) {\n-  clearTimeout(retryTimer);\n-  retryTimer = setTimeout(retry, 500);\n+  const timer = setTimeout(() => retry(file), 500);\n+  try {\n+    return await send(file);\n+  } finally {\n+    clearTimeout(timer);\n+  }\n }\n"
+            "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -1,4 +1,8 @@\n export async function retryUpload(file: File) {\n-  const timer = sharedTimer;\n-  await send(file, timer);\n+  const timer = createTimer();\n+  try {\n+    await send(file, timer);\n+  } finally {\n+    timer.stop();\n+  }\n }\n"
           }
         }
       },
@@ -377,7 +384,11 @@
             "unstaged": 1,
             "untracked": 0
           },
-          "truncated": false
+          "truncated": false,
+          "detached": false,
+          "upstream": "origin/main",
+          "hasRemote": true,
+          "topLevel": "/home/dev/app"
         }
       },
       "note": "the turn changed files"
@@ -455,7 +466,7 @@
                         }
                       }
                     ],
-                    "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -12,4 +12,8 @@\n export async function upload(file: File) {\n-  clearTimeout(retryTimer);\n-  retryTimer = setTimeout(retry, 500);\n+  const timer = setTimeout(() => retry(file), 500);\n+  try {\n+    return await send(file);\n+  } finally {\n+    clearTimeout(timer);\n+  }\n }\n"
+                    "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -1,4 +1,8 @@\n export async function retryUpload(file: File) {\n-  const timer = sharedTimer;\n-  await send(file, timer);\n+  const timer = createTimer();\n+  try {\n+    await send(file, timer);\n+  } finally {\n+    timer.stop();\n+  }\n }\n"
                   },
                   {
                     "id": "msg_0b7d1e",

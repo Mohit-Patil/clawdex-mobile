@@ -9,9 +9,9 @@
 ],
 "shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]},
-{"id":"t2","origin":"user","state":"failed","startedAt":12,"endedAt":19,"endReason":"error","error":{"code":"agent_crashed","message":"The Codex app-server was killed by SIGKILL, which usually means it ran out of memory.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t3","origin":"user","state":"completed","startedAt":19,"endedAt":26,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0008","files":[]}
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":11,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[],"steps":0},
+{"id":"t2","origin":"user","state":"failed","startedAt":12,"endedAt":19,"endReason":"error","error":{"code":"agent_crashed","message":"The Codex app-server was killed by SIGKILL, which usually means it ran out of memory.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t3","origin":"user","state":"completed","startedAt":19,"endedAt":26,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0008","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:text before","textBytes":16,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text before"}]}},

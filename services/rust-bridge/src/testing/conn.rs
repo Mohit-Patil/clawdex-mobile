@@ -263,8 +263,13 @@ impl AgentConn for FakeConn {
         state.routes.insert(session.to_string(), Route::To(mailbox));
     }
 
-    fn unroute(&self, session: &str) {
+    fn unroute(&self, session: &str, mailbox: &mpsc::Sender<AgentMsg>) {
         let mut state = self.process.state();
+        if let Some(Route::To(known)) = state.routes.get(session) {
+            if !known.same_channel(mailbox) {
+                return;
+            }
+        }
         state.routes.insert(session.to_string(), Route::Gone);
     }
 }
@@ -297,7 +302,7 @@ enum Waiting {
 
 #[derive(Debug)]
 enum Route {
-    /// Nobody asked for this session yet.
+    /// An answer named this session, and nobody asked for it yet.
     Early(Vec<AgentMsg>),
     To(mpsc::Sender<AgentMsg>),
     Gone,
@@ -376,16 +381,26 @@ impl State {
                     result,
                 },
             ),
-            // An error means that the caller went away.
-            Waiting::Caller(tx) => drop(tx.send(result)),
+            Waiting::Caller(tx) => {
+                let named = result.as_ref().ok().and_then(|it| it["sessionId"].as_str());
+                if let Some(session) = named {
+                    let route = self.routes.entry(session.to_string());
+                    let route = route.or_insert(Route::Gone);
+                    if matches!(route, Route::Gone) {
+                        *route = Route::Early(Vec::new());
+                    }
+                }
+                // An error means that the caller went away.
+                let _ = tx.send(result);
+            }
         }
     }
 
+    /// Fails the test when a real agent's message would be lost.
     fn tell(&mut self, session: &str, message: AgentMsg) {
-        let route = self
-            .routes
-            .entry(session.to_string())
-            .or_insert(Route::Early(Vec::new()));
+        let Some(route) = self.routes.get_mut(session) else {
+            panic!("route {session} first: nobody would get {message:?}");
+        };
         match route {
             Route::Early(messages) => messages.push(message),
             Route::To(mailbox) => put(mailbox, message),
@@ -493,16 +508,21 @@ mod tests {
     #[tokio::test]
     async fn the_first_route_also_gets_what_came_before_it() {
         let agent = codex();
+        let new = async { agent.expect("session/new").await };
+        let made = agent.call("session/new", json!({}), LIMIT);
+        let answered = async { new.await.answer(json!({"sessionId": "s1"})) };
+        tokio::join!(made, answered).0.unwrap();
         agent.update("s1", json!(1));
 
-        let mut messages = routed(&agent, "s1");
+        let (mailbox, mut messages) = mpsc::channel(16);
+        agent.route("s1", mailbox.clone());
         agent.update("s1", json!(2));
-        agent.update("s2", json!("of another session"));
         assert_eq!(read(&mut messages), ["s1 update 1", "s1 update 2"]);
 
-        agent.unroute("s1");
+        agent.unroute("s1", &mailbox);
         agent.update("s1", json!(3));
         let mut messages = routed(&agent, "s1");
+        agent.unroute("s1", &mailbox);
         agent.update("s1", json!(4));
         assert_eq!(read(&mut messages), ["s1 update 4"]);
     }

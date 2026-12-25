@@ -7,21 +7,19 @@
     "method": "thread/resume",
     "params": {
       "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
-      "engine": "codex",
-      "model": null,
+      "history": null,
+      "path": null,
+      "model": "model-a",
       "modelProvider": null,
       "cwd": "/home/dev/app",
       "approvalPolicy": "never",
       "sandbox": "danger-full-access",
       "config": null,
       "baseInstructions": null,
-      "developerInstructions": null,
+      "developerInstructions": "When you need clarification, call request_user_input instead of asking only in plain text. Provide 2-3 concise options whenever possible and use isOther when free-form input is appropriate.",
       "personality": null,
-      "ephemeral": null,
       "experimentalRawEvents": true,
-      "persistExtendedHistory": true,
-      "history": null,
-      "path": null
+      "persistExtendedHistory": true
     }
   }
 }

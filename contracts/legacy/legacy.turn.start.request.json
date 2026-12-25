@@ -17,13 +17,20 @@
       "cwd": "/home/dev/app",
       "approvalPolicy": "never",
       "sandboxPolicy": null,
-      "model": null,
-      "effort": null,
+      "model": "model-a",
+      "effort": "medium",
       "serviceTier": null,
       "summary": "auto",
       "personality": null,
       "outputSchema": null,
-      "collaborationMode": null
+      "collaborationMode": {
+        "mode": "default",
+        "settings": {
+          "model": "model-a",
+          "reasoning_effort": "medium",
+          "developer_instructions": null
+        }
+      }
     }
   }
 }

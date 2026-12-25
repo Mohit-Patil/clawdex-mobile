@@ -7,7 +7,7 @@
     "id": 9023,
     "error": {
       "code": -32000,
-      "message": "This bridge only allows folders inside /home/dev.",
+      "message": "The bridge does not give access to /etc.",
       "data": {
         "code": "path_outside_root",
         "retryable": false,

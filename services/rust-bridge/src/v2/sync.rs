@@ -21,8 +21,8 @@ use crate::{
             SessionEvent, SessionEvents, SessionId, SessionsSync, SyncMode,
         },
         timeline::{
-            DIFF_BYTES, ENVELOPE_BYTES, FRAME_BYTES, INLINE_TEXT_BYTES, KEEP_BYTES,
-            OUTPUT_TAIL_BYTES, PAGE_ITEMS,
+            BLOCK_TEXT_BYTES, DIFF_BYTES, ENVELOPE_BYTES, FRAME_BYTES, INLINE_TEXT_BYTES,
+            KEEP_BYTES, OUTPUT_TAIL_BYTES, PAGE_ITEMS,
         },
     },
     services::{files::FILE_BYTES, front::Seat, uploads::UPLOAD_BYTES},
@@ -356,10 +356,18 @@ impl Sync {
                 frames.answer(id, opened);
             }
             Some(Why::Create(id, new)) => {
-                let created = result.map(|(opened, guard)| Created {
-                    session: follow.at(opened, guard).session,
-                    send: new.send,
-                    duplicate: new.duplicate,
+                let created = result.map(|(opened, guard)| {
+                    let opened = follow.at(opened, guard);
+                    Created {
+                        rev: opened.rev,
+                        session: opened.session,
+                        turns: opened.turns,
+                        items: opened.items,
+                        requests: opened.requests,
+                        before: opened.before,
+                        send: new.send,
+                        duplicate: new.duplicate,
+                    }
                 });
                 frames.answer(id, created);
             }
@@ -495,7 +503,9 @@ fn difference(opened: Opened) -> Vec<SessionEvent> {
     let turns = opened.turns.into_iter();
     let turns = turns.map(|turn| SessionEvent::Turn { turn });
     let items = opened.items.into_iter();
-    let items = items.map(|item| SessionEvent::Item { item });
+    let items = items.map(|item| SessionEvent::Item {
+        item: Box::new(item),
+    });
     let detail = SessionEvent::Session {
         session: Box::new(opened.session),
     };
@@ -510,6 +520,7 @@ fn limits() -> Limits {
         file_bytes: FILE_BYTES,
         page_items: PAGE_ITEMS as u64,
         inline_text_bytes: INLINE_TEXT_BYTES as u64,
+        block_text_bytes: BLOCK_TEXT_BYTES as u64,
         output_tail_bytes: OUTPUT_TAIL_BYTES as u64,
         output_keep_bytes: KEEP_BYTES as u64,
         diff_bytes: DIFF_BYTES as u64,

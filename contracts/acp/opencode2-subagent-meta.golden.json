@@ -10,7 +10,7 @@
 "shown": {"title":"","usage":{"used":1234,"size":200000,"cost":0,"currency":"USD"},"options":{"model":"mock/mock-model","effort":"default","mode":"build"},"commands":["init","review","goal","automation","compact","opencode","report","browser"]},
 "turns": [
 {"id":"t1","origin":"user","state":"completed","startedAt":3,"endedAt":16,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaab33e4001kDidAWA6Y5XR6u","files":[],"steps":1},
-{"id":"t2","origin":"agent","state":"completed","startedAt":22,"endedAt":23,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaab354d001NzMDUgPUYLifaL","files":[]}
+{"id":"t2","origin":"agent","state":"completed","startedAt":22,"endedAt":23,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_2aaab354d001NzMDUgPUYLifaL","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":3,"title":"You","text":"mock:subagent","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:subagent"}]}},

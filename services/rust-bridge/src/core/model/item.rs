@@ -1,7 +1,7 @@
 //! Items of the timeline, the content of messages and `item.read` (docs/bridge-protocol.md,
 //! sections 6.5, 6.8 and 8.6).
 
-use super::{is_none_yet, Ms, Request, Rev, SessionId};
+use super::{Ms, Request, Rev, SessionId};
 use serde::{Deserialize, Deserializer, Serialize};
 
 words! { "camelCase";
@@ -41,7 +41,6 @@ pub struct Item {
     pub id: String,
     /// Its place in the timeline: a new item has a higher one than all others, and it never
     /// changes. 0 while the item is in no timeline.
-    #[serde(default, skip_serializing_if = "is_none_yet")]
     pub seq: u64,
     pub turn_id: Option<String>,
     pub status: ItemStatus,

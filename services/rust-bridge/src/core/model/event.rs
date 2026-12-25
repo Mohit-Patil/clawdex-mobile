@@ -40,7 +40,7 @@ pub enum SessionEvent {
         turn: Turn,
     },
     Item {
-        item: Item,
+        item: Box<Item>,
     },
     Delta {
         item_id: String,

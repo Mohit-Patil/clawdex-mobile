@@ -7,7 +7,7 @@
     "id": 9024,
     "error": {
       "code": -32000,
-      "message": "No such file: /home/dev/app/missing.png",
+      "message": "The file /home/dev/app/missing.png does not exist.",
       "data": {
         "code": "path_not_found",
         "retryable": false,

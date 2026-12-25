@@ -25,7 +25,7 @@
           }
         }
       },
-      "note": "The bridge was restarted while the phone was away."
+      "note": "The bridge was restarted while the phone was away. The outbox holds a send whose response never came."
     },
     {
       "direction": "bridge",
@@ -52,6 +52,7 @@
             "fileBytes": 67108864,
             "pageItems": 100,
             "inlineTextBytes": 65536,
+            "blockTextBytes": 4096,
             "outputTailBytes": 8192,
             "outputKeepBytes": 1048576,
             "diffBytes": 196608,
@@ -116,7 +117,7 @@
                   "label": "5h limit",
                   "usedPercent": 42,
                   "window": "PT5H",
-                  "resetsAt": 1798203600000
+                  "resetsAt": 1798225200000
                 },
                 {
                   "id": "secondary",
@@ -202,6 +203,46 @@
               "defaults": {
                 "mode": null
               },
+              "listedAt": null,
+              "quota": null
+            },
+            {
+              "id": "cursor",
+              "name": "Cursor",
+              "iconKey": "cursor",
+              "state": "notInstalled",
+              "problem": {
+                "code": "agent_not_installed",
+                "message": "Cursor is not installed on this computer.",
+                "action": {
+                  "kind": "command",
+                  "label": "Install Cursor",
+                  "command": "curl https://cursor.com/install -fsS | bash"
+                }
+              },
+              "version": null,
+              "adapterVersion": null,
+              "experimental": true,
+              "auth": {
+                "state": "unknown",
+                "account": null,
+                "methods": []
+              },
+              "can": {
+                "list": false,
+                "follow": false,
+                "steer": false,
+                "fork": false,
+                "delete": false,
+                "rename": false,
+                "images": false,
+                "questions": false,
+                "signOut": false
+              },
+              "defaults": {
+                "mode": null
+              },
+              "listedAt": null,
               "quota": null
             }
           ],
@@ -219,6 +260,7 @@
                 "phase": "needsApproval",
                 "phaseAt": 1798217920511,
                 "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+                "activeTurnStartedAt": 1798217882040,
                 "lastTurn": null,
                 "open": {
                   "approvals": 1,
@@ -240,15 +282,17 @@
                 "title": "Fix flaky upload test",
                 "cwd": "/home/dev/app",
                 "createdAt": 1798189331000,
-                "updatedAt": 1798190172870,
-                "phase": "idle",
-                "phaseAt": 1798190172870,
+                "updatedAt": 1798191600000,
+                "phase": "failed",
+                "phaseAt": 1798191600000,
                 "activeTurnId": null,
+                "activeTurnStartedAt": null,
                 "lastTurn": {
-                  "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
-                  "state": "completed",
-                  "endReason": "end_turn",
-                  "endedAt": 1798190172870
+                  "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                  "state": "failed",
+                  "endReason": "bridge_restarted",
+                  "endedAt": 1798191600000,
+                  "errorCode": "bridge_restarted"
                 },
                 "open": {
                   "approvals": 0,
@@ -257,7 +301,7 @@
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": true,
-                "seenAt": 1798190040000,
+                "seenAt": 1798190400012,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "none",
@@ -274,6 +318,7 @@
                 "phase": "idle",
                 "phaseAt": 1798188249000,
                 "activeTurnId": null,
+                "activeTurnStartedAt": null,
                 "lastTurn": null,
                 "open": {
                   "approvals": 0,
@@ -333,7 +378,7 @@
           ]
         }
       },
-      "note": "instanceId differs: the client drops every stored rev and replaces its list with this snapshot."
+      "note": "instanceId differs: the client drops every stored rev and cursor. codex and opencode have listedAt, so their rows replace the cached ones."
     },
     {
       "direction": "client",
@@ -364,15 +409,17 @@
             "title": "Fix flaky upload test",
             "cwd": "/home/dev/app",
             "createdAt": 1798189331000,
-            "updatedAt": 1798190172870,
+            "updatedAt": 1798191600000,
             "phase": "failed",
             "phaseAt": 1798191600000,
             "activeTurnId": null,
+            "activeTurnStartedAt": null,
             "lastTurn": {
               "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
               "state": "failed",
               "endReason": "bridge_restarted",
-              "endedAt": 1798191600000
+              "endedAt": 1798191600000,
+              "errorCode": "bridge_restarted"
             },
             "open": {
               "approvals": 0,
@@ -381,12 +428,12 @@
             "queued": 0,
             "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
             "unread": true,
-            "seenAt": 1798190040000,
+            "seenAt": 1798190400012,
             "archived": false,
             "origin": "bridge",
             "lock": "none",
             "elsewhereAt": null,
-            "listRev": 3,
+            "listRev": 1844,
             "options": [
               {
                 "id": "mode",
@@ -544,6 +591,20 @@
           },
           "turns": [
             {
+              "id": "h_5d0c93ab17e4f2a6",
+              "origin": "elsewhere",
+              "state": "completed",
+              "startedAt": null,
+              "endedAt": null,
+              "endReason": "unknown",
+              "error": null,
+              "messageId": null,
+              "finalItemId": "msg_02c4aa",
+              "files": [],
+              "steps": 0,
+              "rev": 1
+            },
+            {
               "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
               "origin": "user",
               "state": "completed",
@@ -561,6 +622,7 @@
                   "removed": 2
                 }
               ],
+              "steps": 2,
               "rev": 1
             },
             {
@@ -578,12 +640,51 @@
               "messageId": "0c9d1f6a-7e2b-4b8f-9a3c-1d2e3f4a5b6c",
               "finalItemId": null,
               "files": [],
+              "steps": 0,
               "rev": 3
             }
           ],
           "items": [
             {
+              "id": "h_5d0c93ab17e4f2a6:user",
+              "seq": 1,
+              "turnId": "h_5d0c93ab17e4f2a6",
+              "kind": "user",
+              "status": "done",
+              "createdAt": 1798189331000,
+              "title": "You",
+              "text": "Where is the upload retry configured?",
+              "textBytes": 37,
+              "truncated": false,
+              "rev": 1,
+              "user": {
+                "messageId": null,
+                "intent": "turn",
+                "origin": "elsewhere",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Where is the upload retry configured?"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "msg_02c4aa",
+              "seq": 2,
+              "turnId": "h_5d0c93ab17e4f2a6",
+              "kind": "assistant",
+              "status": "done",
+              "createdAt": null,
+              "title": "Codex",
+              "text": "In src/upload.ts, in the function retryUpload.",
+              "textBytes": 46,
+              "truncated": false,
+              "rev": 1
+            },
+            {
               "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3:user",
+              "seq": 3,
               "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
               "kind": "user",
               "status": "done",
@@ -607,6 +708,7 @@
             },
             {
               "id": "rs_41c07a",
+              "seq": 4,
               "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
               "kind": "thought",
               "status": "done",
@@ -619,6 +721,7 @@
             },
             {
               "id": "exec-41c0e2aa",
+              "seq": 5,
               "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
               "kind": "tool",
               "status": "done",
@@ -647,6 +750,7 @@
             },
             {
               "id": "patch-7e19b4c0",
+              "seq": 6,
               "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
               "kind": "tool",
               "status": "done",
@@ -678,6 +782,7 @@
             },
             {
               "id": "msg_0b7d1e",
+              "seq": 7,
               "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
               "kind": "assistant",
               "status": "done",
@@ -690,6 +795,7 @@
             },
             {
               "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:user",
+              "seq": 8,
               "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
               "kind": "user",
               "status": "done",
@@ -712,10 +818,11 @@
               }
             }
           ],
+          "requests": [],
           "before": null
         }
       },
-      "note": "Content comes back from the agent. Turn ids, times and endings come from the bridge's turn ledger."
+      "note": "Content comes back from the agent. Turn ids, times and endings come from the bridge's turn ledger. The outbox message is settled: a turn carries its messageId."
     }
   ]
 }

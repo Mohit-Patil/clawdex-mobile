@@ -12,7 +12,8 @@
       "body": [
         {
           "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
-          "title": "Codex needs approval",
+          "title": "app · dev-laptop",
+          "subtitle": "Approve a command",
           "body": "touch approved.txt && echo approved",
           "sound": "default",
           "priority": "high",

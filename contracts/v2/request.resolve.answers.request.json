@@ -9,7 +9,8 @@
     "params": {
       "requestId": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
       "answers": {
-        "question_0": "Staging"
+        "question_0": "Staging",
+        "question_1": "Deploy after the tests pass."
       }
     }
   }

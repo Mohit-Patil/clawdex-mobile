@@ -12,7 +12,7 @@
       "turnId": "t_01KDA7Q9Z8Y7X6W5V4U3T2S1R0",
       "itemId": "call_e41f",
       "requestedAt": "2026-12-25T09:26:40.000Z",
-      "reason": null,
+      "reason": "Edit src/config.ts",
       "command": "Edit src/config.ts",
       "cwd": "/home/dev/app",
       "grantRoot": null,

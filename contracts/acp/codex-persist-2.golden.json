@@ -12,10 +12,10 @@
 "shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"],"elsewhere":false},
 "turns": [
 {"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":28,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000i","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":2},
-{"id":"t2","origin":"user","state":"completed","startedAt":28,"endedAt":33,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000k","files":[]},
+{"id":"t2","origin":"user","state":"completed","startedAt":28,"endedAt":33,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000k","files":[],"steps":0},
 {"id":"t3","origin":"user","state":"completed","startedAt":33,"endedAt":42,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000p","files":[],"steps":1},
 {"id":"t4","origin":"user","state":"completed","startedAt":42,"endedAt":53,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000u","files":[],"steps":1},
-{"id":"t5","origin":"user","state":"completed","startedAt":79,"endedAt":85,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[]}
+{"id":"t5","origin":"user","state":"completed","startedAt":79,"endedAt":85,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0002","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:multi","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:multi"}]}},
@@ -53,7 +53,7 @@
 ],
 "shown": {"title":"A new title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t2","origin":"user","state":"completed","startedAt":89,"endedAt":94,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0004","files":[]}
+{"id":"t2","origin":"user","state":"completed","startedAt":89,"endedAt":94,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0004","files":[],"steps":0}
 ],
 "items": [
 {"id":"t2:user","turnId":"t2","status":"done","createdAt":89,"title":"You","text":"mock:text after resume","textBytes":22,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text after resume"}]}},
@@ -67,7 +67,7 @@
 ],
 "shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"agent-full-access","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t1","origin":"user","state":"completed","startedAt":96,"endedAt":101,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0006","files":[]}
+{"id":"t1","origin":"user","state":"completed","startedAt":96,"endedAt":101,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0006","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":96,"title":"You","text":"mock:text in fork","textBytes":17,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:text in fork"}]}},

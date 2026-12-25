@@ -37,6 +37,7 @@
               "type": "item",
               "item": {
                 "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:steer:1",
+                "seq": 12,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "user",
                 "status": "done",
@@ -123,6 +124,7 @@
                 "phase": "working",
                 "phaseAt": 1798217930000,
                 "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+                "activeTurnStartedAt": 1798217882040,
                 "lastTurn": null,
                 "open": {
                   "approvals": 0,
@@ -131,7 +133,7 @@
                 "queued": 1,
                 "preview": "I will run the tests first.",
                 "unread": false,
-                "seenAt": 1798217925000,
+                "seenAt": 1798217942000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -182,7 +184,7 @@
                   "stop": true,
                   "queue": true,
                   "fork": true,
-                  "rename": false,
+                  "rename": true,
                   "delete": true,
                   "images": true,
                   "release": true,

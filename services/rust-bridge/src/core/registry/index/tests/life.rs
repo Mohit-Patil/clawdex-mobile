@@ -7,25 +7,13 @@ use crate::{
 };
 use std::path::Path;
 
-/// Their rows leave out a preview or something that the person did. The next set has them right.
-const WRONG: [&str; 5] = [
-    "scenario.approval",
-    "scenario.cancel",
-    "scenario.crash",
-    "scenario.question",
-    "scenario.queue",
-];
-
 /// The names of the scenarios.
 fn scenarios() -> Vec<String> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/v2");
     let files = fs::read_dir(folder).unwrap();
     let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
     let names = names.filter_map(|name| Some(name.strip_suffix(".json")?.to_string()));
-    let names = names.filter(|name| name.starts_with("scenario."));
-    names
-        .filter(|name| !WRONG.contains(&name.as_str()))
-        .collect()
+    names.filter(|name| name.starts_with("scenario.")).collect()
 }
 
 /// A session with the turn and the answer that its row tells of.
@@ -51,7 +39,7 @@ fn load(index: &Index, example: &SessionRow) -> Timeline {
 fn write(timeline: &mut Timeline, event: SessionEvent) {
     match event {
         SessionEvent::Turn { turn } => timeline.put_turn(turn),
-        SessionEvent::Item { item } => timeline.put_item(item),
+        SessionEvent::Item { item } => timeline.put_item(*item),
         SessionEvent::Delta {
             item_id,
             field: DeltaField::Text,
@@ -83,8 +71,11 @@ fn begin(index: &Index, timeline: &mut Timeline, step: &[SessionEvent]) {
         }
         SessionEvent::Session { session } => {
             let row = &session.row;
-            let started_at = row.active_turn_started_at.or(Some(row.phase_at));
-            Some((row.active_turn_id.as_ref()?, started_at, false))
+            Some((
+                row.active_turn_id.as_ref()?,
+                row.active_turn_started_at,
+                false,
+            ))
         }
         _ => None,
     });
@@ -118,12 +109,6 @@ fn a_row_follows_from_the_events_of_its_session_as_in_the_examples() {
                 let expected = SessionRow {
                     created_at: None,
                     list_rev: row.list_rev,
-                    // The next set of examples has it.
-                    active_turn_started_at: example
-                        .active_turn_started_at
-                        .or(row.active_turn_started_at),
-                    // A request that opened deserves attention: section 6.2 says so.
-                    unread: example.unread || example.open.approvals + example.open.questions > 0,
                     ..example
                 };
                 assert_eq!(row, expected, "{scenario}");

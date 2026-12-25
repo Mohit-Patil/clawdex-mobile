@@ -11,7 +11,7 @@
       "data": {
         "code": "cwd_invalid",
         "retryable": false,
-        "path": "/home/dev/gone"
+        "cwd": "/home/dev/gone"
       }
     }
   }

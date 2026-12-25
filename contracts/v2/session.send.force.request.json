@@ -1,0 +1,22 @@
+{
+  "name": "session.send.force.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 64,
+    "method": "session.send",
+    "params": {
+      "sessionId": "opencode:ses_d5540c21a7f3QmT8Ks19LpXeRb",
+      "messageId": "b41c7d02-9e3a-4f6b-8c5d-2a1b0c9d8e7f",
+      "content": [
+        {
+          "type": "text",
+          "text": "Go on with the uploader."
+        }
+      ],
+      "delivery": "auto",
+      "force": true
+    }
+  }
+}

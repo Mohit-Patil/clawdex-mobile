@@ -8,8 +8,8 @@
     "method": "sessions.list",
     "params": {
       "cursor": null,
-      "limit": 50,
-      "query": "upload",
+      "limit": 2,
+      "query": null,
       "agentId": null,
       "cwd": null,
       "archived": false

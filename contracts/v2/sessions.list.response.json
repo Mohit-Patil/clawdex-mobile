@@ -18,6 +18,7 @@
           "phase": "needsApproval",
           "phaseAt": 1798217920511,
           "activeTurnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+          "activeTurnStartedAt": 1798217882040,
           "lastTurn": null,
           "open": {
             "approvals": 1,
@@ -43,6 +44,7 @@
           "phase": "idle",
           "phaseAt": 1798190172870,
           "activeTurnId": null,
+          "activeTurnStartedAt": null,
           "lastTurn": {
             "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
             "state": "completed",
@@ -64,7 +66,7 @@
           "listRev": 1844
         }
       ],
-      "nextCursor": null
+      "nextCursor": "lc_7QmX2a"
     }
   }
 }

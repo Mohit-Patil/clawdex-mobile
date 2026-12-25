@@ -1,0 +1,266 @@
+{
+  "name": "session.event.plan.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "session.event",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "prev": 2310,
+      "rev": 2311,
+      "events": [
+        {
+          "type": "item",
+          "item": {
+            "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:plan:01a2aaa0-4326-7b43-83d2-c2c290ee2148",
+            "seq": 14,
+            "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+            "kind": "plan",
+            "status": "pending",
+            "createdAt": 1798191129300,
+            "title": "Plan",
+            "text": "# Greeting plan\n\n1. Read src/greet.txt\n2. Change the greeting\n",
+            "textBytes": 62,
+            "truncated": false,
+            "rev": 2311,
+            "plan": {
+              "markdown": "# Greeting plan\n\n1. Read src/greet.txt\n2. Change the greeting\n"
+            }
+          }
+        },
+        {
+          "type": "item",
+          "item": {
+            "id": "r_01KDA7RK3M6P9S2V5Y8B1D4G7J",
+            "seq": 15,
+            "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+            "kind": "request",
+            "status": "pending",
+            "createdAt": 1798191130000,
+            "title": "Plan review",
+            "text": "Implement this plan?",
+            "textBytes": 20,
+            "truncated": false,
+            "rev": 2311,
+            "request": {
+              "id": "r_01KDA7RK3M6P9S2V5Y8B1D4G7J",
+              "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+              "agentId": "codex",
+              "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+              "aboutItemId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:plan:01a2aaa0-4326-7b43-83d2-c2c290ee2148",
+              "kind": "planReview",
+              "state": "open",
+              "title": "Implement this plan?",
+              "detail": {},
+              "options": [
+                {
+                  "optionId": "implement_plan",
+                  "name": "Yes, implement this plan",
+                  "kind": "allow_once"
+                },
+                {
+                  "optionId": "revise_plan",
+                  "name": "No, and tell Codex what to do differently",
+                  "kind": "reject_once",
+                  "endsTurn": true
+                }
+              ],
+              "createdAt": 1798191130000,
+              "resolvedAt": null,
+              "resolution": null
+            }
+          }
+        },
+        {
+          "type": "session",
+          "session": {
+            "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "agentId": "codex",
+            "title": "Fix flaky upload test",
+            "cwd": "/home/dev/app",
+            "createdAt": 1798189331000,
+            "updatedAt": 1798191130000,
+            "phase": "needsApproval",
+            "phaseAt": 1798191130000,
+            "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+            "activeTurnStartedAt": 1798191060000,
+            "lastTurn": {
+              "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+              "state": "completed",
+              "endReason": "end_turn",
+              "endedAt": 1798190172870
+            },
+            "open": {
+              "approvals": 1,
+              "questions": 0
+            },
+            "queued": 0,
+            "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+            "unread": true,
+            "seenAt": 1798191060000,
+            "archived": false,
+            "origin": "bridge",
+            "lock": "here",
+            "elsewhereAt": null,
+            "listRev": 1862,
+            "options": [
+              {
+                "id": "mode",
+                "label": "Mode",
+                "category": "mode",
+                "type": "select",
+                "value": "agent",
+                "choices": [
+                  {
+                    "value": "read-only",
+                    "label": "Read-only",
+                    "description": "Requires approval to edit files and access the internet.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "workspace-write",
+                    "label": "Workspace access",
+                    "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "agent",
+                    "label": "Auto review",
+                    "description": "Only ask for actions detected as potentially unsafe",
+                    "access": "auto"
+                  },
+                  {
+                    "value": "agent-full-access",
+                    "label": "Full access",
+                    "description": "Unrestricted access to the internet and any file on your computer",
+                    "access": "full"
+                  }
+                ]
+              },
+              {
+                "id": "model",
+                "label": "Model",
+                "category": "model",
+                "type": "select",
+                "value": "model-a",
+                "choices": [
+                  {
+                    "value": "model-a",
+                    "label": "Model A",
+                    "description": "Default model."
+                  },
+                  {
+                    "value": "model-b",
+                    "label": "Model B",
+                    "description": "Smaller and faster."
+                  }
+                ]
+              },
+              {
+                "id": "reasoning_effort",
+                "label": "Reasoning effort",
+                "category": "effort",
+                "type": "select",
+                "value": "medium",
+                "choices": [
+                  {
+                    "value": "low",
+                    "label": "Low",
+                    "description": "Fast responses with lighter reasoning"
+                  },
+                  {
+                    "value": "medium",
+                    "label": "Medium",
+                    "description": "Balances speed and reasoning depth for everyday tasks"
+                  },
+                  {
+                    "value": "high",
+                    "label": "High",
+                    "description": "Greater reasoning depth for complex problems"
+                  }
+                ]
+              },
+              {
+                "id": "fast-mode",
+                "label": "Speed",
+                "category": "other",
+                "type": "select",
+                "value": "off",
+                "choices": [
+                  {
+                    "value": "off",
+                    "label": "Standard",
+                    "description": "Default speed, normal usage"
+                  },
+                  {
+                    "value": "fast",
+                    "label": "Fast",
+                    "description": "1.5x speed, increased usage"
+                  }
+                ]
+              },
+              {
+                "id": "collaboration_mode",
+                "label": "Collaboration mode",
+                "category": "other",
+                "type": "select",
+                "value": "plan",
+                "choices": [
+                  {
+                    "value": "default",
+                    "label": "Default"
+                  },
+                  {
+                    "value": "plan",
+                    "label": "Plan",
+                    "description": "Plan before making changes",
+                    "access": "plan"
+                  }
+                ]
+              }
+            ],
+            "commands": [
+              {
+                "name": "compact",
+                "description": "Summarise the conversation to free context."
+              },
+              {
+                "name": "review",
+                "description": "Review uncommitted changes."
+              },
+              {
+                "name": "plan",
+                "description": "Switch to plan mode.",
+                "hint": "what to plan"
+              }
+            ],
+            "queue": {
+              "held": null,
+              "items": []
+            },
+            "can": {
+              "send": true,
+              "steer": true,
+              "stop": true,
+              "queue": true,
+              "fork": true,
+              "rename": true,
+              "delete": true,
+              "images": true,
+              "release": true,
+              "setOptions": true
+            },
+            "usage": {
+              "used": 58210,
+              "size": 200000
+            },
+            "history": {
+              "state": "ready"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

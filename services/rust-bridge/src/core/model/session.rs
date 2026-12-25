@@ -2,8 +2,7 @@
 //! 6.7, 6.9, 8.3 and 8.4).
 
 use super::{
-    is_none_yet, AgentId, ContentBlock, ErrorCode, FileChange, Item, Ms, Request, Rev, SessionId,
-    ShownBlock,
+    AgentId, ContentBlock, ErrorCode, FileChange, Item, Ms, Request, Rev, SessionId, ShownBlock,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -41,15 +40,15 @@ words! { "camelCase";
     SyncMode { Snapshot, Delta }
 
     /// What became of a message: it started a turn, waits, or joined the running turn.
-    Disposition { Started, Queued, Steered }
+    Disposition { Started, Queued, Steered, Removed }
 
     /// `Idle`: nothing was running.
     StopState { Stopping, Idle }
 }
 
 words! { "snake_case";
-    /// Why a queue is paused.
-    HeldReason { Stopped, Failed, Declined, AgentExited }
+    /// Why a queue is paused. `OpenElsewhere`: another program holds the agent's session.
+    HeldReason { Stopped, Failed, Declined, AgentExited, OpenElsewhere }
 
     /// Why a turn ended. `Declined`: the person rejected a request and the agent ended the turn.
     /// `Unknown`: history from elsewhere.
@@ -75,7 +74,6 @@ pub struct SessionRow {
     pub phase_at: Ms,
     pub active_turn_id: Option<String>,
     /// Unlike `phase_at` it stays while a request opens and ends.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub active_turn_started_at: Option<Ms>,
     pub last_turn: Option<LastTurn>,
     pub open: OpenRequests,
@@ -272,7 +270,6 @@ pub struct Turn {
     pub files: Vec<FileChange>,
     /// Tool items of the turn that no sub-agent made. It is exact when the turn has ended: a new
     /// step alone does not send a running turn again.
-    #[serde(default, skip_serializing_if = "is_none_yet")]
     pub steps: u64,
     /// Value of the session's counter at the turn's last change.
     pub rev: Rev,
@@ -342,11 +339,25 @@ pub struct FirstMessage {
     pub content: Vec<ContentBlock>,
 }
 
-/// Result of `session.create` and `session.fork`.
+/// Result of `session.fork`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Forked {
+    pub session: SessionDetail,
+    /// The create id was seen before.
+    pub duplicate: bool,
+}
+
+/// Result of `session.create`: the state at `rev`, as in a snapshot of `Opened`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Created {
+    pub rev: Rev,
     pub session: SessionDetail,
+    pub turns: Vec<Turn>,
+    pub items: Vec<Item>,
+    pub requests: Vec<Request>,
+    pub before: Option<String>,
     /// What became of the first message, when there was one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send: Option<SendResult>,
@@ -385,7 +396,6 @@ pub struct Opened {
     /// In timeline order. Those of a snapshot are the newest ones, without a hole.
     pub items: Vec<Item>,
     /// All open requests of the session, the oldest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<Request>,
     /// Where older items start. `null` when there are none, and in a delta.
     pub before: Option<String>,
@@ -550,6 +560,8 @@ pub struct SendResult {
 pub struct StopResult {
     pub state: StopState,
     pub turn_id: Option<String>,
+    /// This call stopped something or is stopping it.
+    pub stopped: bool,
 }
 
 /// Params of `queue.update`.
@@ -576,9 +588,12 @@ pub enum QueueOp {
     Clear,
 }
 
-/// Result of `queue.update`.
+/// Result of `queue.update`: the queue after the change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct QueueUpdateResult {
+pub struct QueueResult {
     pub queue: QueueView,
+    /// Only for `QueueOp::Remove`: whether this call took the item out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<bool>,
 }

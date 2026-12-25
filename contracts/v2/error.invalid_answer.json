@@ -7,7 +7,7 @@
     "id": 9020,
     "error": {
       "code": -32000,
-      "message": "Answer the required question first.",
+      "message": "Pick one of the listed answers for \"Which environment?\", or type your own.",
       "data": {
         "code": "invalid_answer",
         "retryable": false,

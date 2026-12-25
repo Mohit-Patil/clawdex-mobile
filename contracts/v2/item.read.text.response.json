@@ -1,0 +1,16 @@
+{
+  "name": "item.read.text.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 70,
+    "result": {
+      "part": "text",
+      "text": "The second cause is in the retry loop. It reads the shared timer after the first await, so a slow upload sees the value another test wrote. Moving the timer into the request removes the shared state, and the loop no longer needs the guard.",
+      "offset": 65536,
+      "nextOffset": 65775,
+      "bytes": 150000
+    }
+  }
+}

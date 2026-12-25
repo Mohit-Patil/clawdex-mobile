@@ -16,6 +16,7 @@
         "phase": "working",
         "phaseAt": 1798218480120,
         "activeTurnId": "t_01KDA7V7M0Q3T6W9Y2B5D8F1H4",
+        "activeTurnStartedAt": 1798218480120,
         "lastTurn": null,
         "open": {
           "approvals": 0,
@@ -182,6 +183,51 @@
           "state": "ready"
         }
       },
+      "rev": 2,
+      "turns": [
+        {
+          "id": "t_01KDA7V7M0Q3T6W9Y2B5D8F1H4",
+          "origin": "user",
+          "state": "starting",
+          "startedAt": 1798218480120,
+          "endedAt": null,
+          "endReason": null,
+          "error": null,
+          "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
+          "finalItemId": null,
+          "files": [],
+          "steps": 0,
+          "rev": 2
+        }
+      ],
+      "items": [
+        {
+          "id": "t_01KDA7V7M0Q3T6W9Y2B5D8F1H4:user",
+          "seq": 1,
+          "turnId": "t_01KDA7V7M0Q3T6W9Y2B5D8F1H4",
+          "kind": "user",
+          "status": "done",
+          "createdAt": 1798218480120,
+          "title": "You",
+          "text": "Find out why the upload test is flaky and fix it.",
+          "textBytes": 49,
+          "truncated": false,
+          "rev": 2,
+          "user": {
+            "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
+            "intent": "turn",
+            "origin": "client",
+            "content": [
+              {
+                "type": "text",
+                "text": "Find out why the upload test is flaky and fix it."
+              }
+            ]
+          }
+        }
+      ],
+      "requests": [],
+      "before": null,
       "send": {
         "disposition": "started",
         "turnId": "t_01KDA7V7M0Q3T6W9Y2B5D8F1H4",

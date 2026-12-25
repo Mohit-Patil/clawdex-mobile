@@ -45,6 +45,7 @@
                 "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
                 "finalItemId": null,
                 "files": [],
+                "steps": 0,
                 "rev": 2232
               }
             },
@@ -52,6 +53,7 @@
               "type": "item",
               "item": {
                 "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:user",
+                "seq": 8,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "user",
                 "status": "done",
@@ -86,6 +88,7 @@
                 "phase": "working",
                 "phaseAt": 1798190400012,
                 "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "activeTurnStartedAt": 1798190400012,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -99,7 +102,7 @@
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190400012,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -304,6 +307,7 @@
                 "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
                 "finalItemId": null,
                 "files": [],
+                "steps": 0,
                 "rev": 2233
               }
             }
@@ -326,6 +330,7 @@
               "type": "item",
               "item": {
                 "id": "exec-9a3f77d1",
+                "seq": 9,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "tool",
                 "status": "pending",
@@ -342,7 +347,7 @@
                   "cwd": "/home/dev/app",
                   "exitCode": null,
                   "background": false,
-                  "startedAt": 1798190403100,
+                  "startedAt": null,
                   "endedAt": null,
                   "locations": [],
                   "output": {
@@ -357,6 +362,7 @@
               "type": "item",
               "item": {
                 "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+                "seq": 10,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "request",
                 "status": "pending",
@@ -416,6 +422,7 @@
                 "phase": "needsApproval",
                 "phaseAt": 1798190403120,
                 "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "activeTurnStartedAt": 1798190400012,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -428,8 +435,8 @@
                 },
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
-                "unread": false,
-                "seenAt": 1798190398000,
+                "unread": true,
+                "seenAt": 1798190400012,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -594,7 +601,7 @@
           ]
         }
       },
-      "note": "The request is an item in the timeline and an object of its own."
+      "note": "The request is an item in the timeline and an object of its own. The command has no startedAt while it waits."
     },
     {
       "direction": "bridge",
@@ -662,6 +669,7 @@
               "phase": "needsApproval",
               "phaseAt": 1798190403120,
               "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+              "activeTurnStartedAt": 1798190400012,
               "lastTurn": {
                 "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                 "state": "completed",
@@ -674,8 +682,8 @@
               },
               "queued": 0,
               "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
-              "unread": false,
-              "seenAt": 1798190398000,
+              "unread": true,
+              "seenAt": 1798190400012,
               "archived": false,
               "origin": "bridge",
               "lock": "here",
@@ -822,6 +830,7 @@
               "type": "item",
               "item": {
                 "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+                "seq": 10,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "request",
                 "status": "done",
@@ -880,6 +889,7 @@
               "type": "item",
               "item": {
                 "id": "exec-9a3f77d1",
+                "seq": 9,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "tool",
                 "status": "running",
@@ -896,7 +906,7 @@
                   "cwd": "/home/dev/app",
                   "exitCode": null,
                   "background": false,
-                  "startedAt": 1798190403100,
+                  "startedAt": 1798190409002,
                   "endedAt": null,
                   "locations": [],
                   "output": {
@@ -919,6 +929,7 @@
                 "phase": "working",
                 "phaseAt": 1798190409002,
                 "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "activeTurnStartedAt": 1798190400012,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -932,7 +943,7 @@
                 "queued": 0,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190409002,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -1096,7 +1107,8 @@
             }
           ]
         }
-      }
+      },
+      "note": "phaseAt starts again. activeTurnStartedAt does not, so a timer for the turn keeps counting."
     },
     {
       "direction": "bridge",
@@ -1135,6 +1147,7 @@
               "type": "item",
               "item": {
                 "id": "exec-9a3f77d1",
+                "seq": 9,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "tool",
                 "status": "done",
@@ -1151,7 +1164,7 @@
                   "cwd": "/home/dev/app",
                   "exitCode": 0,
                   "background": false,
-                  "startedAt": 1798190403100,
+                  "startedAt": 1798190409002,
                   "endedAt": 1798190409240,
                   "locations": [],
                   "output": {
@@ -1181,6 +1194,7 @@
               "type": "item",
               "item": {
                 "id": "msg_2a6b90",
+                "seq": 11,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "assistant",
                 "status": "done",
@@ -1205,6 +1219,7 @@
                 "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
                 "finalItemId": "msg_2a6b90",
                 "files": [],
+                "steps": 1,
                 "rev": 2238
               }
             },
@@ -1220,6 +1235,7 @@
                 "phase": "idle",
                 "phaseAt": 1798190411000,
                 "activeTurnId": null,
+                "activeTurnStartedAt": null,
                 "lastTurn": {
                   "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                   "state": "completed",
@@ -1233,7 +1249,7 @@
                 "queued": 0,
                 "preview": "Created approved.txt.",
                 "unread": true,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190409002,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -1418,6 +1434,7 @@
               "phase": "idle",
               "phaseAt": 1798190411000,
               "activeTurnId": null,
+              "activeTurnStartedAt": null,
               "lastTurn": {
                 "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "state": "completed",
@@ -1431,7 +1448,7 @@
               "queued": 0,
               "preview": "Created approved.txt.",
               "unread": true,
-              "seenAt": 1798190398000,
+              "seenAt": 1798190409002,
               "archived": false,
               "origin": "bridge",
               "lock": "here",

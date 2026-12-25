@@ -15,7 +15,7 @@
 {"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":19,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0007","files":[],"steps":1},
 {"id":"t2","origin":"user","state":"completed","startedAt":19,"endedAt":28,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000c","files":[],"steps":1},
 {"id":"t3","origin":"user","state":"completed","startedAt":28,"endedAt":40,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000h","files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}],"steps":1},
-{"id":"t4","origin":"user","state":"completed","startedAt":40,"endedAt":47,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000m","files":[]}
+{"id":"t4","origin":"user","state":"completed","startedAt":40,"endedAt":47,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000m","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:approval-prefix","textBytes":20,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:approval-prefix"}]}},

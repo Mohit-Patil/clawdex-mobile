@@ -5,10 +5,12 @@ use super::{
     options::{is_mode, options_from},
     string, Marker, Step, Written,
 };
-use crate::core::model::{
-    Item, ItemBody, ItemStatus, Ms, NoticeBody, NoticeLevel, OptionValue, SlashCommand, Usage,
+use crate::{
+    clock,
+    core::model::{
+        Item, ItemBody, ItemStatus, Ms, NoticeBody, NoticeLevel, OptionValue, SlashCommand, Usage,
+    },
 };
-use chrono::DateTime;
 use serde_json::Value;
 
 /// Codes of notices that later updates look for.
@@ -62,7 +64,7 @@ impl Step<'_> {
         if let ItemBody::Notice { notice } = &mut item.body {
             let attempt = retry.get("attempt").and_then(Value::as_u64);
             notice.attempt = attempt.or(Some(notice.attempt.unwrap_or(0) + 1));
-            notice.retry_at = string(retry, "nextRetryAt").and_then(milliseconds);
+            notice.retry_at = string(retry, "nextRetryAt").and_then(clock::read);
         }
         self.put(item);
     }
@@ -247,9 +249,4 @@ fn notice(level: NoticeLevel, code: &str) -> ItemBody {
             attempt: None,
         },
     }
-}
-
-fn milliseconds(time: &str) -> Option<Ms> {
-    let time = DateTime::parse_from_rfc3339(time).ok()?;
-    Some(time.timestamp_millis())
 }

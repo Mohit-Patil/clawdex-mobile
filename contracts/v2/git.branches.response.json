@@ -19,7 +19,8 @@
           "remote": true,
           "current": false
         }
-      ]
+      ],
+      "truncated": false
     }
   }
 }

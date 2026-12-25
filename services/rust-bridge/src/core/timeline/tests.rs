@@ -163,10 +163,10 @@ fn a_step_tells_every_changed_object_once_and_gives_it_the_next_number() {
                 turn: timeline.turn("t_1").unwrap().clone()
             },
             SessionEvent::Item {
-                item: timeline.item("a").unwrap().clone()
+                item: Box::new(timeline.item("a").unwrap().clone())
             },
             SessionEvent::Item {
-                item: timeline.item("b").unwrap().clone()
+                item: Box::new(timeline.item("b").unwrap().clone())
             },
             SessionEvent::Session {
                 session: Box::new(timeline.session().clone())
@@ -258,7 +258,7 @@ fn a_long_text_shows_its_start_and_stays_whole_when_the_item_is_put_back() {
     assert_eq!(
         events.events,
         [SessionEvent::Item {
-            item: shown.clone()
+            item: Box::new(shown.clone())
         }]
     );
     assert_eq!(content[0].text.as_deref(), Some(long.as_str()));

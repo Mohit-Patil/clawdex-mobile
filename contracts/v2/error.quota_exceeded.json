@@ -7,12 +7,12 @@
     "id": 9015,
     "error": {
       "code": -32000,
-      "message": "You have reached the Codex usage limit. It resets at 13:00.",
+      "message": "You have reached the Codex usage limit. It resets at 19:00.",
       "data": {
         "code": "quota_exceeded",
         "retryable": true,
         "agentId": "codex",
-        "retryAt": 1798203600000
+        "retryAt": 1798225200000
       }
     }
   }

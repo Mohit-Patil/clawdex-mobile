@@ -59,7 +59,7 @@
                     }
                   }
                 ],
-                "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -12,4 +12,8 @@\n export async function upload(file: File) {\n-  clearTimeout(retryTimer);\n-  retryTimer = setTimeout(retry, 500);\n+  const timer = setTimeout(() => retry(file), 500);\n+  try {\n+    return await send(file);\n+  } finally {\n+    clearTimeout(timer);\n+  }\n }\n"
+                "diff": "--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -1,4 +1,8 @@\n export async function retryUpload(file: File) {\n-  const timer = sharedTimer;\n-  await send(file, timer);\n+  const timer = createTimer();\n+  try {\n+    await send(file, timer);\n+  } finally {\n+    timer.stop();\n+  }\n }\n"
               },
               {
                 "id": "msg_0b7d1e",

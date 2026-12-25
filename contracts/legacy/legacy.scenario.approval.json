@@ -20,7 +20,7 @@
           }
         }
       },
-      "note": "the tool the request is about exists first"
+      "note": "the tool the request is about exists first; thread/read leaves it out while the request is open"
     },
     {
       "direction": "bridge",
@@ -150,6 +150,21 @@
     },
     {
       "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/approval.resolved",
+        "eventId": 1798189200000204,
+        "params": {
+          "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "decision": "accept",
+          "resolvedAt": "2026-12-25T09:20:09.048Z"
+        }
+      },
+      "note": "written with the refusal, to the socket that asked: it takes away a banner that has no button left"
+    },
+    {
+      "direction": "bridge",
       "kind": "error",
       "frame": {
         "id": "1798189920004-42",
@@ -168,7 +183,7 @@
       "kind": "notification",
       "frame": {
         "method": "item/completed",
-        "eventId": 1798189200000204,
+        "eventId": 1798189200000205,
         "params": {
           "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
           "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
@@ -189,8 +204,28 @@
       "direction": "bridge",
       "kind": "notification",
       "frame": {
+        "method": "item/started",
+        "eventId": 1798189200000206,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-b7c2d9e4",
+            "type": "commandExecution",
+            "command": "rm -rf dist",
+            "cwd": "/home/dev/app",
+            "status": "running"
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
         "method": "bridge/approval.requested",
-        "eventId": 1798189200000205,
+        "eventId": 1798189200000207,
         "params": {
           "id": "r_01KDA7QF6H9L2P5S8V1Y4B7E0G",
           "kind": "commandExecution",
@@ -205,7 +240,7 @@
           "proposedExecpolicyAmendment": null
         }
       },
-      "note": "a second request in the same turn"
+      "note": "a second request in the same turn, more than a second after the last answer"
     },
     {
       "direction": "client",
@@ -225,7 +260,7 @@
       "kind": "notification",
       "frame": {
         "method": "bridge/approval.resolved",
-        "eventId": 1798189200000206,
+        "eventId": 1798189200000208,
         "params": {
           "id": "r_01KDA7QF6H9L2P5S8V1Y4B7E0G",
           "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
@@ -248,8 +283,28 @@
       "direction": "bridge",
       "kind": "notification",
       "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000209,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "item": {
+            "id": "exec-b7c2d9e4",
+            "type": "commandExecution",
+            "command": "rm -rf dist",
+            "cwd": "/home/dev/app",
+            "status": "declined"
+          }
+        }
+      },
+      "note": "the command did not run; thread/read says failed for it"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
         "method": "thread/status/changed",
-        "eventId": 1798189200000207,
+        "eventId": 1798189200000210,
         "params": {
           "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
           "status": "interrupted"
@@ -262,7 +317,7 @@
       "kind": "notification",
       "frame": {
         "method": "turn/completed",
-        "eventId": 1798189200000208,
+        "eventId": 1798189200000211,
         "params": {
           "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
           "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",

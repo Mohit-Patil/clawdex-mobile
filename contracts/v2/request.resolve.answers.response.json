@@ -15,23 +15,27 @@
         "aboutItemId": null,
         "kind": "question",
         "state": "answered",
-        "title": "Which environment should I deploy to?",
+        "title": "Which environment? (+1 more)",
         "detail": {},
         "fields": [
           {
             "id": "question_0",
-            "label": "Which environment should I deploy to?",
+            "label": "Which environment?",
             "type": "choice",
-            "required": true,
+            "required": false,
             "options": [
               {
                 "value": "Staging",
-                "label": "Staging",
-                "description": "Safe to break."
+                "label": "Staging"
               },
               {
                 "value": "Production",
                 "label": "Production"
+              },
+              {
+                "value": "None of the above",
+                "label": "None of the above",
+                "description": "Provide a different answer in the note field."
               }
             ],
             "otherFieldId": "question_0_note",
@@ -39,12 +43,20 @@
           },
           {
             "id": "question_0_note",
-            "label": "Other",
+            "label": "Additional answer or note",
+            "type": "text",
+            "required": false,
+            "secret": false
+          },
+          {
+            "id": "question_1",
+            "label": "Any notes?",
             "type": "text",
             "required": false,
             "secret": false
           }
         ],
+        "declineEndsTurn": false,
         "createdAt": 1798191065400,
         "resolvedAt": 1798191100000,
         "resolution": {
@@ -54,7 +66,8 @@
             "deviceId": "d_3f9a52c17e04"
           },
           "answers": {
-            "question_0": "Staging"
+            "question_0": "Staging",
+            "question_1": "Deploy after the tests pass."
           }
         }
       }

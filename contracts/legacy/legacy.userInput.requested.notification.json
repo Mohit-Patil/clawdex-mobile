@@ -14,18 +14,22 @@
       "questions": [
         {
           "id": "question_0",
-          "header": "Which environment should I deploy to?",
-          "question": "Which environment should I deploy to?",
+          "header": "Question",
+          "question": "Which environment?",
           "isOther": true,
           "isSecret": false,
           "options": [
             {
               "label": "Staging",
-              "description": "Safe to break."
+              "description": ""
             },
             {
               "label": "Production",
               "description": ""
+            },
+            {
+              "label": "None of the above",
+              "description": "Provide a different answer in the note field."
             }
           ]
         }

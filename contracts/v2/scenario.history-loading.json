@@ -1,0 +1,494 @@
+{
+  "name": "scenario.history-loading",
+  "frames": [
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 131,
+        "method": "session.open",
+        "params": {
+          "sessionId": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+          "limit": 60
+        }
+      },
+      "note": "The first open of this chat on this bridge instance. The agent is slow to read it."
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 131,
+        "result": {
+          "mode": "snapshot",
+          "rev": 1,
+          "session": {
+            "id": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+            "agentId": "codex",
+            "title": "Refactor config loader",
+            "cwd": "/home/dev/tools",
+            "createdAt": 1798185690000,
+            "updatedAt": 1798188249000,
+            "phase": "idle",
+            "phaseAt": 1798188249000,
+            "activeTurnId": null,
+            "activeTurnStartedAt": null,
+            "lastTurn": null,
+            "open": {
+              "approvals": 0,
+              "questions": 0
+            },
+            "queued": 0,
+            "preview": "Done. The loader now reads one file.",
+            "unread": false,
+            "seenAt": null,
+            "archived": false,
+            "origin": "elsewhere",
+            "lock": "none",
+            "elsewhereAt": null,
+            "listRev": 1820,
+            "options": [
+              {
+                "id": "mode",
+                "label": "Mode",
+                "category": "mode",
+                "type": "select",
+                "value": "agent",
+                "choices": [
+                  {
+                    "value": "read-only",
+                    "label": "Read-only",
+                    "description": "Requires approval to edit files and access the internet.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "workspace-write",
+                    "label": "Workspace access",
+                    "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "agent",
+                    "label": "Auto review",
+                    "description": "Only ask for actions detected as potentially unsafe",
+                    "access": "auto"
+                  },
+                  {
+                    "value": "agent-full-access",
+                    "label": "Full access",
+                    "description": "Unrestricted access to the internet and any file on your computer",
+                    "access": "full"
+                  }
+                ]
+              },
+              {
+                "id": "model",
+                "label": "Model",
+                "category": "model",
+                "type": "select",
+                "value": "model-a",
+                "choices": [
+                  {
+                    "value": "model-a",
+                    "label": "Model A",
+                    "description": "Default model."
+                  },
+                  {
+                    "value": "model-b",
+                    "label": "Model B",
+                    "description": "Smaller and faster."
+                  }
+                ]
+              },
+              {
+                "id": "reasoning_effort",
+                "label": "Reasoning effort",
+                "category": "effort",
+                "type": "select",
+                "value": "medium",
+                "choices": [
+                  {
+                    "value": "low",
+                    "label": "Low",
+                    "description": "Fast responses with lighter reasoning"
+                  },
+                  {
+                    "value": "medium",
+                    "label": "Medium",
+                    "description": "Balances speed and reasoning depth for everyday tasks"
+                  },
+                  {
+                    "value": "high",
+                    "label": "High",
+                    "description": "Greater reasoning depth for complex problems"
+                  }
+                ]
+              },
+              {
+                "id": "fast-mode",
+                "label": "Speed",
+                "category": "other",
+                "type": "select",
+                "value": "off",
+                "choices": [
+                  {
+                    "value": "off",
+                    "label": "Standard",
+                    "description": "Default speed, normal usage"
+                  },
+                  {
+                    "value": "fast",
+                    "label": "Fast",
+                    "description": "1.5x speed, increased usage"
+                  }
+                ]
+              },
+              {
+                "id": "collaboration_mode",
+                "label": "Collaboration mode",
+                "category": "other",
+                "type": "select",
+                "value": "default",
+                "choices": [
+                  {
+                    "value": "default",
+                    "label": "Default"
+                  },
+                  {
+                    "value": "plan",
+                    "label": "Plan",
+                    "description": "Plan before making changes",
+                    "access": "plan"
+                  }
+                ]
+              }
+            ],
+            "commands": [
+              {
+                "name": "compact",
+                "description": "Summarise the conversation to free context."
+              },
+              {
+                "name": "review",
+                "description": "Review uncommitted changes."
+              },
+              {
+                "name": "plan",
+                "description": "Switch to plan mode.",
+                "hint": "what to plan"
+              }
+            ],
+            "queue": {
+              "held": null,
+              "items": []
+            },
+            "can": {
+              "send": true,
+              "steer": false,
+              "stop": false,
+              "queue": true,
+              "fork": true,
+              "rename": true,
+              "delete": true,
+              "images": true,
+              "release": false,
+              "setOptions": true
+            },
+            "usage": null,
+            "history": {
+              "state": "loading"
+            }
+          },
+          "turns": [],
+          "items": [],
+          "requests": [],
+          "before": null
+        }
+      },
+      "note": "After 5 s the bridge answers with what it has. The client keeps its cached copy on screen and marks it as not current."
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session.event",
+        "params": {
+          "sessionId": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+          "prev": 1,
+          "rev": 2,
+          "events": [
+            {
+              "type": "reset",
+              "reason": "loaded"
+            }
+          ]
+        }
+      },
+      "note": "The read has ended."
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 132,
+        "method": "session.open",
+        "params": {
+          "sessionId": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+          "limit": 60
+        }
+      },
+      "note": "No have after a reset."
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 132,
+        "result": {
+          "mode": "snapshot",
+          "rev": 2,
+          "session": {
+            "id": "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40",
+            "agentId": "codex",
+            "title": "Refactor config loader",
+            "cwd": "/home/dev/tools",
+            "createdAt": 1798185690000,
+            "updatedAt": 1798188249000,
+            "phase": "idle",
+            "phaseAt": 1798188249000,
+            "activeTurnId": null,
+            "activeTurnStartedAt": null,
+            "lastTurn": null,
+            "open": {
+              "approvals": 0,
+              "questions": 0
+            },
+            "queued": 0,
+            "preview": "Done. The loader now reads one file.",
+            "unread": false,
+            "seenAt": null,
+            "archived": false,
+            "origin": "elsewhere",
+            "lock": "none",
+            "elsewhereAt": null,
+            "listRev": 1820,
+            "options": [
+              {
+                "id": "mode",
+                "label": "Mode",
+                "category": "mode",
+                "type": "select",
+                "value": "agent",
+                "choices": [
+                  {
+                    "value": "read-only",
+                    "label": "Read-only",
+                    "description": "Requires approval to edit files and access the internet.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "workspace-write",
+                    "label": "Workspace access",
+                    "description": "Edit workspace files; ask before writing outside the workspace or accessing the network.",
+                    "access": "ask"
+                  },
+                  {
+                    "value": "agent",
+                    "label": "Auto review",
+                    "description": "Only ask for actions detected as potentially unsafe",
+                    "access": "auto"
+                  },
+                  {
+                    "value": "agent-full-access",
+                    "label": "Full access",
+                    "description": "Unrestricted access to the internet and any file on your computer",
+                    "access": "full"
+                  }
+                ]
+              },
+              {
+                "id": "model",
+                "label": "Model",
+                "category": "model",
+                "type": "select",
+                "value": "model-a",
+                "choices": [
+                  {
+                    "value": "model-a",
+                    "label": "Model A",
+                    "description": "Default model."
+                  },
+                  {
+                    "value": "model-b",
+                    "label": "Model B",
+                    "description": "Smaller and faster."
+                  }
+                ]
+              },
+              {
+                "id": "reasoning_effort",
+                "label": "Reasoning effort",
+                "category": "effort",
+                "type": "select",
+                "value": "medium",
+                "choices": [
+                  {
+                    "value": "low",
+                    "label": "Low",
+                    "description": "Fast responses with lighter reasoning"
+                  },
+                  {
+                    "value": "medium",
+                    "label": "Medium",
+                    "description": "Balances speed and reasoning depth for everyday tasks"
+                  },
+                  {
+                    "value": "high",
+                    "label": "High",
+                    "description": "Greater reasoning depth for complex problems"
+                  }
+                ]
+              },
+              {
+                "id": "fast-mode",
+                "label": "Speed",
+                "category": "other",
+                "type": "select",
+                "value": "off",
+                "choices": [
+                  {
+                    "value": "off",
+                    "label": "Standard",
+                    "description": "Default speed, normal usage"
+                  },
+                  {
+                    "value": "fast",
+                    "label": "Fast",
+                    "description": "1.5x speed, increased usage"
+                  }
+                ]
+              },
+              {
+                "id": "collaboration_mode",
+                "label": "Collaboration mode",
+                "category": "other",
+                "type": "select",
+                "value": "default",
+                "choices": [
+                  {
+                    "value": "default",
+                    "label": "Default"
+                  },
+                  {
+                    "value": "plan",
+                    "label": "Plan",
+                    "description": "Plan before making changes",
+                    "access": "plan"
+                  }
+                ]
+              }
+            ],
+            "commands": [
+              {
+                "name": "compact",
+                "description": "Summarise the conversation to free context."
+              },
+              {
+                "name": "review",
+                "description": "Review uncommitted changes."
+              },
+              {
+                "name": "plan",
+                "description": "Switch to plan mode.",
+                "hint": "what to plan"
+              }
+            ],
+            "queue": {
+              "held": null,
+              "items": []
+            },
+            "can": {
+              "send": true,
+              "steer": false,
+              "stop": false,
+              "queue": true,
+              "fork": true,
+              "rename": true,
+              "delete": true,
+              "images": true,
+              "release": false,
+              "setOptions": true
+            },
+            "usage": null,
+            "history": {
+              "state": "ready"
+            }
+          },
+          "turns": [
+            {
+              "id": "h_91c2d7e04ab35f68",
+              "origin": "elsewhere",
+              "state": "completed",
+              "startedAt": 1798185691000,
+              "endedAt": null,
+              "endReason": "unknown",
+              "error": null,
+              "messageId": null,
+              "finalItemId": "msg_7f3a11",
+              "files": [],
+              "steps": 0,
+              "rev": 2
+            }
+          ],
+          "items": [
+            {
+              "id": "h_91c2d7e04ab35f68:user",
+              "seq": 1,
+              "turnId": "h_91c2d7e04ab35f68",
+              "kind": "user",
+              "status": "done",
+              "createdAt": 1798185691000,
+              "title": "You",
+              "text": "Make the config loader read one file.",
+              "textBytes": 37,
+              "truncated": false,
+              "rev": 2,
+              "user": {
+                "messageId": null,
+                "intent": "turn",
+                "origin": "elsewhere",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Make the config loader read one file."
+                  }
+                ]
+              }
+            },
+            {
+              "id": "msg_7f3a11",
+              "seq": 2,
+              "turnId": "h_91c2d7e04ab35f68",
+              "kind": "assistant",
+              "status": "done",
+              "createdAt": null,
+              "title": "Codex",
+              "text": "Done. The loader now reads one file.",
+              "textBytes": 36,
+              "truncated": false,
+              "rev": 2
+            }
+          ],
+          "requests": [],
+          "before": null
+        }
+      },
+      "note": "history.state is ready: this snapshot replaces the cached copy."
+    }
+  ]
+}

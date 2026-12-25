@@ -15,11 +15,11 @@
 ],
 "shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t1","origin":"user","state":"interrupted","startedAt":5,"endedAt":16,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t1","origin":"user","state":"interrupted","startedAt":5,"endedAt":16,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":0},
 {"id":"t2","origin":"user","state":"interrupted","startedAt":16,"endedAt":23,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1},
 {"id":"t3","origin":"user","state":"interrupted","startedAt":23,"endedAt":33,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1},
-{"id":"t4","origin":"user","state":"interrupted","startedAt":33,"endedAt":41,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t5","origin":"user","state":"completed","startedAt":41,"endedAt":46,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000e","files":[]}
+{"id":"t4","origin":"user","state":"interrupted","startedAt":33,"endedAt":41,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t5","origin":"user","state":"completed","startedAt":41,"endedAt":46,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000e","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:slow","textBytes":9,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:slow"}]}},

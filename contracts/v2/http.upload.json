@@ -21,8 +21,8 @@
         "Content-Type": "application/json"
       },
       "body": {
-        "uploadId": "u_01KDA7W1C4F7J0M3Q6T9W2Z5B8",
-        "path": "/home/dev/.clawdex-mobile-attachments/2026-12/u_01KDA7W1C4F7J0M3Q6T9W2Z5B8-screenshot.png",
+        "uploadId": "u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c",
+        "path": "/home/dev/.clawdex-mobile-attachments/2026-12/u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c-screenshot.png",
         "name": "screenshot.png",
         "mime": "image/png",
         "bytes": 48213,

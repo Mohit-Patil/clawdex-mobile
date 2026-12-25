@@ -18,6 +18,7 @@
         "phase": "idle",
         "phaseAt": 1798190172870,
         "activeTurnId": null,
+        "activeTurnStartedAt": null,
         "lastTurn": {
           "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
           "state": "completed",
@@ -36,7 +37,7 @@
         "origin": "bridge",
         "lock": "none",
         "elsewhereAt": null,
-        "listRev": 1846,
+        "listRev": 1844,
         "options": [
           {
             "id": "mode",
@@ -211,12 +212,14 @@
               "removed": 2
             }
           ],
+          "steps": 2,
           "rev": 2231
         }
       ],
       "items": [
         {
           "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3:user",
+          "seq": 3,
           "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
           "kind": "user",
           "status": "done",
@@ -240,6 +243,7 @@
         },
         {
           "id": "rs_41c07a",
+          "seq": 4,
           "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
           "kind": "thought",
           "status": "done",
@@ -252,6 +256,7 @@
         },
         {
           "id": "exec-41c0e2aa",
+          "seq": 5,
           "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
           "kind": "tool",
           "status": "done",
@@ -280,6 +285,7 @@
         },
         {
           "id": "patch-7e19b4c0",
+          "seq": 6,
           "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
           "kind": "tool",
           "status": "done",
@@ -311,6 +317,7 @@
         },
         {
           "id": "msg_0b7d1e",
+          "seq": 7,
           "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
           "kind": "assistant",
           "status": "done",
@@ -322,7 +329,8 @@
           "rev": 2230
         }
       ],
-      "before": null
+      "requests": [],
+      "before": "c_3"
     }
   }
 }

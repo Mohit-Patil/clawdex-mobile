@@ -19,10 +19,11 @@
                 "text": "Then update the changelog."
               }
             ],
-            "createdAt": 1798190430000
+            "createdAt": 1798190405000
           }
         ]
-      }
+      },
+      "removed": true
     }
   }
 }

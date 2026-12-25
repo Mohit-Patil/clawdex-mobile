@@ -178,8 +178,9 @@ pub trait AgentConn: Send + Sync {
     /// ended, the mailbox gets `Closed` at once.
     fn route(&self, session: &str, mailbox: mpsc::Sender<AgentMsg>);
 
-    /// What is already under way can still arrive.
-    fn unroute(&self, session: &str);
+    /// Ends the route when it still leads to `mailbox`: whoever is late does not take the route of
+    /// the one that came after. What is already under way can still arrive.
+    fn unroute(&self, session: &str, mailbox: &mpsc::Sender<AgentMsg>);
 }
 
 /// What a session gets from its agent. `agent_session` is the agent's own id of the session, or of

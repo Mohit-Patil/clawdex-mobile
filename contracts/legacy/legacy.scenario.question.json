@@ -1,0 +1,338 @@
+{
+  "name": "legacy.scenario.question",
+  "title": "A question that stays open after its turn ended, and a late answer",
+  "frames": [
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/userInput.requested",
+        "eventId": 1798189200000301,
+        "params": {
+          "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "itemId": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+          "requestedAt": "2026-12-25T09:31:05.400Z",
+          "questions": [
+            {
+              "id": "question_0",
+              "header": "Question",
+              "question": "Which environment?",
+              "isOther": true,
+              "isSecret": false,
+              "options": [
+                {
+                  "label": "Staging",
+                  "description": ""
+                },
+                {
+                  "label": "Production",
+                  "description": ""
+                },
+                {
+                  "label": "None of the above",
+                  "description": "Provide a different answer in the note field."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "note": "the agent asks through a form and keeps working"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/agentMessage/delta",
+        "eventId": 1798189200000302,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "itemId": "msg_4e8a12",
+          "delta": "I will deploy once you have picked an environment."
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000303,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "item": {
+            "id": "msg_4e8a12",
+            "type": "agentMessage",
+            "text": "I will deploy once you have picked an environment."
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/status/changed",
+        "eventId": 1798189200000304,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "status": "completed"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/completed",
+        "eventId": 1798189200000305,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "status": "completed",
+          "turn": {
+            "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+            "status": "completed",
+            "error": null
+          }
+        }
+      },
+      "note": "the turn ends while the question is open; the app clears its stored question here"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/userInput.requested",
+        "eventId": 1798189200000306,
+        "params": {
+          "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "itemId": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+          "requestedAt": "2026-12-25T09:31:05.400Z",
+          "questions": [
+            {
+              "id": "question_0",
+              "header": "Question",
+              "question": "Which environment?",
+              "isOther": true,
+              "isSecret": false,
+              "options": [
+                {
+                  "label": "Staging",
+                  "description": ""
+                },
+                {
+                  "label": "Production",
+                  "description": ""
+                },
+                {
+                  "label": "None of the above",
+                  "description": "Provide a different answer in the note field."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "note": "written again right after, with a new eventId; the same request id"
+    },
+    {
+      "direction": "client",
+      "kind": "request",
+      "frame": {
+        "id": "1798189920004-50",
+        "method": "bridge/userInput/resolve",
+        "params": {
+          "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+          "answers": {
+            "question_0": {
+              "answers": [
+                "Staging"
+              ]
+            }
+          }
+        }
+      },
+      "note": "the person answers a minute later"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "bridge/userInput.resolved",
+        "eventId": 1798189200000307,
+        "params": {
+          "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "resolvedAt": "2026-12-25T09:32:40.000Z"
+        }
+      },
+      "note": "one resolved closes the request, however often it was written"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/completed",
+        "eventId": 1798189200000308,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+          "status": "completed",
+          "turn": {
+            "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+            "status": "completed",
+            "error": null
+          }
+        }
+      },
+      "note": "the thread has no running turn and no open request left: the end of its last turn once more, which takes the app out of plan mode"
+    },
+    {
+      "direction": "bridge",
+      "kind": "response",
+      "frame": {
+        "id": "1798189920004-50",
+        "result": {
+          "ok": true,
+          "request": {
+            "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+            "itemId": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+            "requestedAt": "2026-12-25T09:31:05.400Z",
+            "questions": [
+              {
+                "id": "question_0",
+                "header": "Question",
+                "question": "Which environment?",
+                "isOther": true,
+                "isSecret": false,
+                "options": [
+                  {
+                    "label": "Staging",
+                    "description": ""
+                  },
+                  {
+                    "label": "Production",
+                    "description": ""
+                  },
+                  {
+                    "label": "None of the above",
+                    "description": "Provide a different answer in the note field."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/status/changed",
+        "eventId": 1798189200000309,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "status": "running"
+        }
+      },
+      "note": "the answer makes the agent work again, outside any turn the app started"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/started",
+        "eventId": 1798189200000310,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+          "turn": {
+            "id": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+            "status": "in_progress"
+          }
+        }
+      },
+      "note": "a turn the agent started: one started and one completed, like any turn"
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/agentMessage/delta",
+        "eventId": 1798189200000311,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+          "itemId": "msg_5f9b23",
+          "delta": "Deploying to staging."
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "item/completed",
+        "eventId": 1798189200000312,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+          "item": {
+            "id": "msg_5f9b23",
+            "type": "agentMessage",
+            "text": "Deploying to staging."
+          }
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "thread/status/changed",
+        "eventId": 1798189200000313,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "status": "completed"
+        }
+      },
+      "note": ""
+    },
+    {
+      "direction": "bridge",
+      "kind": "notification",
+      "frame": {
+        "method": "turn/completed",
+        "eventId": 1798189200000314,
+        "params": {
+          "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+          "turnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+          "status": "completed",
+          "turn": {
+            "id": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+            "status": "completed",
+            "error": null
+          }
+        }
+      },
+      "note": ""
+    }
+  ]
+}

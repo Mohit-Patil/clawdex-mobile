@@ -7,9 +7,9 @@
     "method": "thread/start",
     "params": {
       "engine": "codex",
-      "model": null,
+      "model": "model-a",
       "modelProvider": null,
-      "cwd": "/home/dev/app",
+      "cwd": null,
       "approvalPolicy": "never",
       "sandbox": "danger-full-access",
       "config": null,

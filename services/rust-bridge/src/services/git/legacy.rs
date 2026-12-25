@@ -570,6 +570,7 @@ mod tests {
                 { "name": "main", "remote": false, "current": true },
                 { "name": "topic", "remote": false, "current": false },
             ],
+            "truncated": false,
         });
         assert_eq!(sent(place.git.get_branches(Some("app")).await), expected);
     }

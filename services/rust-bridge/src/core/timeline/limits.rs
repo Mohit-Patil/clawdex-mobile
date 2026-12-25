@@ -12,7 +12,7 @@ use serde::Serialize;
 /// A title: more than any screen has room for.
 const LINE_BYTES: usize = 1_024;
 /// A text block of a message, or an error. `Item.text` has the text of a message that was sent.
-const BLOCK_TEXT_BYTES: usize = 4_096;
+pub const BLOCK_TEXT_BYTES: usize = 4_096;
 /// Each list of an item or a turn.
 pub const LIST_BYTES: usize = 32_768;
 /// All options of a session: enough for 700 models.

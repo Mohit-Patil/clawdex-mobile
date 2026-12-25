@@ -15,7 +15,7 @@ mod work;
 
 pub use content::FilePatch;
 pub use facts::Facts;
-pub use limits::title;
+pub use limits::{title, BLOCK_TEXT_BYTES};
 
 use super::{
     hub::{Change, ItemContent},
@@ -487,7 +487,7 @@ impl Timeline {
                     delta.unwrap_or_else(|| {
                         content.extend(self.content(at));
                         SessionEvent::Item {
-                            item: self.items[at].clone(),
+                            item: Box::new(self.items[at].clone()),
                         }
                     })
                 }

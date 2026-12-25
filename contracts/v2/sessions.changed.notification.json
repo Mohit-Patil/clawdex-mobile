@@ -18,6 +18,7 @@
           "phase": "working",
           "phaseAt": 1798190400012,
           "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "activeTurnStartedAt": 1798190400012,
           "lastTurn": {
             "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
             "state": "completed",
@@ -31,7 +32,7 @@
           "queued": 0,
           "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
           "unread": false,
-          "seenAt": 1798190398000,
+          "seenAt": 1798190400012,
           "archived": false,
           "origin": "bridge",
           "lock": "here",

@@ -240,9 +240,6 @@ async function checkRunningBridge(env, agents, report) {
       report(false, `${name} is ${STATE_WORDS[state]} in the running bridge.`);
     }
   }
-  if (status.staleFrames !== undefined) {
-    report(true, `Frames dropped as stale: ${status.staleFrames}.`);
-  }
 }
 
 /** Returns the exit code. */

@@ -107,6 +107,8 @@ pub struct Limits {
     /// Largest page of items.
     pub page_items: u64,
     pub inline_text_bytes: u64,
+    /// Largest text block in the content of a message.
+    pub block_text_bytes: u64,
     /// Largest inline tail and largest delta of a command's output.
     pub output_tail_bytes: u64,
     /// Output that the bridge keeps per command.

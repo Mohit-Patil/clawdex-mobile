@@ -16,16 +16,16 @@
 ],
 "shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
 "turns": [
-{"id":"t1","origin":"user","state":"failed","startedAt":28,"endedAt":31,"endReason":"error","error":{"code":"agent_signed_out","message":"Codex is signed out on this computer.","retryable":false},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t2","origin":"user","state":"failed","startedAt":33,"endedAt":37,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t3","origin":"user","state":"failed","startedAt":37,"endedAt":41,"endReason":"error","error":{"code":"quota_exceeded","message":"You’ve hit your usage limit.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t4","origin":"user","state":"failed","startedAt":41,"endedAt":45,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t5","origin":"user","state":"failed","startedAt":45,"endedAt":49,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t6","origin":"user","state":"failed","startedAt":49,"endedAt":54,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":false},"messageId":null,"finalItemId":null,"files":[]},
+{"id":"t1","origin":"user","state":"failed","startedAt":28,"endedAt":31,"endReason":"error","error":{"code":"agent_signed_out","message":"Codex is signed out on this computer.","retryable":false},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t2","origin":"user","state":"failed","startedAt":33,"endedAt":37,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t3","origin":"user","state":"failed","startedAt":37,"endedAt":41,"endReason":"error","error":{"code":"quota_exceeded","message":"You’ve hit your usage limit.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t4","origin":"user","state":"failed","startedAt":41,"endedAt":45,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t5","origin":"user","state":"failed","startedAt":45,"endedAt":49,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t6","origin":"user","state":"failed","startedAt":49,"endedAt":54,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":false},"messageId":null,"finalItemId":null,"files":[],"steps":0},
 {"id":"t7","origin":"user","state":"failed","startedAt":54,"endedAt":65,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":1},
-{"id":"t8","origin":"user","state":"failed","startedAt":65,"endedAt":71,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t9","origin":"user","state":"failed","startedAt":71,"endedAt":77,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[]},
-{"id":"t10","origin":"user","state":"completed","startedAt":77,"endedAt":82,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000i","files":[]}
+{"id":"t8","origin":"user","state":"failed","startedAt":65,"endedAt":71,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t9","origin":"user","state":"failed","startedAt":71,"endedAt":77,"endReason":"error","error":{"code":"provider_error","message":"Codex turn failed.","retryable":true},"messageId":null,"finalItemId":null,"files":[],"steps":0},
+{"id":"t10","origin":"user","state":"completed","startedAt":77,"endedAt":82,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000i","files":[],"steps":0}
 ],
 "items": [
 {"id":"t1:user","turnId":"t1","status":"done","createdAt":28,"title":"You","text":"mock:http-401","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:http-401"}]}},

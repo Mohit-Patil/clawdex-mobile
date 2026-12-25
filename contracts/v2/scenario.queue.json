@@ -45,6 +45,7 @@
                 "phase": "working",
                 "phaseAt": 1798190400012,
                 "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "activeTurnStartedAt": 1798190400012,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -58,7 +59,7 @@
                 "queued": 1,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190405000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -208,7 +209,7 @@
                           "text": "Then update the changelog."
                         }
                       ],
-                      "createdAt": 1798190430000
+                      "createdAt": 1798190405000
                     }
                   ]
                 },
@@ -296,6 +297,7 @@
                 "phase": "working",
                 "phaseAt": 1798190400012,
                 "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "activeTurnStartedAt": 1798190400012,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -309,7 +311,7 @@
                 "queued": 2,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190407000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
@@ -459,7 +461,7 @@
                           "text": "Then update the changelog."
                         }
                       ],
-                      "createdAt": 1798190430000
+                      "createdAt": 1798190405000
                     },
                     {
                       "id": "q_01KDA7U6F9J2M5Q8T1W4Z7B0E3",
@@ -471,7 +473,7 @@
                           "text": "And bump the version."
                         }
                       ],
-                      "createdAt": 1798190441000
+                      "createdAt": 1798190407000
                     }
                   ]
                 },
@@ -550,7 +552,7 @@
           "duplicate": true
         }
       },
-      "note": "Nothing new was queued."
+      "note": "Nothing new was queued. disposition is the message's state now: it still waits."
     },
     {
       "direction": "client",
@@ -589,6 +591,7 @@
                 "phase": "working",
                 "phaseAt": 1798190400012,
                 "activeTurnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+                "activeTurnStartedAt": 1798190400012,
                 "lastTurn": {
                   "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
                   "state": "completed",
@@ -602,12 +605,12 @@
                 "queued": 1,
                 "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
                 "unread": false,
-                "seenAt": 1798190398000,
+                "seenAt": 1798190409000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
                 "elsewhereAt": null,
-                "listRev": 1848,
+                "listRev": 1850,
                 "options": [
                   {
                     "id": "mode",
@@ -752,7 +755,7 @@
                           "text": "Then update the changelog."
                         }
                       ],
-                      "createdAt": 1798190430000
+                      "createdAt": 1798190405000
                     }
                   ]
                 },
@@ -801,10 +804,11 @@
                     "text": "Then update the changelog."
                   }
                 ],
-                "createdAt": 1798190430000
+                "createdAt": 1798190405000
               }
             ]
-          }
+          },
+          "removed": true
         }
       }
     },
@@ -817,12 +821,13 @@
         "params": {
           "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
           "prev": 2243,
-          "rev": 2244,
+          "rev": 2245,
           "events": [
             {
               "type": "item",
               "item": {
                 "id": "msg_1c9e4f",
+                "seq": 12,
                 "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "kind": "assistant",
                 "status": "done",
@@ -854,24 +859,10 @@
                     "removed": 2
                   }
                 ],
+                "steps": 2,
                 "rev": 2244
               }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "direction": "bridge",
-      "kind": "notification",
-      "frame": {
-        "jsonrpc": "2.0",
-        "method": "session.event",
-        "params": {
-          "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
-          "prev": 2244,
-          "rev": 2245,
-          "events": [
+            },
             {
               "type": "turn",
               "turn": {
@@ -885,6 +876,7 @@
                 "messageId": "3a7c5e91-2b4d-4c6f-9e8a-1f0b2d3c4e5a",
                 "finalItemId": null,
                 "files": [],
+                "steps": 0,
                 "rev": 2245
               }
             },
@@ -892,6 +884,7 @@
               "type": "item",
               "item": {
                 "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:user",
+                "seq": 13,
                 "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
                 "kind": "user",
                 "status": "done",
@@ -926,6 +919,7 @@
                 "phase": "working",
                 "phaseAt": 1798190412431,
                 "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+                "activeTurnStartedAt": 1798190412431,
                 "lastTurn": {
                   "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                   "state": "completed",
@@ -937,14 +931,14 @@
                   "questions": 0
                 },
                 "queued": 0,
-                "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
-                "unread": false,
-                "seenAt": 1798190398000,
+                "preview": "Fixed two lint errors in src/upload.ts.",
+                "unread": true,
+                "seenAt": 1798190409000,
                 "archived": false,
                 "origin": "bridge",
                 "lock": "here",
                 "elsewhereAt": null,
-                "listRev": 1850,
+                "listRev": 1851,
                 "options": [
                   {
                     "id": "mode",
@@ -1104,7 +1098,7 @@
           ]
         }
       },
-      "note": "A completed turn starts the next queued message. Any other ending holds the queue."
+      "note": "Two change sets in one frame: the turn completed, and the next queued message started. Any other ending holds the queue."
     },
     {
       "direction": "bridge",
@@ -1113,7 +1107,7 @@
         "jsonrpc": "2.0",
         "method": "sessions.changed",
         "params": {
-          "rev": 1850,
+          "rev": 1851,
           "sessions": [
             {
               "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
@@ -1125,6 +1119,7 @@
               "phase": "working",
               "phaseAt": 1798190412431,
               "activeTurnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+              "activeTurnStartedAt": 1798190412431,
               "lastTurn": {
                 "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
                 "state": "completed",
@@ -1136,14 +1131,14 @@
                 "questions": 0
               },
               "queued": 0,
-              "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
-              "unread": false,
-              "seenAt": 1798190398000,
+              "preview": "Fixed two lint errors in src/upload.ts.",
+              "unread": true,
+              "seenAt": 1798190409000,
               "archived": false,
               "origin": "bridge",
               "lock": "here",
               "elsewhereAt": null,
-              "listRev": 1850
+              "listRev": 1851
             }
           ],
           "removed": []
