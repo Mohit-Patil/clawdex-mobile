@@ -1,0 +1,141 @@
+name: iOS
+
+on:
+  push:
+    branches:
+      - main
+      - "claude/**"
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Proves the hosted runners can compile, launch and screenshot a SwiftUI app
+  # before the real project lands. Replaced by the app build in apps/ios.
+  toolchain:
+    name: Toolchain probe (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: xcode-27
+            developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
+            device: iPhone 18 Pro
+          - runner: macos-26
+            developer_dir: /Applications/Xcode_26.6.app/Contents/Developer
+            device: iPhone 17 Pro
+    env:
+      DEVELOPER_DIR: ${{ matrix.developer_dir }}
+    steps:
+      - name: Inventory
+        run: |
+          sw_vers
+          sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string
+          df -h / | tail -1
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          swift --version
+          xcrun simctl list runtimes available
+          xcrun simctl list devices available
+          which xcodegen xcbeautify swiftlint swiftformat || true
+
+      - name: Boot simulator
+        run: |
+          start=$(date +%s)
+          udid=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          name='${{ matrix.device }}'
+          found=[]
+          for runtime, devices in json.load(sys.stdin)['devices'].items():
+              if 'iOS' not in runtime: continue
+              version=[int(p) for p in runtime.split('iOS-')[1].split('-')]
+              found += [(version, d['udid']) for d in devices if d['name']==name]
+          print(sorted(found)[-1][1])")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          echo "boot seconds: $(( $(date +%s) - start ))"
+
+      - name: Compile, install, launch, screenshot
+        run: |
+          mkdir -p probe/Probe.app shots
+          cat > probe/Probe.swift <<'SWIFT'
+          import SwiftUI
+
+          @main
+          struct ProbeApp: App {
+              var body: some Scene { WindowGroup { ProbeView() } }
+          }
+
+          struct ProbeView: View {
+              @State private var draft = ""
+              var body: some View {
+                  NavigationStack {
+                      List(0..<30, id: \.self) { Text("Session \($0)") }
+                          .navigationTitle("Clawdex")
+                          .toolbar { Button("New", systemImage: "square.and.pencil") {} }
+                          .safeAreaInset(edge: .bottom) {
+                              TextField("Message", text: $draft)
+                                  .padding()
+                                  .modifier(Surface())
+                                  .padding()
+                          }
+                  }
+              }
+          }
+
+          struct Surface: ViewModifier {
+              func body(content: Content) -> some View {
+                  if #available(iOS 26.0, *) {
+                      content.glassEffect(.regular, in: .capsule)
+                  } else {
+                      content.background(.ultraThinMaterial, in: .capsule)
+                  }
+              }
+          }
+          SWIFT
+          cat > probe/Probe.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>dev.clawdex.probe</string>
+            <key>CFBundleExecutable</key><string>Probe</string>
+            <key>CFBundleName</key><string>Probe</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>MinimumOSVersion</key><string>18.0</string>
+            <key>UILaunchScreen</key><dict/>
+            <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><true/></dict>
+          </dict></plist>
+          PLIST
+          time xcrun -sdk iphonesimulator swiftc -swift-version 6 -parse-as-library \
+            -target arm64-apple-ios18.0-simulator probe/Probe.swift -o probe/Probe.app/Probe
+          codesign --force --sign - probe/Probe.app
+          xcrun simctl install "$UDID" probe/Probe.app
+          xcrun simctl launch "$UDID" dev.clawdex.probe
+          sleep 8
+          xcrun simctl io "$UDID" screenshot shots/light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 3
+          xcrun simctl io "$UDID" screenshot shots/dark.png
+          ls -la shots
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: probe-${{ matrix.runner }}
+          path: shots
+          if-no-files-found: warn
+          retention-days: 7
