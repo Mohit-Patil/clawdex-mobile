@@ -129,9 +129,66 @@ public enum LegacyImport {
             settings(from: data, into: &snapshot)
             found = true
         }
-        // Seam body. The import piece reads the other files (prompts, favourites, pinned chats, drafts, push, review)
-        // with the same tolerance. Their shapes are in the design document (update from Expo).
+        if let data = try source.documentsFile(promptsFile) {
+            snapshot.prompts = prompts(from: data)
+            found = true
+        }
+        if let data = try source.documentsFile(pinnedChatsFile) {
+            snapshot.pinnedChats = list("ids", in: data)
+            found = true
+        }
+        if let data = try source.documentsFile(favouritesFile) {
+            snapshot.pinnedFolders = list("paths", in: data)
+            found = true
+        }
+        if let data = try source.documentsFile(draftsFile) {
+            for case (let key, let text as String) in object(data)["entries"] as? [String: Any] ?? [:] {
+                let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                snapshot.drafts[key.isEmpty ? newChatDraftKey : key] = text.replacingOccurrences(of: "\r\n", with: "\n")
+            }
+            found = true
+        }
+        if let data = try source.documentsFile(pushFile) {
+            let root = object(data), events = root["events"] as? [String: Any]
+            snapshot.pushOptedOut = root["optedOut"] as? Bool ?? false
+            snapshot.notifyRequests = events?["approvalRequested"] as? Bool ?? true
+            snapshot.notifyResults = events?["turnCompleted"] as? Bool ?? true
+            found = true
+        }
+        if let data = try source.documentsFile(reviewFile) {
+            let root = object(data)
+            snapshot.foregroundSeconds = max(0, root["accumulatedForegroundMs"] as? Double ?? 0) / 1000
+            if let asked = root["automaticRequestAt"] as? String, !asked.isEmpty {
+                // Any text means "asked"; the date itself matters to nobody.
+                snapshot.reviewAskedAt = (try? Date(asked, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+                    ?? (try? Date(asked, strategy: .iso8601)) ?? Date(timeIntervalSince1970: 0)
+            }
+            found = true
+        }
         return found ? snapshot : nil
+    }
+
+    private static func object(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
+
+    /// The texts of a file that is `{"<key>": [...]}` or, in older versions, the bare array. Blank and double entries go.
+    private static func list(_ key: String, in data: Data) -> [String] {
+        let root = try? JSONSerialization.jsonObject(with: data)
+        var seen = Set<String>()
+        return (root as? [Any] ?? (root as? [String: Any])?[key] as? [Any] ?? []).compactMap { entry in
+            guard let text = (entry as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, seen.insert(text).inserted else { return nil }
+            return text
+        }
+    }
+
+    /// The prompt file. A file that holds none, or cannot be understood, means none: the old app showed none either.
+    private static func prompts(from data: Data) -> [SavedPrompt] {
+        var seen = Set<String>()
+        return (object(data)["prompts"] as? [Any] ?? []).compactMap { entry in
+            guard let entry = entry as? [String: Any], let id = entry["id"] as? String, !id.isEmpty,
+                  let text = (entry["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, seen.insert(id).inserted else { return nil }
+            let title = (entry["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return SavedPrompt(id: id, title: title.isEmpty ? String(text.prefix { $0 != "\n" }.prefix(80)) : title, text: text)
+        }
     }
 
     /// The profiles item: `{"activeProfileId": String|null, "profiles":[{"id","name","bridgeUrl","bridgeToken",...}]}`.
