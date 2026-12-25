@@ -187,6 +187,28 @@ async fn q5_a_message_that_the_agent_does_not_take_comes_next() {
     assert_eq!(text(&prompt), "text of m4");
 }
 
+/// The agent answers the message only after the person has stopped its turn.
+#[tokio::test(start_paused = true)]
+async fn q5_a_stop_also_holds_a_message_that_was_to_join() {
+    let bridge = codex();
+    let (_, prompt) = bridge.run().await;
+    let send = bridge.session().send(steer("m2"));
+    let call = bridge.conn.expect("_session/steering").await;
+    bridge.stop().await;
+    prompt.end("cancelled");
+    settled().await;
+    call.answer(json!({ "outcome": "promptRequired" }));
+    assert_eq!(send.await.unwrap().disposition, Disposition::Queued);
+    settled().await;
+    assert_eq!(bridge.held().await, Some(HeldReason::Stopped));
+    assert_eq!(waiting(&bridge).await, ["m2"]);
+
+    bridge.session().queue(QueueChange::Resume).await.unwrap();
+    bridge.conn.expect("session/cancel").await;
+    let prompt = bridge.conn.expect("session/prompt").await;
+    assert_eq!(text(&prompt), "text of m2");
+}
+
 /// A message on its way into a turn is not lost with the agent.
 #[tokio::test(start_paused = true)]
 async fn q5_the_agent_dies_while_a_message_joins() {

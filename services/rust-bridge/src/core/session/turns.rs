@@ -541,10 +541,10 @@ impl Actor {
             let message = message.unwrap_or("Paused because the turn was interrupted.");
             match reason {
                 _ if turn.is_stopping() => {
-                    self.hold(HeldReason::Stopped, "Paused because you stopped the turn.");
+                    self.hold_all(HeldReason::Stopped, "Paused because you stopped the turn.");
                 }
                 EndReason::Declined => {
-                    self.hold(
+                    self.hold_all(
                         HeldReason::Declined,
                         "Paused because you declined a request.",
                     );

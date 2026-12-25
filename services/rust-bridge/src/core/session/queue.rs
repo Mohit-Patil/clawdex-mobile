@@ -61,6 +61,8 @@ pub struct Steering {
     responds: Vec<(Respond<SendResult>, bool)>,
     /// When it comes from the queue.
     from_queue: Option<Respond<QueueResult>>,
+    /// The person has ended the turn in the meantime: why the message must not start another one.
+    held: Option<(HeldReason, &'static str)>,
 }
 
 impl Message {
@@ -316,6 +318,17 @@ impl Actor {
         self.hold(reason, &error.message);
     }
 
+    /// The person ended the turn, so nothing goes on by itself, also not what is still on its way
+    /// into the turn.
+    pub fn hold_all(&mut self, reason: HeldReason, message: &'static str) {
+        self.hold(reason, message);
+        for waiting in self.waiting.values_mut() {
+            if let Waiting::Steer(steering) = waiting {
+                steering.held = Some((reason, message));
+            }
+        }
+    }
+
     pub fn hold(&mut self, reason: HeldReason, message: &str) {
         if !self.queue.is_empty() {
             self.timeline.session_mut().queue.held = Some(Held {
@@ -422,6 +435,7 @@ impl Actor {
             message,
             responds,
             from_queue,
+            held: None,
         };
         self.commit();
         let Ok(prompt) = self.blocks(&steering.message.content) else {
@@ -447,6 +461,7 @@ impl Actor {
             turn_id,
             responds,
             from_queue,
+            held: _,
         } = steering;
         message.intent = UserIntent::Steer;
         let now = self.now();
@@ -476,15 +491,23 @@ impl Actor {
             mut message,
             responds,
             from_queue,
+            held,
             ..
         } = steering;
-        if self.is_idle() && self.queue.is_empty() && from_queue.is_none() {
+        let held = held.filter(|_| self.is_idle());
+        if self.is_idle() && self.queue.is_empty() && from_queue.is_none() && held.is_none() {
             return self.wait_for_agent(message, false, responds);
         }
         let turn_id = message.turn_id.clone();
         message.intent = UserIntent::Queued;
         self.queue.push_front(message);
-        self.release_queue();
+        match held {
+            Some((reason, message)) => {
+                self.hold(reason, message);
+                self.commit();
+            }
+            None => self.release_queue(),
+        }
         self.answer_all(responds, &turn_id);
         if let Some(respond) = from_queue {
             self.answer_queue(respond, None);
