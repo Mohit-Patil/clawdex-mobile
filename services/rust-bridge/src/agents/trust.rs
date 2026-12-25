@@ -135,20 +135,21 @@ impl Trust {
         }
         match rule.recorded {
             RecordedTrust::CodexConfig => {
+                let places = [Some(folder), Some(root), main.as_deref()];
                 let mut decided = self.decided_in_codex().into_iter();
-                decided.any(|path| path == folder || is_project(&path))
+                decided.any(|key| places.iter().flatten().any(|place| names(&key, place)))
             }
             RecordedTrust::None => false,
         }
     }
 
-    /// The folders for which the person has answered Codex. It does not matter how: Codex leaves the
-    /// settings of a folder off when the answer was no.
-    fn decided_in_codex(&self) -> Vec<PathBuf> {
+    /// The folders for which the person has answered Codex, as they are written there. It does not
+    /// matter how: Codex leaves the settings of a folder off when the answer was no.
+    fn decided_in_codex(&self) -> Vec<String> {
         #[derive(Deserialize)]
         struct Config {
             #[serde(default)]
-            projects: BTreeMap<PathBuf, Project>,
+            projects: BTreeMap<String, Project>,
         }
         #[derive(Deserialize)]
         struct Project {
@@ -165,10 +166,9 @@ impl Trust {
                 return Vec::new();
             }
         };
-        let decided = projects.iter().filter(|(_, it)| it.trust_level.is_some());
-        decided
-            .filter_map(|(path, _)| real_path(path).ok())
-            .collect()
+        let decided = projects.into_iter();
+        let decided = decided.filter(|(_, project)| project.trust_level.is_some());
+        decided.map(|(key, _)| key).collect()
     }
 }
 
@@ -203,6 +203,17 @@ fn main_checkout(root: &Path) -> Option<PathBuf> {
     }
     let main = record.ancestors().nth(3)?;
     (main.join(".git") == record.ancestors().nth(2)?).then(|| main.to_path_buf())
+}
+
+/// Whether Codex looks for this key when it wants to know about the folder. It compares the text: a
+/// key that leads to the folder through a link is no answer to it.
+fn names(key: &str, folder: &Path) -> bool {
+    let folder = folder.to_string_lossy();
+    if cfg!(windows) {
+        key.eq_ignore_ascii_case(&folder)
+    } else {
+        key == folder
+    }
 }
 
 /// The file, or what is in the folder. What cannot be read counts as well.
@@ -283,8 +294,11 @@ mod tests {
 
         /// Writes Codex's config with its answer for a folder.
         fn codex_says(&self, folder: &str, answer: &str) {
-            let folder = self.path(folder);
-            let config = format!("model = 'm'\n[projects.'{}']\n{answer}\n", folder.display());
+            self.codex_has(self.path(folder).to_str().unwrap(), answer);
+        }
+
+        fn codex_has(&self, key: &str, answer: &str) {
+            let config = format!("model = 'm'\n[projects.'{key}']\n{answer}\n");
             self.write("home/.codex/config.toml", &config);
         }
     }
@@ -341,6 +355,27 @@ mod tests {
         fs::remove_file(computer.path("home/.codex/config.toml")).unwrap();
         fs::create_dir(computer.path("home/.codex/config.toml")).unwrap();
         assert!(asks());
+    }
+
+    /// The adapter says yes for the person when Codex itself finds no answer. A "no" that Codex does
+    /// not find must therefore not count here.
+    #[test]
+    fn an_answer_counts_only_for_the_text_that_codex_looks_up() {
+        let computer = Computer::new();
+        computer.write("work/Shop/.git/HEAD", "");
+        computer.write("work/Shop/.codex/config.toml", "");
+        let shop = computer.path("work/Shop").to_str().unwrap().to_string();
+        for (key, asked) in [
+            (shop.clone(), false),
+            (format!("{shop}{}", std::path::MAIN_SEPARATOR), true),
+            (format!("{shop} "), true),
+            // On Windows, Codex writes a folder in lower case.
+            (shop.to_lowercase(), !cfg!(windows)),
+        ] {
+            computer.codex_has(&key, "trust_level = 'untrusted'");
+            let asks = computer.asks("codex", "work/Shop").is_some();
+            assert_eq!(asks, asked, "{key:?}");
+        }
     }
 
     #[test]
@@ -516,8 +551,11 @@ mod tests {
         let expected = (".codex/config.toml".to_string(), computer.path("work/app"));
         assert_eq!(computer.asks("codex", "link/api"), Some(expected));
 
+        // Codex gets the real path and looks for that one.
         std::os::unix::fs::symlink(computer.path("work/app"), computer.path("app")).unwrap();
         computer.codex_says("app", "trust_level = 'untrusted'");
+        assert!(computer.asks("codex", "link/api").is_some());
+        computer.codex_says("work/app", "trust_level = 'untrusted'");
         assert_eq!(computer.asks("codex", "link/api"), None);
     }
 }
