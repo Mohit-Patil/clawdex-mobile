@@ -9,8 +9,12 @@ import { Computer, OldPhone, eventually, makeFolder, sleep } from "./bridge.mjs"
 
 const devBridge = createRequire(import.meta.url)("../../../../scripts/dev-bridge.js");
 const ASK = { mode: "read-only" };
+const NO_QUESTIONS = "OpenCode 1 has no questions over ACP, and the turn goes on without one";
 
-/** What both agents must do. They get the computer, the agent's id and a project. */
+/**
+ * What both agents must do. They get the computer, the agent's id and a project. A case that this
+ * version of the agent cannot do returns the reason.
+ */
 const forBoth = {
   async "answers with text"({ phone }, agent, cwd) {
     const chat = await phone.chat(agent, cwd, "mock:text");
@@ -68,8 +72,10 @@ const forBoth = {
     const chat = await phone.chat(agent, cwd, "mock:long-shell sleep 4");
     await chat.until("the command", ({ items }) => items.some((it) => it.kind === "tool"));
     const { disposition } = await chat.send("mock:echo steered", { delivery: "steer" });
-    assert.equal(disposition, "steered");
-    const turn = await chat.turn();
+    // OpenCode 1 takes the message only after its turn.
+    const isLater = agent === "opencode" && (await isOpencode1(phone));
+    assert.equal(disposition, isLater ? "queued" : "steered");
+    const turn = await chat.turn(isLater ? 2 : 1);
     assert.match(turn.text, /steered/);
   },
 
@@ -327,12 +333,14 @@ const opencode = {
   },
 
   async "asks questions"({ phone }, agent, cwd) {
+    if (await isOpencode1(phone)) return NO_QUESTIONS;
     const chat = await phone.chat(agent, cwd, "mock:question");
     await chat.resolve(await chat.request(), { answers: { q0: "Blue", q1: ["S", "L"] } });
     assert.match((await chat.turn()).text, /"Which color\?"="Blue"/);
   },
 
   async "ends its turn when a question is declined"({ phone }, agent, cwd) {
+    if (await isOpencode1(phone)) return NO_QUESTIONS;
     const chat = await phone.chat(agent, cwd, "mock:question");
     await chat.resolve(await chat.request(), { action: "decline" });
     assert.notEqual((await chat.turn()).state, "completed");
@@ -383,6 +391,10 @@ const alone = {
     }
   },
 };
+
+async function isOpencode1(phone) {
+  return (await phone.agent("opencode")).version.startsWith("1.");
+}
 
 function runOpencode({ home, variables }, cwd, args) {
   return spawnSync(process.env.OPENCODE_CLI_BIN ?? "opencode", args, {
@@ -440,7 +452,7 @@ function allCases(program) {
     const permission = { bash: { "*": "allow", "touch *": "ask", "echo written*": "ask" } };
     shared ??= await Computer.start({ program, opencode: { permission } });
     await shared.phone.agentIs(agent, "ready");
-    await run(shared, agent, shared.project(`case-${number}`));
+    return run(shared, agent, shared.project(`case-${number}`));
   };
   const cases = [];
   for (const [agent, own] of Object.entries({ codex, opencode })) {
@@ -459,15 +471,15 @@ async function main(words) {
   let failed = 0;
   for (const [number, [name, run]] of chosen.entries()) {
     try {
-      await run(number);
-      console.log(`ok      ${name}`);
+      const whyNot = await run(number);
+      console.log(whyNot ? `skipped ${name}: ${whyNot}` : `ok      ${name}`);
     } catch (error) {
       failed += 1;
       console.log(`FAILED  ${name}\n${error.stack}`);
     }
   }
   await stop();
-  console.log(`${chosen.length - failed} of ${chosen.length} cases pass`);
+  console.log(`${failed} of ${chosen.length} cases failed`);
   return failed === 0 ? 0 : 1;
 }
 
