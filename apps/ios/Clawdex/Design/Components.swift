@@ -50,7 +50,9 @@ struct StatusLabel: View {
             case .answer: Label("Answer", systemImage: "questionmark.bubble.fill")
             case .running(let since):
                 CxRing().frame(width: ring, height: ring)
-                Text(Wording.duration(model.env.now().timeIntervalSince(since))).cxMonoSmall(.medium).monospacedDigit()
+                TimelineView(.periodic(from: since, by: 1)) { _ in
+                    Text(Wording.duration(model.env.now().timeIntervalSince(since))).cxMonoSmall(.medium).monospacedDigit()
+                }
             case .done: Label("Done", systemImage: "checkmark.circle.fill")
             case .failed: Label("Failed", systemImage: "exclamationmark.circle.fill")
             case .queued: Label("Queued", systemImage: "clock")

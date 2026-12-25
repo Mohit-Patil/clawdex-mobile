@@ -368,7 +368,7 @@ private struct TaskChip: View {
 }
 
 /// A banner of a thread: glass above the composer (UI spec 5.9).
-private struct BannerBar: View {
+struct BannerBar: View {
     let symbol: String
     var tone = Pill.Tone.attention
     let title: String
@@ -379,6 +379,8 @@ private struct BannerBar: View {
     /// A text button beside the button.
     var second: String?
     var secondAction: () -> Void = {}
+    /// A card in a list, not glass over it.
+    var isCard = false
     @Environment(\.cx) private var cx
     @Environment(\.isLargeText) private var largeText
 
@@ -407,7 +409,15 @@ private struct BannerBar: View {
         }
         .padding(.vertical, Space.x10)
         .padding(.horizontal, Space.x14)
-        .cxGlass(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .modifier(BannerSurface(isCard: isCard))
+    }
+}
+
+private struct BannerSurface: ViewModifier {
+    let isCard: Bool
+
+    func body(content: Content) -> some View {
+        if isCard { content.cxCard(radius: Radius.card) } else { content.cxGlass(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous)) }
     }
 }
 
