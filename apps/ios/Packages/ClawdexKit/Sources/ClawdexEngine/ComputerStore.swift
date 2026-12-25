@@ -144,8 +144,13 @@ import Observation
         composer.transcribe = { [weak self] audio in
             guard let self else { throw BridgeError(.offline) }
             let id = UploadID(self.env?.newID() ?? UUID().uuidString.lowercased())
-            let upload = try await self.call(UploadFile(id: id, name: "voice.m4a", mimeType: audio.mimeType, data: audio.data))
-            return try await self.call(Transcribe(audio: upload))
+            do {
+                let upload = try await self.call(UploadFile(id: id, name: "voice.m4a", mimeType: audio.mimeType, data: audio.data))
+                return try await self.call(Transcribe(audio: upload))
+            } catch let error as BridgeError where error.code == .transcriptionUnavailable {
+                self.bridge?.features.remove(.voice) // the microphone hides until the next handshake offers it again
+                throw error
+            }
         }
         if let env {
             composer.now = env.now

@@ -90,6 +90,9 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
 
     public init() {}
 
+    /// Only a thread has the button that brings the sidebar back.
+    public var canHideSidebar: Bool { tab == .sessions && selectedSession != nil }
+
     /// The session on screen: the conversation pane on iPad, the pushed thread on iPhone.
     public var selectedSession: SessionRef? {
         for route in sessionsPath { if case .session(let ref) = route { return ref } }

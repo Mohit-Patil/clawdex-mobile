@@ -30,6 +30,14 @@ import Testing
         #expect(try form(model, choice).plan?.options["mode"] == .text("full-access"))
     }
 
+    @Test func aSignedOutAgentCanBePickedToSignIn() throws {
+        let model = DemoScene.newSession.model(), agents = model.computers[0].agents
+        #expect(agents.filter(NewSessionRules.canPick).map(\.id) == [F.codex, F.claude, F.opencode])
+        var choice = NewSessionChoice(computer: F.studio, cwd: F.atlas)
+        choice.pick(F.claude)
+        #expect(try form(model, choice).footer == .agent(button: "Sign in to Claude Code on studio-mac"))
+    }
+
     @Test func aModeThatStandsInOrIsUnknownIsSaid() throws {
         let model = DemoScene.newSession.model(), store = model.computers[0]
         model.settings.value.newSessionAccess = .full

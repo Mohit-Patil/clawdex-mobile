@@ -181,6 +181,9 @@ public enum NewSessionRules {
         }
     }
 
+    /// Whether the agent menu lets an agent be chosen. A signed-out one too: the sheet then offers its sign-in.
+    public static func canPick(_ agent: Agent) -> Bool { agent.isUsable || agent.state == .signedOut }
+
     /// Why an agent cannot be used, in two or three words. Nil: it can.
     public static func state(_ agent: Agent) -> String? {
         switch agent.state {

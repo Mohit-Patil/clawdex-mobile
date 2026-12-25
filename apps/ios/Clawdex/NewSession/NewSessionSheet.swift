@@ -25,7 +25,7 @@ struct NewSessionSheet: View {
     @State private var sentence: String?
     @FocusState private var isWriting: Bool
 
-    private enum Step: Hashable { case options, folders, elsewhere }
+    private enum Step: Hashable { case options, folders, elsewhere, prompts }
     private struct Place: Hashable { var computer: ComputerID, agent: AgentID?, cwd: String? }
     private struct Refusal { var place: Place, copy: FailureCopy }
     private struct Load: Hashable { var place: Place, isOnline: Bool, attempt: Int }
@@ -94,7 +94,7 @@ struct NewSessionSheet: View {
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: Space.x8) {
                 if let sentence { line(sentence, cx.failed) }
-                NewSessionComposer(form: form, composer: composer, isSending: isSending, focus: $isWriting) { send(form) }
+                NewSessionComposer(form: form, composer: composer, isSending: isSending, focus: $isWriting, openPrompts: { step = .prompts }) { send(form) }
                 if let note = form.offlineNote { Text(note).font(CxFont.label).foregroundStyle(cx.textMuted).frame(maxWidth: .infinity) }
             }
             .padding(.horizontal, Space.floating)
@@ -184,10 +184,7 @@ struct NewSessionSheet: View {
             GroupedCard {
                 ForEach(prompts) { prompt in
                     if prompt.id != prompts.first?.id { hairline }
-                    Button {
-                        composer.text = composer.hasDraft ? composer.text + "\n" + prompt.text : prompt.text
-                        isWriting = true
-                    } label: { StartRow(symbol: "bookmark", title: prompt.title, trailing: "arrow.up.right") }
+                    Button { insert(prompt) } label: { StartRow(symbol: "bookmark", title: prompt.title, trailing: "arrow.up.right") }
                         .buttonStyle(.plain)
                 }
                 if !elsewhere.isEmpty {
@@ -200,6 +197,11 @@ struct NewSessionSheet: View {
                 }
             }
         }
+    }
+
+    private func insert(_ prompt: SavedPrompt) {
+        composer.text = composer.hasDraft ? composer.text + "\n" + prompt.text : prompt.text
+        isWriting = true
     }
 
     private var hairline: some View { cx.separator.frame(height: 0.5).padding(.leading, 56) }
@@ -227,6 +229,11 @@ struct NewSessionSheet: View {
             .navigationTitle("Options")
             .toolbarTitleDisplayMode(.inline)
         case .elsewhere: ElsewhereList(store: form.store)
+        case .prompts:
+            PromptsScreen(insertInto: nil) { prompt in
+                self.step = nil
+                insert(prompt)
+            }
         }
     }
 
@@ -312,7 +319,7 @@ private struct NewSessionCard: View {
                         if let state = NewSessionRules.state(agent) { Text(state) }
                         if agent.id == form.agent?.id { Image(systemName: "checkmark") }
                     }
-                    .disabled(!agent.isUsable)
+                    .disabled(!NewSessionRules.canPick(agent))
                 }
                 Divider()
                 Button("Options…", systemImage: "slider.horizontal.3", action: openOptions).disabled(form.controls?.options.isEmpty != false)
@@ -449,6 +456,7 @@ private struct NewSessionComposer: View {
     let composer: ComposerModel
     let isSending: Bool
     let focus: FocusState<Bool>.Binding
+    let openPrompts: () -> Void
     let send: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.cx) private var cx
@@ -512,7 +520,7 @@ private struct NewSessionComposer: View {
     @ViewBuilder private var buttons: some View {
         let offersVoice = form.store.has(.voice) && form.store.isOnline
         AttachMenu(composer: composer, takesImages: form.agent?.canAttachImages ?? true,
-                   record: offersVoice && largeText ? { Task { await composer.startVoice() } } : nil, onRefusal: { note = $0 }) { glyph("plus") }
+                   record: offersVoice && largeText ? { Task { await composer.startVoice() } } : nil, openPrompts: openPrompts, onRefusal: { note = $0 }) { glyph("plus") }
             .accessibilityLabel("Add")
             .padding(.leading, -Space.x10)
         Button {

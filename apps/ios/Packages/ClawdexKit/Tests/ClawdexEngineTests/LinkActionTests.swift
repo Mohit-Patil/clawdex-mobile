@@ -102,4 +102,18 @@ import Testing
         await settle()
         #expect(bench.store.legacyUpdate == .done(version: "6.0.3") && bench.store.isOnline)
     }
+
+    @Test func aComputerWithoutVoiceTypingHidesTheMicrophone() async throws {
+        let bench = Bench(), link = ScriptedLink()
+        link.on(UploadFile.self) { _ in throw BridgeError(.transcriptionUnavailable) }
+        bench.store.env?.recorder = FakeRecorder(seconds: 3)
+        bench.store.bridge = BridgeInfo(bridgeID: "b1", instanceID: "i1", version: "6.0.0", features: [.git, .voice])
+        bench.store.liveLink = link
+        bench.store.link = .online
+        let composer = ComposerModel()
+        bench.store.wire(composer, cwd: "/x")
+        await composer.startVoice()
+        await composer.finishVoice()
+        #expect(composer.voice == .failed("Voice typing is not set up on the computer.") && !bench.store.has(.voice) && bench.store.has(.git))
+    }
 }

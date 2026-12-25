@@ -9,12 +9,14 @@ import SwiftUI
 /// is picked goes into `composer`.
 struct AttachMenu<Label: View>: View {
     let composer: ComposerModel
-    /// The session whose composer takes a saved prompt. Nil: the prompts open for reading and editing.
+    /// The session whose composer takes a saved prompt.
     var session: SessionRef?
     /// The agent takes pictures (`SessionAbilities.images`).
     var takesImages = true
     /// "Record a voice message". Nil leaves the entry out.
     var record: (() -> Void)?
+    /// "Saved prompts" where there is no session yet. Nil: the prompts open over the thread.
+    var openPrompts: (() -> Void)?
     /// An attachment was refused, with the sentence to show.
     var onRefusal: (String) -> Void = { _ in }
     @ViewBuilder var label: () -> Label
@@ -32,7 +34,7 @@ struct AttachMenu<Label: View>: View {
             Button("Mention a file", systemImage: "at") {
                 composer.text += (composer.text.isEmpty || composer.text.last?.isWhitespace == true ? "" : " ") + "@"
             }
-            Button("Saved prompts", systemImage: "bookmark") { model.router.present(.prompts(insertInto: session)) }
+            Button("Saved prompts", systemImage: "bookmark") { if let openPrompts { openPrompts() } else { model.router.present(.prompts(insertInto: session)) } }
             if let record { Button("Record a voice message", systemImage: "mic", action: record) }
         } label: {
             label()

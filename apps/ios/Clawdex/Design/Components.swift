@@ -210,32 +210,6 @@ struct EmptyState<Actions: View>: View {
     }
 }
 
-/// A banner: on home a card at the top of the list, in a thread a glass bar above the composer.
-struct BannerView: View {
-    let symbol: String
-    var tone = Pill.Tone.attention
-    let title: String
-    let text: String
-    var button: String?
-    var action: () -> Void = {}
-    @Environment(\.cx) private var cx
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Space.x10) {
-            Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(tone == .done ? cx.done : tone == .failed ? cx.failed : cx.attention).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: Space.x2) {
-                Text(title).font(CxFont.labelStrong).foregroundStyle(cx.textPrimary)
-                Text(text).font(CxFont.label).foregroundStyle(cx.textSecondary)
-            }
-            Spacer(minLength: 0)
-            if let button { Button(button, action: action).buttonStyle(CxButtonStyle(kind: .secondary, small: true)) }
-        }
-        .padding(.vertical, Space.x10)
-        .padding(.horizontal, Space.x14)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// A section header of a list: "Needs you 2".
 struct SectionHeader: View {
     let title: String

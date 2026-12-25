@@ -5,6 +5,8 @@ import SwiftUI
 /// UI spec: 6.15 Saved prompts.
 struct PromptsScreen: View {
     let insertInto: SessionRef?
+    /// New session, whose composer belongs to no session yet, pushes this screen and takes the chosen prompt itself.
+    var insert: ((SavedPrompt) -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.cx) private var cx
     @State private var search = ""
@@ -19,7 +21,7 @@ struct PromptsScreen: View {
                     .buttonStyle(.plain)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("Delete", systemImage: "trash") { asked = prompt }.tint(cx.failed)
-                        if insertInto != nil { Button("Edit", systemImage: "pencil") { model.router.present(.promptEditor(prompt.id)) }.tint(cx.textMuted) }
+                        if inserts { Button("Edit", systemImage: "pencil") { model.router.present(.promptEditor(prompt.id)) }.tint(cx.textMuted) }
                     }
                     .listRowBackground(cx.bgCard)
                     .listRowSeparatorTint(cx.separator)
@@ -41,14 +43,14 @@ struct PromptsScreen: View {
         }
         .cxScreenList()
         .searchable(text: $search, prompt: "Search prompts")
-        .navigationTitle(insertInto == nil ? "Saved prompts" : "Insert a prompt")
+        .navigationTitle(!inserts ? "Saved prompts" : "Insert a prompt")
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
             if isSheet {
                 ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { model.router.dismissSheet() } }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if insertInto == nil, all.count > 1 { EditButton() }
+                if !inserts, all.count > 1 { EditButton() }
                 Button("New prompt", systemImage: "plus") { model.router.present(.promptEditor(nil)) }
             }
         }
@@ -58,10 +60,12 @@ struct PromptsScreen: View {
         }
     }
 
+    private var inserts: Bool { insertInto != nil || insert != nil }
     /// Opened over a composer, and not from Settings.
     private var isSheet: Bool { model.router.sheets.contains { if case .prompts = $0 { true } else { false } } }
 
     private func choose(_ prompt: SavedPrompt) {
+        if let insert { return insert(prompt) }
         guard let insertInto else { return model.router.present(.promptEditor(prompt.id)) }
         if let composer = model.feed(insertInto)?.composer { composer.text = composer.text.isEmpty ? prompt.text : composer.text + "\n" + prompt.text }
         model.router.dismissSheet()

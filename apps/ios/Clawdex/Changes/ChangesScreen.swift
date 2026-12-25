@@ -250,10 +250,9 @@ private struct ChangesView: View {
         VStack(spacing: Space.x8) {
             if let store = model.computer(opened.ref.computer), let failure = failure(of: store.link) {
                 let copy = Wording.link(failure, computer: store.computer.name)
-                BannerView(symbol: failure.needsPerson ? "exclamationmark.triangle.fill" : "wifi.slash", title: copy.text, text: copy.detail ?? "Showing what was read before.", button: copy.action.label) {
+                BannerBar(symbol: failure.needsPerson ? "exclamationmark.triangle.fill" : "wifi.slash", title: copy.text, text: copy.detail ?? "Showing what was read before.", button: copy.action.label) {
                     model.act(on: HomeNotice(id: store.id, computerName: store.computer.name, failure: failure))
                 }
-                .cxGlass(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             }
             if !store.files.isEmpty { dock }
         }

@@ -141,6 +141,9 @@ private struct OptionGroup: View {
                 Toggle(isOn: Binding(get: { value == .flag(true) }, set: { choose(.flag($0)) })) { title(option.name, detail: option.detail) }
                     .modifier(RowSpace())
             }
+        } else if option.choices.isEmpty {
+            // Of a kind this app does not know: it can be read, not changed.
+            GroupedCard { GroupedRow(title: option.name, subtitle: option.detail, value: { if case .text(let text) = value { text } else { nil } }()) }
         } else if (2...4).contains(option.choices.count), option.choices.allSatisfy({ $0.detail == nil }), !largeText {
             GroupedCard {
                 VStack(alignment: .leading, spacing: Space.x8) {

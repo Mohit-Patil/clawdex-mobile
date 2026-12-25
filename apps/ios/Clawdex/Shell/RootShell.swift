@@ -105,6 +105,7 @@ struct PaneShell: View {
             }
         }
         .padding(ShellLayout.paneGap)
+        .onChange(of: router.canHideSidebar, initial: true) { _, can in if !can { router.sidebarHidden = false } }
     }
 
     /// The selected session. Without an inspector, Changes is pushed over it.

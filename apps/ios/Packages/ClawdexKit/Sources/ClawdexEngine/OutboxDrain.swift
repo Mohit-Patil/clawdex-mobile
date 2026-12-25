@@ -256,7 +256,7 @@ extension AppModel {
     }
 
     /// Says over every screen why something did not start. It leaves after 6 s.
-    func showRefusal(_ sentence: String) {
+    public func showRefusal(_ sentence: String) {
         banner = AppBanner(title: sentence, text: "")
         drainWork.refusals += 1
         let mine = drainWork.refusals
