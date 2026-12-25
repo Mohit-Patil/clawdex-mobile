@@ -5,6 +5,16 @@ import Foundation
 struct LinkWork {
     /// Counts opens and closes. Work that was started for an earlier value does nothing when it finishes.
     var attempt = 0
+    /// A hello is being applied: `onChange` is called once, after `onHello`, so nothing acts on half of it.
+    var isGreeting = false
+    /// Trouble was shown since the link was last online.
+    var wasAway = false
+    var indexIsDirty = false
+    var indexTimer: Task<Void, Never>?
+    /// The last write or removal of this computer's saved files; the next one waits for it, so they keep their order.
+    var filing: Task<Void, Never>?
+    /// The computer was removed: nothing of it is saved any more.
+    var isRemoved = false
 }
 
 /// What a computer's store does with its connection: carrying out the machine's effects and applying what the link delivers.
@@ -24,7 +34,17 @@ extension ComputerStore {
     /// `trouble`, and `onChange()` is called when `link` changed. A link that was online and is not any more tells
     /// every feed (`SessionFeed.linkLost`).
     package func perform(_ effects: [ConnectionEffect]) {
-        // Seam body. The links piece implements it.
+        for effect in effects {
+            switch effect {
+            case .open(let index): open(index)
+            case .close: closeLink()
+            case .schedule(let seconds): retry(after: seconds)
+            case .cancelSchedule:
+                retryTimer?.cancel()
+                retryTimer = nil
+            }
+        }
+        showLink()
     }
 
     /// Applies what the link delivers while it is up. Rules:
@@ -38,7 +58,39 @@ extension ComputerStore {
     /// - `.feed`: handed to the session's feed (`SessionFeed.apply`). `.git`, `.bridge`: stored. `.closed`:
     ///   `handle(.lost(failure))`.
     package func apply(_ event: LinkEvent) {
-        // Seam body. The links piece implements it.
+        switch event {
+        case .sessions(let changed, let removed, let cursor):
+            let replaced = Set(removed + changed.map(\.id))
+            sessions = IndexRules.sorted(sessions.filter { !replaced.contains($0.id) } + changed)
+            unconfirmed.subtract(replaced)
+            indexCursor = cursor
+        case .agents(let list):
+            agents = list
+            (sessions, unconfirmed) = IndexRules.settle(sessions, unconfirmed: unconfirmed, agents: list)
+            for feed in feeds.values {
+                feed.rederive() // a failed run's card offers what its agent can do now
+                Task { await feed.reopen() }
+            }
+        case .request(let request):
+            guard take(request) else { return }
+        case .feed(let session, let events):
+            feeds[session]?.apply(events)
+            // A message the bridge had queued may have started: the outbox is settled.
+            guard events.contains(where: \.concernsTheOutbox) else { return }
+            return onChange()
+        case .git(let changes):
+            guard git[changes.cwd] != changes else { return }
+            git[changes.cwd] = changes
+            for feed in feeds.values where feed.summary.cwd == changes.cwd { feed.rederive() }
+            return
+        case .bridge(let status):
+            return self.status = status
+        case .closed(let failure):
+            return handle(.lost(failure))
+        }
+        savedAt = env?.now()
+        saveIndexSoon()
+        onChange()
     }
 
     /// Writes `index/<computer>.json` when the index changed since the last write, and every feed's snapshot
@@ -46,6 +98,231 @@ extension ComputerStore {
     /// every hello and at most every 2 s after a change. `AppModel.enteredBackground` calls this before it stops
     /// the link.
     package func saveNow() async {
-        // Seam body. The links piece implements it.
+        if liveLink != nil {
+            savedAt = env?.now()
+            linkWork.indexIsDirty = true
+        }
+        writeIndex()
+        for feed in feeds.values { await feed.saveSnapshot() }
+        await linkWork.filing?.value
+    }
+
+    /// Names the link that is up. A call that failed on an earlier one says nothing about this one.
+    var linkNumber: Int { linkWork.attempt }
+
+    /// The computer leaves this phone: stops its connection and deletes its index and feed files. What was still to be
+    /// written is not written any more.
+    func removeSaved() async {
+        linkWork.isRemoved = true
+        handle(.stop)
+        for feed in feeds.values { feed.load = .gone } // a feed that is gone saves nothing
+        removeFiles()
+        await linkWork.filing?.value
+    }
+
+    // MARK: - The link
+
+    /// `link` follows the machine: trouble 0.8 s late, recovery at once.
+    private func showLink() {
+        let before = link
+        link = trouble.update(machine.state, now: env?.now() ?? Date())
+        if link == machine.state {
+            troubleTimer?.cancel()
+            troubleTimer = nil
+        } else if troubleTimer == nil, let env {
+            troubleTimer = Task { [weak self] in
+                await env.sleep(Motion.troubleDelay)
+                guard let self, !Task.isCancelled else { return }
+                self.troubleTimer = nil
+                self.showLink()
+            }
+        }
+        switch link {
+        case .waiting, .blocked: linkWork.wasAway = true
+        case .idle, .connecting, .online: break
+        }
+        if link != before, !linkWork.isGreeting { onChange() }
+    }
+
+    private func open(_ index: Int) {
+        guard let env else { return }
+        closeLink()
+        let mine = linkWork.attempt
+        let endpoint = computer.endpoints.indices.contains(index) ? computer.endpoints[index] : nil
+        opening = Task { [weak self, id, indexCursor] in
+            do {
+                guard let endpoint else { throw BridgeError(.offline) }
+                guard let token = try env.secrets.read(.token(id, endpoint: endpoint.id)) else { throw BridgeError(.unauthorized) }
+                let (link, hello) = try await env.links.open(endpoint, token: token, resume: indexCursor)
+                guard let self, self.linkWork.attempt == mine else { return await link.close() }
+                self.opened(link, hello, at: endpoint)
+            } catch {
+                guard let self, self.linkWork.attempt == mine else { return }
+                self.handle(.lost((error as? BridgeError)?.linkFailure ?? .unreachable))
+            }
+        }
+    }
+
+    /// The handshake passed. Everything up to `onHello` happens in one step.
+    private func opened(_ link: any BridgeLink, _ hello: Hello, at endpoint: Endpoint) {
+        opening = nil
+        liveLink = link
+        linkWork.isGreeting = true
+        apply(hello)
+        computer.bridgeID = hello.bridge.bridgeID
+        if let index = computer.endpoints.firstIndex(where: { $0.id == endpoint.id }) {
+            var answered = computer.endpoints.remove(at: index)
+            answered.lastConnectedAt = env?.now()
+            computer.endpoints.insert(answered, at: 0)
+        }
+        handle(.opened)
+        let mine = linkWork.attempt
+        reader = Task { [weak self] in
+            for await event in link.events() {
+                guard let self, self.linkWork.attempt == mine else { return }
+                self.apply(event)
+            }
+        }
+        Task { _ = try? await link.call(SetPresence(active: true)) }
+        for feed in feeds.values {
+            feed.requestsChanged()
+            Task { await feed.reopen(dropCursors: hello.isNewInstance) }
+        }
+        onHello(hello)
+        linkWork.isGreeting = false
+        linkWork.wasAway = false
+        onChange()
+        Task { [weak self] in
+            let status = try? await link.call(LoadBridgeStatus())
+            if let self, let status, self.linkWork.attempt == mine { self.status = status }
+        }
+        Task { [weak self] in
+            let projects = try? await link.call(ListProjects())
+            if let self, let projects, self.linkWork.attempt == mine { self.projects = projects }
+        }
+    }
+
+    private func apply(_ hello: Hello) {
+        if let known = computer.bridgeID, known != hello.bridge.bridgeID { dropCaches() }
+        bridge = hello.bridge
+        agents = hello.agents
+        (sessions, unconfirmed) = IndexRules.merge(hello, into: sessions, unconfirmed: unconfirmed)
+        showPages(after: hello)
+        let open = Set(hello.openRequests.map(\.id))
+        let closed = openRequests.filter { $0.state == .open && !open.contains($0.id) }.map(\.id)
+        openRequests = hello.openRequests
+        if !closed.isEmpty { onClosed(closed, []) }
+        indexCursor = hello.cursor
+        savedAt = env?.now()
+        linkWork.indexIsDirty = true
+        writeIndex()
+    }
+
+    /// The address reaches another bridge now: nothing the phone holds of this computer is about it.
+    private func dropCaches() {
+        sessions = []
+        unconfirmed = []
+        projects = []
+        status = nil
+        git = [:]
+        previews = []
+        controlsCache = [:]
+        for feed in feeds.values { feed.load = .gone }
+        feeds = [:]
+        removeFiles()
+    }
+
+    /// Ends the open that is on its way, or the live link. Its waiting calls fail with `.offline`.
+    private func closeLink() {
+        linkWork.attempt += 1
+        opening?.cancel()
+        opening = nil
+        reader?.cancel()
+        reader = nil
+        guard let old = liveLink else { return }
+        liveLink = nil
+        savedAt = env?.now()
+        saveIndexSoon()
+        for feed in feeds.values { feed.linkLost() }
+        Task { await old.close() }
+    }
+
+    private func retry(after seconds: Double) {
+        guard let env else { return }
+        retryTimer?.cancel()
+        retryTimer = Task { [weak self] in
+            await env.sleep(seconds)
+            guard let self, !Task.isCancelled else { return }
+            self.retryTimer = nil
+            self.handle(.retryDue)
+        }
+    }
+
+    /// Stores a request. Returns false when nothing changed.
+    private func take(_ request: Request) -> Bool {
+        let held = openRequests.firstIndex { $0.id == request.id }
+        let wasClosed = held.map { openRequests[$0].state != .open } ?? false
+        if let held {
+            guard openRequests[held] != request, !(wasClosed && request.state == .open) else { return false }
+            openRequests[held] = request
+        } else {
+            openRequests.append(request)
+        }
+        if request.state != .open, !wasClosed { onClosed([request.id], []) }
+        if let session = request.sessionID { feeds[session]?.requestsChanged() }
+        return true
+    }
+
+    // MARK: - The saved index
+
+    /// At most this many rows are saved.
+    private static let savedRows = 500
+
+    private func saveIndexSoon() {
+        linkWork.indexIsDirty = true
+        guard linkWork.indexTimer == nil, let env else { return }
+        linkWork.indexTimer = Task { [weak self] in
+            await env.sleep(2)
+            self?.linkWork.indexTimer = nil
+            self?.writeIndex()
+        }
+    }
+
+    private func writeIndex() {
+        guard linkWork.indexIsDirty, !linkWork.isRemoved, let bridge, let savedAt else { return }
+        linkWork.indexIsDirty = false
+        let snapshot = IndexSnapshot(bridgeID: bridge.bridgeID, cursor: indexCursor, savedAt: savedAt, bridge: bridge, agents: agents,
+                                     sessions: Array(sessions.prefix(ComputerStore.savedRows)))
+        guard let data = try? Storage.encoder().encode(Stored(snapshot)) else { return }
+        let file = Storage.index(id)
+        afterFiling { try? await $0.write(data, to: file) }
+    }
+
+    private func removeFiles() {
+        let index = Storage.index(id), folder = "feeds/\(Storage.safe(id.rawValue))/"
+        afterFiling { files in
+            try? await files.remove(index)
+            for feed in (try? await files.list(.cache, prefix: folder)) ?? [] { try? await files.remove(StoredFile(.cache, feed.path)) }
+        }
+    }
+
+    private func afterFiling(_ work: @escaping @Sendable (any FileStore) async -> Void) {
+        guard let files = env?.files else { return }
+        let last = linkWork.filing
+        linkWork.filing = Task {
+            await last?.value
+            await work(files)
+        }
+    }
+}
+
+private extension FeedEvent {
+    /// The event can say what became of a message the bridge had queued.
+    var concernsTheOutbox: Bool {
+        switch self {
+        case .session, .turn: true
+        case .item(let item): if case .user = item.content { true } else { false }
+        case .textDelta, .position, .lost, .reset: false
+        }
     }
 }

@@ -2,10 +2,32 @@ import ClawdexDomain
 import Foundation
 
 /// What this file keeps between calls. Only this file adds fields to it and reads them.
-struct LinkActionWork {}
+struct LinkActionWork {
+    /// Where the index continues. Nil while `hasMoreSessions`: from the top.
+    var nextPage: String?
+    /// The computer said since the launch whether there are older rows.
+    var knowsPages = false
+    var isLoadingPage = false
+}
 
 /// What a person does to a computer's sessions, agents and bridge. Each call reports its failure as the catalogue's sentence.
 extension ComputerStore {
+    /// A hello was applied: where the index continues now. A hello that holds only changes says nothing about it, so
+    /// what was known stays; after a launch from the saved index nothing is known, and the index is read from the top.
+    func showPages(after hello: Hello) {
+        if hello.replacesIndex {
+            showNextPage(hello.nextPage)
+        } else if !actionWork.knowsPages {
+            hasMoreSessions = sessions.count >= LoadSessions().limit
+        }
+    }
+
+    private func showNextPage(_ page: String?) {
+        actionWork.nextPage = page
+        actionWork.knowsPages = true
+        hasMoreSessions = page != nil
+    }
+
     /// The Earlier shelf reached its end: loads the next page of the index.
     public func loadMoreSessions() async {}
 
