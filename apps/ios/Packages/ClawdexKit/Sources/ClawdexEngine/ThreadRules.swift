@@ -14,8 +14,8 @@ public enum ThreadBanner: Equatable, Sendable {
     /// The rows are the copy on this phone. `message`: why the bridge has no history; nil while it reads.
     case history(message: String?)
 
-    /// First match wins: the connection, a session that was refused, the lock, the queue, the history. A thread without rows has no
-    /// banner for the last three of them that speak of saved rows: it shows the sentence in their place. While a new try runs the
+    /// First match wins: the connection, a session that was refused, the lock, the queue, the history. A thread without rows
+    /// shows a failure and a missing history in their place, not in a banner. While a new try runs the
     /// link names no cause: `lastFailure`, the one before it, stays. A first attempt says nothing while the rows count as current.
     public static func resolve(link: LinkState, rowsAreCurrent: Bool, lastFailure: LinkFailure?, load: SessionFeed.Load, hasRows: Bool,
                                lock: SessionLock, hold: QueueHold?, history: HistoryState, now: Date) -> ThreadBanner? {
@@ -26,6 +26,8 @@ public enum ThreadBanner: Equatable, Sendable {
         case .idle, .connecting, .online: break
         }
         if case .saved(_, let problem?) = load { return .problem(problem) }
+        // Rows without a saved copy: messages that wait on the phone.
+        if hasRows, case .failed(let problem) = load { return .problem(problem) }
         if lock == .elsewhere { return .elsewhere }
         if let hold { return .queue(hold) }
         guard hasRows else { return nil }
@@ -70,9 +72,6 @@ public enum ThreadRules {
 }
 
 extension Wording {
-    public static let backOnline = "Back online"
-    /// "1 queued message sent." Empty when none was.
-    public static func sentAfterReconnect(_ count: Int) -> String { count > 0 ? "\(Wording.count(count, "queued message")) sent." : "" }
     public static func isOffline(_ computer: String) -> String { "\(computer) is offline" }
     public static func openElsewhere(_ computer: String) -> String { "Open in another program on \(computer)" }
     public static func stillReading(_ computer: String) -> String { "\(computer) is still reading this session." }

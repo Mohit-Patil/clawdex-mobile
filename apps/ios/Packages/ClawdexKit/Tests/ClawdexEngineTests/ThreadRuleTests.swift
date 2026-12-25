@@ -18,6 +18,7 @@ struct ThreadRuleTests {
         #expect(banner(.waiting(retryAt: t0, cause: .timedOut), load: problem, lock: .elsewhere) == .link(.timedOut, retryAt: t0))
         #expect(banner(.waiting(retryAt: .distantFuture, cause: .phoneOffline)) == .link(.phoneOffline, retryAt: nil))
         #expect(banner(load: problem, lock: .elsewhere, hold: hold) == .problem(copy))
+        #expect(banner(load: .failed(copy)) == .problem(copy) && banner(load: .failed(copy), rows: false) == nil)
         #expect(banner(lock: .elsewhere, hold: hold, history: .loading) == .elsewhere)
         #expect(banner(hold: hold, history: .loading) == .queue(hold))
         #expect(banner(history: .loading) == .history(message: nil))
@@ -41,7 +42,7 @@ struct ThreadRuleTests {
     @Test func words() {
         #expect(ThreadRules.shortPath("/Users/sam/code/api") == "~/code/api" && ThreadRules.shortPath("/home/sam") == "~" && ThreadRules.shortPath("/srv/api") == "/srv/api")
         #expect(Wording.agentLine(Agent(id: "a", name: "A", version: "2.18.0", auth: .unknown), computer: "studio-mac") == "studio-mac · 2.18.0")
-        #expect(Wording.sentAfterReconnect(1) == "1 queued message sent." && Wording.sentAfterReconnect(0).isEmpty && Wording.recording(67) == "1:07")
+        #expect(Wording.recording(67) == "1:07")
         let options = [SessionOption(id: "x", name: "X", value: .flag(true)), SessionOption(id: "m", name: "M", category: .model, value: .text("")), SessionOption(id: "o", name: "O", category: .mode, value: .text(""))]
         #expect(ThreadRules.ordered(options).map(\.id) == ["o", "m", "x"])
     }
