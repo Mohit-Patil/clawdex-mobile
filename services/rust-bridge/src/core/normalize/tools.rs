@@ -1,11 +1,12 @@
 //! Tool calls: what they are, where they stand and what they print (sections 7.3 and 7.4).
 
-use super::{ended, ends::is_asked_about, first_line, list, string, NoTurn, Step};
+use super::{ended, ends::open_request, first_line, list, string, NoTurn, Step};
 use crate::{
     acp::profile::{AgentProfile, ReviewShape},
     core::{
         model::{
-            ItemBody, ItemStatus, Location, McpTool, Review, ReviewStatus, ToolBody, ToolKind,
+            ItemBody, ItemStatus, Location, McpTool, RequestKind, Review, ReviewStatus, ToolBody,
+            ToolKind,
         },
         timeline::INPUT_BYTES,
     },
@@ -109,8 +110,9 @@ impl Step<'_> {
         let stopping = self.ctx.stopping && item.turn_id.as_deref() == self.ctx.active_turn;
         let failed = matches!(tool.exit_code, Some(Some(code)) if code != 0);
         let status = next_status(item.status, string(update, "status"), stopping, failed);
-        let has_started = status == ItemStatus::Running && !is_asked_about(self.timeline, id);
-        if has_started && tool.started_at.is_none() {
+        let waits = open_request(self.timeline, id)
+            .is_some_and(|request| request.kind == RequestKind::Approval);
+        if status == ItemStatus::Running && !waits && tool.started_at.is_none() {
             tool.started_at = Some(self.ctx.now);
         }
         if ended(status) && tool.ended_at.is_none() {

@@ -62,16 +62,17 @@ fn allowed(request: &Request, resolution: &Resolution) -> Option<bool> {
     Some(!rejects(option.kind))
 }
 
-/// Whether the person is asked about an item and has not answered.
-pub(super) fn is_asked_about(timeline: &Timeline, item_id: &str) -> bool {
-    // The request stands after the item.
+/// The open request about an item.
+pub(super) fn open_request<'t>(timeline: &'t Timeline, item_id: &str) -> Option<&'t Request> {
+    // It stands after the item.
     let later = timeline.items().iter().rev();
-    let mut later = later.take_while(|item| item.id != item_id);
-    later.any(|item| match &item.body {
-        ItemBody::Request { request } => {
-            request.state == RequestState::Open && request.about_item_id.as_deref() == Some(item_id)
-        }
-        _ => false,
+    let later = later.take_while(|item| item.id != item_id);
+    let mut requests = later.filter_map(|item| match &item.body {
+        ItemBody::Request { request } => Some(request),
+        _ => None,
+    });
+    requests.find(|request| {
+        request.state == RequestState::Open && request.about_item_id.as_deref() == Some(item_id)
     })
 }
 
@@ -96,7 +97,7 @@ pub fn end_turn(timeline: &mut Timeline, id: &str, end: &LedgerEnd) {
                 tool.background = Some(true);
                 timeline.put_item(item);
             }
-            _ if is_completed && is_asked_about(timeline, &item.id) => {}
+            _ if is_completed && open_request(timeline, &item.id).is_some() => {}
             ItemBody::Assistant | ItemBody::Thought | ItemBody::Plan { .. } => {
                 item.status = ItemStatus::Done;
                 timeline.put_item(item);

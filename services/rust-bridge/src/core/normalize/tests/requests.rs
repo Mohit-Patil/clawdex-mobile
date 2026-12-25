@@ -343,6 +343,9 @@ fn a_question_names_the_call_that_it_came_from() {
     let request = question(&mut live, json!({ "toolCallId": "c1" }));
     assert_eq!(request.about_item_id.as_deref(), Some("t2:c1"));
     assert_eq!(request.title, "Question");
+    // Unlike one to approve, it works while the person thinks.
+    live.call(json!({ "status": "in_progress" }));
+    assert_eq!(live.item("t2:c1")["tool"]["startedAt"], 4);
 
     // Codex names a call that it does not show.
     let mut live = Live::new("codex");
