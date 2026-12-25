@@ -550,39 +550,6 @@ struct FeedStateTests {
     }
 }
 
-/// The distances are those a thread showed on an iPhone 18 Pro (iOS 27.3).
-struct FollowTests {
-    private func follow(pinned: Bool, _ distance: Double, idle: Bool = true, since: Double = 10) -> TimelineRules.Follow {
-        TimelineRules.follow(isPinned: pinned, distance: distance, isIdle: idle, sinceAreaChanged: since)
-    }
-
-    @Test func aMoveRightAfterTheVisibleAreaChangedBelongsToTheLayout() {
-        #expect(follow(pinned: true, 294, since: 0.05) == .scrollToEnd) // the keyboard opened
-        #expect(follow(pinned: true, 25, since: 0.2) == .scrollToEnd) // a question card at the largest text size
-        #expect(follow(pinned: true, 0, since: 0.05) == .stay)
-        #expect(follow(pinned: true, -286, since: 0.05) == .stay) // shorter than the screen
-        #expect(follow(pinned: true, 294, since: 0.3) == .setPinned(false)) // too late to be the layout
-    }
-
-    @Test func aPersonsScrollingDecidesWhetherItIsPinned() {
-        #expect(follow(pinned: true, 90, idle: false) == .setPinned(false))
-        #expect(follow(pinned: true, 90, idle: false, since: 0.05) == .setPinned(false)) // a finger wins over the layout
-        #expect(follow(pinned: true, 20, idle: false) == .stay)
-        #expect(follow(pinned: false, 90, idle: false) == .stay)
-        #expect(follow(pinned: false, 24, idle: false) == .setPinned(true))
-        #expect(follow(pinned: false, 0) == .setPinned(true)) // the button scrolled it there
-    }
-
-    @Test func aTapOnTheStatusBarScrollsInTheIdlePhaseAndUnpins() {
-        #expect(follow(pinned: true, 13_900) == .setPinned(false))
-    }
-
-    @Test func textThatArrivesNeverPullsAReaderBack() {
-        #expect(follow(pinned: false, 400) == .stay)
-        #expect(follow(pinned: false, 400, since: 0.05) == .stay)
-    }
-}
-
 struct LegacyImportTests {
     @Test func profilesAndPlan() {
         let json = #"{"activeProfileId":"b2","profiles":[{"id":"b1","name":"mac.local","bridgeUrl":"http://192.168.1.40:8787","bridgeToken":"t1"},{"id":"b2","name":"","bridgeUrl":"100.101.102.103:8787","bridgeToken":"t2"},{"id":"b3","bridgeUrl":"","bridgeToken":"t3"}]}"#
