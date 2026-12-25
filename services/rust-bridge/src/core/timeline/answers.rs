@@ -10,7 +10,7 @@ use crate::{
         error::{CoreError, Result},
         model::{
             ErrorCode, HistoryPage, Item, ItemBody, Opened, Part, PartChunk, Request, RequestState,
-            Rev, SyncMode, Turn,
+            Rev, SessionDetail, SyncMode, Turn,
         },
     },
     id::instance,
@@ -24,8 +24,7 @@ impl Timeline {
     /// `session.open`: what changed after `have` when it is known here and at most 200 turns and
     /// items did, else the newest items.
     pub fn open(&self, have: Option<Rev>, limit: usize) -> Opened {
-        let mut session = self.session.clone();
-        limits::session(&mut session);
+        let session = self.detail();
         let requests = self.open_requests();
         let taken = ENVELOPE_BYTES + json_len(&session) + json_len(&requests);
         let room = FRAME_BYTES.saturating_sub(taken);
@@ -43,6 +42,13 @@ impl Timeline {
             requests,
             before: page.before,
         }
+    }
+
+    /// The session as an answer or a change shows it.
+    pub fn detail(&self) -> SessionDetail {
+        let mut session = self.session.clone();
+        limits::session(&mut session);
+        session
     }
 
     /// Everything, nothing cut. `None` when `have` is the value of now.

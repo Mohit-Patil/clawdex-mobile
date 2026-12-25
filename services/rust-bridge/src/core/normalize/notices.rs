@@ -9,8 +9,13 @@ use crate::core::{
 /// What happened to the turn.
 #[derive(Debug, Clone, Copy)]
 pub enum TurnNotice<'a> {
-    /// The turn runs in another mode than the person chose. Both are the values of the option.
-    ModeNotApplied { chosen: &'a str, current: &'a str },
+    /// The turn runs with another value of an option than the person chose. `what` is the option as
+    /// a sentence names it: `mode`.
+    NotApplied {
+        what: &'a str,
+        chosen: &'a str,
+        current: &'a str,
+    },
     /// It failed: T3, T13 and T14.
     Failed(&'a TurnError),
     /// The agent did not confirm that it stopped (T16).
@@ -23,12 +28,20 @@ pub fn turn_notice(timeline: &mut Timeline, ctx: &Ctx, notice: TurnNotice) {
     let mut memory = Normalizer::default();
     let mut step = Step::new(&mut memory, timeline, ctx);
     match notice {
-        TurnNotice::ModeNotApplied { chosen, current } => {
+        TurnNotice::NotApplied {
+            what,
+            chosen,
+            current,
+        } => {
             let text = format!(
-                "{name} did not accept mode \"{chosen}\". This turn runs in mode \"{current}\"."
+                "{name} did not accept {what} \"{chosen}\". This turn runs in {what} \"{current}\"."
             );
+            let mut title = format!("{what} not applied");
+            if let Some(first) = title.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
             let level = NoticeLevel::Warning;
-            step.notice("Mode not applied", &text, level, "mode_not_applied");
+            step.notice(&title, &text, level, "mode_not_applied");
         }
         TurnNotice::Failed(error) => {
             let code = word(error.code);

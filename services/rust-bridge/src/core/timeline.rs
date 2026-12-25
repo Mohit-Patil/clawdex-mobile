@@ -118,6 +118,13 @@ impl Timeline {
         self.item_at.get(id).map(|&at| &self.items[at])
     }
 
+    /// Whether all that this step changed until now is text or output that goes on. It can be joined
+    /// with what comes next.
+    pub fn only_grew(&self) -> bool {
+        let grew = |how: &How| *how != How::Whole;
+        self.session == self.committed && self.reset.is_none() && self.changes.values().all(grew)
+    }
+
     /// The text of the item with everything that it does not show.
     pub fn text(&self, item_id: &str) -> &str {
         match self.item_at.get(item_id) {

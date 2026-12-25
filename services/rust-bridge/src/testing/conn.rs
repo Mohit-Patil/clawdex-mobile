@@ -85,6 +85,11 @@ impl FakeConn {
         }
     }
 
+    /// A call or notification that nobody took yet. For tests that do not know what comes.
+    pub fn next(&self) -> Option<Call> {
+        self.calls.try_lock().ok()?.try_recv().ok()
+    }
+
     /// Fails when the bridge sent something that `expect` did not take, or does so without waiting
     /// for time to pass. Needs paused time.
     pub async fn expect_nothing(&self) {

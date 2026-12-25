@@ -84,7 +84,7 @@ pub struct Registry {
     pub ledger: Arc<Ledger>,
     pub index: Arc<Index>,
     pub now: Clock,
-    hub: Hub,
+    pub hub: Hub,
     load: Box<Load>,
     sessions: Mutex<Sessions>,
     creations: Creations,

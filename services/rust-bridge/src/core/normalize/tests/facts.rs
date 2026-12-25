@@ -250,7 +250,8 @@ fn what_the_bridge_says_about_a_turn() {
         retry_at: None,
     };
     let crashed = "Agent stopped unexpectedly. Send again to restart it.";
-    let mode = TurnNotice::ModeNotApplied {
+    let mode = TurnNotice::NotApplied {
+        what: "mode",
         chosen: "bypassPermissions",
         current: "default",
     };

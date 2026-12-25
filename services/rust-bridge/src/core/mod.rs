@@ -8,4 +8,5 @@ pub mod ledger;
 pub mod model;
 pub mod normalize;
 pub mod registry;
+pub mod session;
 pub mod timeline;
