@@ -24,6 +24,7 @@ Use the existing docs as the source of truth instead of duplicating them in code
 - Voice transcription architecture: `docs/voice-transcription.md`
 - Push notifications (bridge-sent turn/approval alerts): `docs/push-notifications.md`
 - EAS and native build/release notes: `docs/eas-builds.md`
+- Releasing the native iOS app: `docs/ios-release.md`
 - Open-source and notice obligations: `docs/open-source-license-requirements.md`
 - App review template: `docs/app-review-notes.md`
 - App-server/CLI parity tracker: `docs/codex-app-server-cli-gap-tracker.md`

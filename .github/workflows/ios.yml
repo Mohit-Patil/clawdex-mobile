@@ -114,6 +114,11 @@ jobs:
             -only-testing:ClawdexUITests/SceneTests/testScenesPad \
             | xcbeautify --renderer github-actions
 
+      # The tests run a debug build. This is the one people get: optimised, for a real device.
+      - name: Build the release
+        if: ${{ matrix.pad && !cancelled() }}
+        run: Tools/release.sh
+
       # Every picture keeps the name its test gave it: <scene>-<device>-<appearance>-<size>.png
       - name: Collect the screenshots
         if: ${{ !cancelled() }}
