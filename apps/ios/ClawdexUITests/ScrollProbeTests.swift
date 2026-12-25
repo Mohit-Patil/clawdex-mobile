@@ -4,11 +4,51 @@ import XCTest
 /// and stays put once the person has scrolled away. The demo scene `threadStreaming` never stops writing, 20 words a second.
 /// "Scroll to latest" shows exactly when the end of the text is out of view. If this fails: design I5, "would change".
 final class ScrollProbeTests: XCTestCase {
-    @MainActor func testListFollowsStreamingTextOnlyWhilePinned() {
+    /// What the list wrote about itself (`TimelineProbe` in the app).
+    private struct Place {
+        var row = "", y = 0.0, height = 0.0
+        /// The furthest the text moved up in one frame while the list was away from its end.
+        var up = 0.0
+    }
+    private static let file = NSTemporaryDirectory() + "scroll-probe.txt"
+
+    @MainActor private func start() -> XCUIApplication {
         continueAfterFailure = true
-        let app = XCUIApplication.started(in: "threadStreaming")
+        try? FileManager.default.removeItem(atPath: Self.file)
+        let app = XCUIApplication()
+        app.launchArguments = ["-ClawdexDemo", "YES", "-ClawdexScene", "threadStreaming"]
+        app.launchEnvironment["CLAWDEX_SCROLL_PROBE"] = Self.file
+        app.launch()
+        XCTAssertTrue(app.element("thread.list").waitForExistence(timeout: 10))
+        return app
+    }
+
+    private func place() throws -> Place {
+        let parts = try XCTUnwrap(try? String(contentsOfFile: Self.file, encoding: .utf8), "the list wrote nothing").split(separator: " ")
+        XCTAssertEqual(parts.count, 5)
+        return try Place(row: String(parts[1]), y: XCTUnwrap(Double(parts[2])), height: XCTUnwrap(Double(parts[3])), up: XCTUnwrap(Double(parts[4])))
+    }
+
+    /// Taps the button in its middle. When that does nothing, says what was tapped and whether a tap on its upper edge works: then
+    /// something of the bottom bar lies over the button and takes the touch.
+    @MainActor private func tapLatest(_ app: XCUIApplication, _ round: Int) {
+        let latest = app.element("thread.latest"), field = app.element("composer.field")
+        guard latest.waitForExistence(timeout: 3) else { return XCTFail("round \(round): no button after scrolling away") }
+        let frame = latest.frame, isHittable = latest.isHittable
+        latest.tap()
+        if latest.waitForNonExistence(timeout: 1) { return }
+        let corner = app.coordinate(withNormalizedOffset: .zero)
+        var worked = "nothing"
+        for (name, y) in [("its middle, by coordinate", frame.midY), ("its upper edge", frame.minY + 4)] {
+            corner.withOffset(CGVector(dx: frame.midX, dy: y)).tap()
+            if latest.waitForNonExistence(timeout: 1) { worked = name; break }
+        }
+        XCTFail("round \(round): the tap on \(frame) did nothing (hittable: \(isHittable), message field: \(field.frame)). What worked: \(worked)")
+    }
+
+    @MainActor func testListFollowsStreamingTextOnlyWhilePinned() {
+        let app = start()
         let list = app.element("thread.list"), latest = app.element("thread.latest"), field = app.element("composer.field")
-        XCTAssertTrue(list.waitForExistence(timeout: 10))
 
         // 1. At the newest row: the list follows.
         for second in 1...3 {
@@ -40,9 +80,61 @@ final class ScrollProbeTests: XCTestCase {
         keepPicture("probe-stream-scrolled-away")
 
         // 4. Back to the end: the list follows again.
-        latest.tap()
+        tapLatest(app, 1)
         sleep(2)
-        XCTAssertFalse(latest.exists, "the list did not return to the newest row")
+        XCTAssertFalse(latest.exists, "the list did not stay at the newest row")
         keepPicture("probe-stream-back")
+    }
+
+    /// "Scroll to latest" runs on every tap, with the keyboard down and text growing.
+    @MainActor func testLatestGoesToTheEndEveryTime() {
+        let app = start()
+        for round in 1...3 {
+            app.element("thread.list").swipeDown()
+            sleep(1)
+            tapLatest(app, round)
+        }
+    }
+
+    /// Fast swipes towards older text while new rows arrive below: in no frame does the text go the other way.
+    @MainActor func testAFastSwipeNeverMovesTheTextBack() throws {
+        let app = start()
+        sleep(8) // a thread several screens long
+        for _ in 0..<3 {
+            for _ in 0..<5 {
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)), to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            sleep(2)
+            XCTAssertGreaterThan(try place().up, -2, "the text moved up while every swipe went down")
+            tapLatest(app, 0)
+            sleep(3)
+        }
+    }
+
+    /// The device turns there and back: the same row at the same height, to a point.
+    @MainActor func testATurnThereAndBackKeepsTheRow() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .portrait
+        let app = start()
+        sleep(4)
+        for round in 1...3 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 130 + 37 * round)), withVelocity: 400, thenHoldForDuration: 0.3)
+            sleep(1)
+            let before = try place()
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(3)
+            let turned = try place()
+            XCTAssertEqual(turned.row, before.row, "round \(round): another row is at the top after the turn")
+            // A row is lower on a wide screen: the same share of it is above the top.
+            XCTAssertEqual(turned.y, before.y / before.height * turned.height, accuracy: 1, "round \(round), turned")
+            if round == 1 { keepPicture("probe-turned") }
+            XCUIDevice.shared.orientation = .portrait
+            sleep(3)
+            let after = try place()
+            XCTAssertEqual(after.row, before.row, "round \(round): another row is at the top after turning back")
+            XCTAssertEqual(after.y, before.y, accuracy: 1, "round \(round), turned back")
+        }
     }
 }
