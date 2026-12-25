@@ -217,7 +217,7 @@ impl Git {
             "--ahead-behind",
             "--untracked-files=all",
         ];
-        let mut command = self.command(&args, &[]);
+        let mut command = self.look(&args, &[]).await?;
         command.env("LC_ALL", "C");
         let keep = Keep::First(legacy::OUTPUT);
         let ended = self.run(&mut command, "", keep).await?;

@@ -7,6 +7,7 @@ mod changes;
 mod diff;
 mod limits;
 mod names;
+mod programs;
 mod remotes;
 mod restore;
 mod status;
@@ -46,6 +47,10 @@ const SETTINGS: &str = r#"
     renames = false
     submodule = log
     suppressBlankEmpty = true
+[filter "own"]
+    clean = tr a-z A-Z
+[filter "hangs"]
+    clean = ": >../hangs; sleep 1000"
 [format]
     pretty = oneline
 [i18n]

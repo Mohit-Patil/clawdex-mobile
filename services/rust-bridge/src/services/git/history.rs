@@ -19,7 +19,6 @@ pub async fn history(rules: &PathRules, cwd: &str, limit: Option<u64>) -> Result
         "-z",
         "--first-parent",
         "--decorate=short",
-        "--no-show-signature",
         "--encoding=UTF-8",
         "--format=%H%x00%h%x00%s%x00%an%x00%at%x00%D",
         &limit,

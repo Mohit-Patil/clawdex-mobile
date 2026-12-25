@@ -16,7 +16,7 @@ const DIFF: usize = 196_608;
 
 /// A plain unified diff, whatever the settings of the person are. The first one keeps Git from
 /// writing the index.
-pub(super) const PLAIN: [&str; 13] = [
+pub(super) const PLAIN: [&str; 12] = [
     "-c",
     "diff.autoRefreshIndex=false",
     "-c",
@@ -25,7 +25,6 @@ pub(super) const PLAIN: [&str; 13] = [
     "core.quotePath=false",
     "diff",
     "--no-color",
-    "--no-ext-diff",
     "--find-renames",
     "--submodule=short",
     "--src-prefix=a/",
@@ -137,7 +136,7 @@ impl Git {
         fine: &[i32],
         most: usize,
     ) -> Result<Patch> {
-        let mut command = self.command(args, paths);
+        let mut command = self.look(args, paths).await?;
         let ended = self.run(&mut command, "", Keep::First(most)).await?;
         let ended = self.in_time(ended)?;
         if !ended.code.is_some_and(|code| fine.contains(&code)) {

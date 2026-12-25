@@ -1,13 +1,12 @@
 //! The calls that talk to another computer.
 
-use super::{invalid, Git, LONG, OUTPUT};
+use super::{invalid, Git, LONG};
 use crate::{
     core::{
         error::Result,
         model::{GitCloned, GitFetched, GitPulled, GitPushed},
     },
     paths::{PathRules, Purpose},
-    services::program::Keep,
 };
 use std::path::{Component, Path};
 
@@ -89,8 +88,7 @@ pub async fn clone(
 impl Git {
     /// Where a branch goes that has no upstream.
     async fn remote_of_new_branches(&self) -> Result<Option<String>> {
-        let mut command = self.command(&["config", "--get", "remote.pushDefault"], &[]);
-        let ended = self.run(&mut command, "", Keep::First(OUTPUT)).await?;
+        let ended = self.ask(&["config", "--get", "remote.pushDefault"]).await?;
         if ended.code == Some(0) {
             return Ok(Some(ended.stdout.text().trim().to_string()));
         }

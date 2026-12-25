@@ -1,6 +1,6 @@
 //! The folder picker and the search for `@` mentions (docs/bridge-protocol.md, section 8.7).
 
-use super::{blocking, quiet_program, text::first_items};
+use super::{blocking, git::start_nothing, quiet_program, text::first_items};
 use crate::{
     core::{
         error::{CoreError, Result},
@@ -346,9 +346,8 @@ async fn git_files(cwd: &Path) -> Option<(Vec<String>, bool)> {
 async fn git_ls_files(cwd: &Path, which: &[&str]) -> Option<(Vec<String>, bool)> {
     let mut git = quiet_program("git");
     git.arg("-C").arg(cwd);
-    // A repository can name a program here that Git would start.
-    git.args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
-        .args(which);
+    start_nothing(&mut git);
+    git.args(["ls-files", "-z"]).args(which);
     git.env("GIT_OPTIONAL_LOCKS", "0");
     for inherited in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         git.env_remove(inherited);

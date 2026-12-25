@@ -89,8 +89,8 @@ async fn a_hook_that_hangs_ends_with_all_that_it_started() {
 async fn a_question_that_takes_too_long_is_an_error() {
     let place = Place::with(&["a.txt"]);
     let hangs = place.signal("hangs");
-    write_script(&place.root.join("monitor"), ": >../hangs; sleep 1000");
-    place.git(&["config", "core.fsmonitor", "../monitor"]);
+    place.write(".gitattributes", "a.txt filter=hangs\n");
+    place.write("a.txt", "b.txt\n");
     let rules = place.rules();
     let status = tokio::spawn(async move { git::status(&rules, "app").await });
     hangs.arrives().await;

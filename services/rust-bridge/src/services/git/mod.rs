@@ -6,6 +6,7 @@ mod changed;
 mod diff;
 mod history;
 mod legacy;
+mod reading;
 mod remote;
 mod restore;
 mod status;
@@ -15,6 +16,7 @@ pub use changed::tell_changed;
 pub use diff::diff;
 pub use history::history;
 pub(crate) use legacy::GitService;
+pub(super) use reading::start_nothing;
 pub use remote::{clone, fetch, pull, push};
 pub use restore::restore;
 pub use status::status;
@@ -42,7 +44,7 @@ use std::{
 };
 use tokio::{
     process::Command,
-    sync::{Mutex, OwnedMutexGuard},
+    sync::{Mutex, OnceCell, OwnedMutexGuard},
     time::Instant,
 };
 
@@ -139,6 +141,8 @@ struct Git {
     /// Time for the call, however often it runs Git, and when that time is over.
     limit: Duration,
     end: Instant,
+    /// The settings that keep a look from starting the filters of the repository.
+    filters_off: OnceCell<Vec<OsString>>,
     /// Held by a call that writes the index.
     _turn: Option<OwnedMutexGuard<()>>,
 }
@@ -150,6 +154,7 @@ impl Git {
             folder,
             limit,
             end: Instant::now() + limit,
+            filters_off: OnceCell::new(),
             _turn: None,
         }
     }
@@ -158,7 +163,7 @@ impl Git {
     async fn open(rules: &PathRules, cwd: &str, limit: Duration) -> Result<Self> {
         let allowed = |folder: &Path| rules.check(folder, Purpose::Git, &|_| false);
         let mut git = Self::new(allowed(Path::new(cwd))?, limit);
-        let mut command = git.command(&["rev-parse", "--show-toplevel"], &[]);
+        let mut command = git.build(&["rev-parse", "--show-toplevel"], &[], start_nothing);
         // `unusable` compares the words, which are in the language of the computer otherwise.
         command.env("LC_ALL", "C");
         let ended = git.run(&mut command, "", Keep::First(LIST)).await?;
@@ -188,10 +193,22 @@ impl Git {
         Ok(git)
     }
 
-    /// Git with `args`, for the files `paths`. These are names and never patterns.
+    /// Git with `args`, for the files `paths`, for something that a person asked for: it runs their
+    /// hooks and filters. A call that only looks is made by `look`.
     fn command(&self, args: &[&str], paths: &[Vec<u8>]) -> Command {
+        self.build(args, paths, |_| {})
+    }
+
+    /// `paths` are names and never patterns. `options` adds what comes before `args`.
+    fn build(
+        &self,
+        args: &[&str],
+        paths: &[Vec<u8>],
+        options: impl FnOnce(&mut Command),
+    ) -> Command {
         let mut command = Command::new("git");
         command.arg("-C").arg(&self.folder);
+        options(&mut command);
         if paths.is_empty() {
             command.args(args);
         } else {
@@ -223,7 +240,7 @@ impl Git {
 
     /// Asks Git something. Without a complete answer there is only an error.
     async fn read(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let mut command = self.command(args, &[]);
+        let mut command = self.look(args, &[]).await?;
         let ended = self.run(&mut command, "", Keep::First(LIST)).await?;
         let ended = self.in_time(ended)?;
         match ended.code {
