@@ -35,6 +35,7 @@ pub async fn old_edge(core: &FakeCore, root: &Path) -> Arc<Edge> {
         front: Front::new(),
         uploads: Uploads::new(root, state),
         features: hello.features,
+        connected: Arc::default(),
         paths: paths.clone(),
     };
     tokio::spawn(tell_changed(&core.hub(), paths));

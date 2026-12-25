@@ -78,6 +78,7 @@ impl App {
             "method": "bridge/connection/state",
             "params": { "at": now_iso(), "status": "connected", "instanceId": instance() },
         });
+        edge.services.connected.fetch_add(1, Ordering::Relaxed);
         let id = {
             let mut told = edge.told();
             let id = told.enter(socket);
@@ -167,6 +168,7 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         self.edge.told().leave(self.id);
+        self.edge.services.connected.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

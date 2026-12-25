@@ -32,7 +32,7 @@ use futures_util::future::join;
 use project::Shown;
 use std::{
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{atomic::AtomicU64, Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 use tokio::sync::broadcast::{error::RecvError, Receiver};
@@ -61,6 +61,8 @@ pub struct Services {
     /// The sockets of the new apps, for `status`.
     pub(crate) front: Front,
     pub(crate) features: Vec<Feature>,
+    /// How many of these apps are connected.
+    pub(crate) connected: Arc<AtomicU64>,
 }
 
 impl Edge {

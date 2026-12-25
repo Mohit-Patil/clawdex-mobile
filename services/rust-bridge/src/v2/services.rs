@@ -81,10 +81,11 @@ impl Services {
 
     /// What this computer can do. `Edge::features` holds it from the start on.
     pub async fn features(&self) -> Vec<Feature> {
-        let git = quiet_program("git").arg("--version").status().await;
+        // Git fails when nobody takes what it writes.
+        let git = quiet_program("git").arg("--version").output().await;
         let has_voice = blocking(resolve_transcription_auth).await.is_ok();
         let has = [
-            (Feature::Git, git.is_ok_and(|status| status.success())),
+            (Feature::Git, git.is_ok_and(|git| git.status.success())),
             (Feature::Terminal, self.terminal.is_enabled()),
             (Feature::Voice, has_voice),
             (Feature::Preview, self.preview.is_available()),

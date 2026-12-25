@@ -127,6 +127,7 @@ impl Bridge {
             front: front.clone(),
             uploads,
             features: features.clone(),
+            connected: services.shipped_apps.clone(),
             paths,
         };
         let old_apps = legacy::Edge::start(

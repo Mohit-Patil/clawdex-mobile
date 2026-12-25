@@ -180,8 +180,9 @@ impl Step<'_> {
     /// shows it only here.
     fn plan_to_review(&mut self, call: &Value) -> Option<String> {
         let prefix = self.ctx.profile.plan_review_prefix.unwrap_or_default();
-        let plan = string(call, "toolCallId")?.strip_prefix(prefix);
-        let id = self.plan_item(plan).ok()?;
+        let call_id = string(call, "toolCallId")?;
+        let plan = call_id.strip_prefix(prefix).unwrap_or(call_id);
+        let id = self.plan_item(Some(plan)).ok()?;
         if self.timeline.item(&id).is_none() {
             let markdown = call.pointer("/rawInput/plan").and_then(Value::as_str)?;
             self.put_plan(id.clone(), markdown);

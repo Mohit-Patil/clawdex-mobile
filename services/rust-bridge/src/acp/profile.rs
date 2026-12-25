@@ -271,7 +271,7 @@ const GENERIC: AgentProfile = AgentProfile {
     question_decline_ends_turn: None,
     secret_path: None,
     review: None,
-    plan_review_prefix: None,
+    plan_review_prefix: Some("plan-review:"),
     retry_path: None,
     goal_path: None,
     child_update_method: None,
