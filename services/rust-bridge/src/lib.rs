@@ -61,7 +61,7 @@ mod github_auth;
 mod hub;
 mod json_util;
 mod pairing;
-mod paths;
+pub mod paths;
 mod preview;
 mod process_ctl;
 mod protocol;
