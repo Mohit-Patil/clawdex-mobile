@@ -239,16 +239,8 @@ async fn a_path_leads_only_to_what_an_app_may_read() {
     let outside = other.write("b.txt", "x");
     let in_session = other.write("session/c.txt", "x");
     // Both folders lie in the same one.
-    let mut around = root.at("app/../..");
-    around.extend(
-        outside
-            .components()
-            .rev()
-            .take(2)
-            .collect::<Vec<_>>()
-            .iter()
-            .rev(),
-    );
+    let name = other.at("").file_name().unwrap().to_owned();
+    let around = root.at("app/../..").join(name).join("b.txt");
     let (relative, nothing) = (PathBuf::from("app/a.txt"), PathBuf::new());
     for (outside_allowed, path, status, code, field) in [
         (false, &inside, 200, "", ""),

@@ -122,6 +122,13 @@ Also update Expo Go on your phone.
 - Uploads lie under `BRIDGE_WORKDIR/.clawdex-mobile-attachments`, one folder per month. The bridge deletes them after 30 days
 - Ensure `BRIDGE_WORKDIR` is writable
 
+## A folder or file on a Mac does not open
+
+macOS asks before a program may open `Desktop`, `Documents` or `Downloads` for the first time. The question is on the screen of the Mac, and the app says that the computer did not open the file or folder.
+
+- Allow it on the Mac, then try again
+- To change the answer later: `System Settings > Privacy & Security > Files & Folders`
+
 ## Worklets/Reanimated mismatch
 
 ```bash

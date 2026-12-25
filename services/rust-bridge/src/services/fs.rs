@@ -1,6 +1,6 @@
 //! The folder picker and the search for `@` mentions (docs/bridge-protocol.md, section 8.7).
 
-use super::blocking;
+use super::{blocking, quiet_program};
 use crate::{
     core::{
         error::{CoreError, Result},
@@ -14,16 +14,14 @@ use crate::{
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    fs, io,
+    fs, io, iter,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
     io::AsyncReadExt,
-    process::Command,
-    sync::{Mutex, OnceCell},
+    sync::{mpsc, Mutex, OnceCell},
     time::{sleep, timeout},
 };
 
@@ -38,25 +36,29 @@ const MATCHES_MAX: u64 = 200;
 /// How long the files of a folder are remembered: about as long as a person types one name.
 const KEEP: Duration = Duration::from_secs(10);
 
-/// Git gets this much time and room to list a repository. The room is enough for 400,000 files.
-const GIT_TIME: Duration = Duration::from_secs(5);
+/// How long Git or the walk may look for files. The list has what was found until then: a new
+/// file may be missing in a very large repository, and the walk can stand still at a folder for
+/// which the computer asks the person for permission.
+const LIST_TIME: Duration = Duration::from_secs(3);
+
+/// What Git may write: the names of about 400,000 files.
 const GIT_BYTES: u64 = 32 * 1024 * 1024;
 
 const WALK_FILES: usize = 20_000;
-const WALK_TIME: Duration = Duration::from_secs(2);
 
 /// `fs.list`: one folder.
 pub async fn list(rules: &PathRules, params: FsListParams) -> Result<FsListing> {
-    let mut listing = read_folder(rules, params, LIST_ENTRIES).await?;
+    let mut listing = read_folder(rules, params, LIST_ENTRIES, true).await?;
     listing.truncated |= cut_to_frame(&mut listing.entries);
     Ok(listing)
 }
 
-/// One folder with its first `limit` entries.
+/// One folder with its first `limit` entries. `find_repos` costs a look into every folder.
 pub(crate) async fn read_folder(
     rules: &PathRules,
     params: FsListParams,
     limit: usize,
+    find_repos: bool,
 ) -> Result<FsListing> {
     let rules = rules.clone();
     blocking(move || {
@@ -65,8 +67,10 @@ pub(crate) async fn read_folder(
         let mut entries = entries_of(&folder, &params).map_err(|error| closed(&folder, &error))?;
         let truncated = entries.len() > limit;
         entries.truncate(limit);
-        for entry in &mut entries {
-            entry.is_git_repo = Path::new(&entry.path).join(".git").exists();
+        if find_repos {
+            for entry in &mut entries {
+                entry.is_git_repo = Path::new(&entry.path).join(".git").exists();
+            }
         }
         let parent = folder
             .parent()
@@ -206,13 +210,9 @@ struct FileList {
 impl FileList {
     /// Git knows which files a person works on: it leaves out what the repository ignores.
     async fn read(cwd: &Path) -> Result<Self> {
-        let listed = timeout(GIT_TIME, git_files(cwd)).await.ok().flatten();
-        let (mut files, truncated) = match listed {
+        let (mut files, truncated) = match git_files(cwd).await {
             Some((files, truncated)) if !files.is_empty() => (files, truncated),
-            _ => {
-                let folder = cwd.to_path_buf();
-                blocking(move || walk(&folder).map_err(|error| closed(&folder, &error))).await?
-            }
+            _ => walked_files(cwd).await?,
         };
         files.sort_unstable();
         // Git names a file with a merge conflict once per side.
@@ -347,7 +347,7 @@ async fn git_files(cwd: &Path) -> Option<(Vec<String>, bool)> {
 }
 
 async fn git_ls_files(cwd: &Path, which: &[&str]) -> Option<(Vec<String>, bool)> {
-    let mut git = Command::new("git");
+    let mut git = quiet_program("git");
     git.arg("-C").arg(cwd);
     // A repository can name a program here that Git would start.
     git.args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
@@ -356,14 +356,11 @@ async fn git_ls_files(cwd: &Path, which: &[&str]) -> Option<(Vec<String>, bool)>
     for inherited in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         git.env_remove(inherited);
     }
-    git.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut git = git.kill_on_drop(true).spawn().ok()?;
+    let mut git = git.spawn().ok()?;
     let mut listed = Vec::new();
-    let output = git.stdout.take()?;
-    output.take(GIT_BYTES).read_to_end(&mut listed).await.ok()?;
-    let cut = listed.len() as u64 == GIT_BYTES;
+    let mut output = git.stdout.take()?.take(GIT_BYTES);
+    let read = timeout(LIST_TIME, output.read_to_end(&mut listed)).await;
+    let cut = !matches!(read, Ok(Ok(bytes)) if (bytes as u64) < GIT_BYTES);
     if !cut && !git.wait().await.ok()?.success() {
         return None;
     }
@@ -379,22 +376,31 @@ async fn git_ls_files(cwd: &Path, which: &[&str]) -> Option<(Vec<String>, bool)>
     Some((files.collect(), cut))
 }
 
-/// Without Git. The folders near the top come first: a person rather means a file there, and the
-/// walk may end before it has seen all.
-fn walk(cwd: &Path) -> io::Result<(Vec<String>, bool)> {
-    let started = Instant::now();
-    let mut files = Vec::new();
+/// Without Git.
+async fn walked_files(cwd: &Path) -> Result<(Vec<String>, bool)> {
+    let folder = cwd.to_path_buf();
+    let (found, mut files) = mpsc::channel(WALK_FILES);
+    let walk = blocking(move || walk(&folder, &found).map_err(|error| closed(&folder, &error)));
+    let cut = timeout(LIST_TIME, walk).await.unwrap_or(Ok(true))?;
+    files.close();
+    Ok((iter::from_fn(|| files.try_recv().ok()).collect(), cut))
+}
+
+/// The folders near the top come first: a person rather means a file there, and the walk may end
+/// before it has seen all. Says whether it did.
+fn walk(cwd: &Path, found: &mpsc::Sender<String>) -> io::Result<bool> {
     let mut folders = VecDeque::from([String::new()]);
     while let Some(folder) = folders.pop_front() {
+        // The time is over.
+        if found.is_closed() {
+            return Ok(true);
+        }
         let entries = match fs::read_dir(cwd.join(&folder)) {
             Ok(entries) => entries,
             Err(error) if folder.is_empty() => return Err(error),
             Err(_) => continue,
         };
         for entry in entries.flatten() {
-            if files.len() == WALK_FILES || started.elapsed() > WALK_TIME {
-                return Ok((files, true));
-            }
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
@@ -406,13 +412,32 @@ fn walk(cwd: &Path) -> io::Result<(Vec<String>, bool)> {
             };
             // A link counts as a file here, so that the walk stays below `cwd` and ends.
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                files.push(path);
-            } else if !skipped {
+                if found.try_send(path).is_err() {
+                    return Ok(true);
+                }
+            } else if !skipped && !has_hidden_mark(&entry) {
                 folders.push_back(path);
             }
         }
     }
-    Ok((files, false))
+    Ok(false)
+}
+
+/// `Library` on a Mac and `AppData` on Windows have no dot. The system marks them as hidden, and
+/// they hold more files than the rest of a home folder.
+#[cfg(any(target_os = "macos", windows))]
+fn has_hidden_mark(folder: &fs::DirEntry) -> bool {
+    #[cfg(target_os = "macos")]
+    let mark = |facts| std::os::macos::fs::MetadataExt::st_flags(&facts) & libc::UF_HIDDEN;
+    // FILE_ATTRIBUTE_HIDDEN
+    #[cfg(windows)]
+    let mark = |facts| std::os::windows::fs::MetadataExt::file_attributes(&facts) & 2;
+    folder.metadata().is_ok_and(|facts| mark(facts) != 0)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn has_hidden_mark(_folder: &fs::DirEntry) -> bool {
+    false
 }
 
 #[cfg(test)]

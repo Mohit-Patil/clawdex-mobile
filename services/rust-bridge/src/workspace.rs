@@ -93,13 +93,13 @@ pub(crate) async fn list_filesystem_entries(
     paths: &PathRules,
     request: FileSystemListRequest,
 ) -> Result<FileSystemListResponse, BridgeError> {
-    let include_git_repo = request.include_git_repo.unwrap_or(false);
+    let find_repos = request.include_git_repo.unwrap_or(false);
     let params = FsListParams {
         path: request.path.map(|path| path.trim().to_string()),
         include_hidden: request.include_hidden,
         directories_only: request.directories_only,
     };
-    let folder = read_folder(paths, params, usize::MAX).await?;
+    let folder = read_folder(paths, params, usize::MAX, find_repos).await?;
     let entries = folder.entries.into_iter().map(|entry| {
         let is_directory = entry.kind == EntryKind::Directory;
         FileSystemEntry {
@@ -108,7 +108,7 @@ pub(crate) async fn list_filesystem_entries(
             kind: if is_directory { "directory" } else { "file" }.to_string(),
             hidden: entry.hidden,
             selectable: is_directory,
-            is_git_repo: include_git_repo && entry.is_git_repo,
+            is_git_repo: entry.is_git_repo,
         }
     });
     Ok(FileSystemListResponse {
@@ -200,11 +200,15 @@ mod tests {
     #[tokio::test]
     async fn a_shipped_app_gets_the_whole_folder() {
         let root = Folder::new();
+        let long = "x".repeat(100);
         for number in 0..1_100 {
-            std::fs::create_dir(root.at(&number.to_string())).unwrap();
+            std::fs::create_dir(root.at(&format!("{number}{long}"))).unwrap();
         }
         let rules = root.rules(true);
         let answer = list_filesystem_entries(&rules, FileSystemListRequest::default());
-        assert_eq!(answer.await.unwrap().entries.len(), 1_100);
+        let answer = answer.await.unwrap();
+        assert_eq!(answer.entries.len(), 1_100);
+        // More than a frame of the new protocol holds.
+        assert!(serde_json::to_vec(&answer).unwrap().len() > 262_144);
     }
 }

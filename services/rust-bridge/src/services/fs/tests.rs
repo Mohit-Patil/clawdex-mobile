@@ -1,6 +1,7 @@
 use super::*;
 use crate::services::testing::{example, Folder};
 use serde_json::{json, Value};
+use std::time::Instant;
 
 impl Folder {
     fn with(files: &[impl AsRef<str>]) -> Self {
@@ -161,16 +162,6 @@ async fn a_large_folder_is_cut_so_that_it_fits_one_frame() {
     assert!(long.truncated && long.entries.len() > 100);
     let bytes = serde_json::to_vec(&long).unwrap().len();
     assert!((200_000..262_144).contains(&bytes), "{bytes}");
-
-    let params = FsListParams {
-        path: Some("long".to_string()),
-        include_hidden: None,
-        directories_only: None,
-    };
-    let whole = read_folder(&folder.rules(false), params, usize::MAX)
-        .await
-        .unwrap();
-    assert_eq!((whole.entries.len(), whole.truncated), (1_001, false));
 }
 
 #[tokio::test]
@@ -345,6 +336,28 @@ async fn in_a_repository_git_says_what_there_is() {
     assert_eq!(folder.find(&search, "app/build", "").await, ["out.txt"]);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_slow_git_costs_only_the_new_files() {
+    let folder = Folder::with(&["tracked.txt", "new/a.txt"]);
+    folder.git("", &["init", "-q"]);
+    folder.git("", &["add", "tracked.txt"]);
+    // Git waits for ever for what this pipe holds.
+    let mut pipe = std::process::Command::new("mkfifo");
+    let made = pipe.arg(folder.at("new/.gitignore")).status();
+    assert!(made.unwrap().success());
+    let params = FsSearchParams {
+        cwd: String::new(),
+        query: "txt".to_string(),
+        limit: None,
+    };
+    let (search, rules) = (FileSearch::default(), folder.rules(false));
+    let found = timeout(Duration::from_secs(10), search.search(&rules, params)).await;
+    let found = found.expect("an answer in time").unwrap();
+    let paths = found.entries.iter().map(|entry| entry.path.as_str());
+    assert!(paths.eq(["tracked.txt"]) && found.truncated, "{found:?}");
+}
+
 #[tokio::test]
 async fn a_file_with_a_merge_conflict_is_found_once() {
     let folder = Folder::with(&["a.txt"]);
@@ -384,6 +397,22 @@ async fn without_git_the_walk_leaves_out_what_nobody_means() {
     assert_eq!(folder.find(&search, "", "txt").await, ["src/a.txt", ".txt"]);
     let found = folder.find(&search, "", "loop").await;
     assert_eq!(found, ["src/loop"]);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[tokio::test]
+async fn the_walk_leaves_out_a_folder_that_the_system_hides() {
+    let folder = Folder::with(&["Library/a.txt", "b.txt"]);
+    let (program, mark) = if cfg!(windows) {
+        ("attrib", "+h")
+    } else {
+        ("chflags", "hidden")
+    };
+    let mut hide = std::process::Command::new(program);
+    let hidden = hide.arg(mark).arg(folder.at("Library")).status();
+    assert!(hidden.unwrap().success());
+    let found = folder.find(&FileSearch::default(), "", "txt").await;
+    assert_eq!(found, ["b.txt"]);
 }
 
 #[tokio::test]
