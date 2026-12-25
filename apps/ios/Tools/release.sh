@@ -34,7 +34,7 @@ xcodebuild -quiet archive -project Clawdex.xcodeproj -scheme Clawdex -configurat
   -clonedSourcePackagesDirPath build/SourcePackages \
   -skipPackagePluginValidation -skipMacroValidation -disableAutomaticPackageResolution \
   CURRENT_PROJECT_VERSION="$build" COMPILER_INDEX_STORE_ENABLE=NO \
-  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES PROVISIONING_PROFILE_REQUIRED=NO
+  CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES PROVISIONING_PROFILE_REQUIRED=NO PROVISIONING_PROFILE_SUPPORTED=NO
 
 app=$archive/Products/Applications/Clawdex.app
 entitlements "$app"
@@ -44,6 +44,10 @@ expect "Push in the archive" "$(value "$out/entitlements.plist" aps-environment)
 [ -f "$app/PrivacyInfo.xcprivacy" ] || { echo "error: the privacy manifest is missing" >&2; exit 1; }
 echo "Version: $(value "$app/Info.plist" CFBundleShortVersionString), $(du -sh "$app" | cut -f1) unpacked"
 [ "${1:-}" = upload ] || exit 0
+
+case $(sw_vers -buildVersion) in
+  *[a-z]) echo "warning: this Mac runs a beta of macOS, and the App Store may refuse what it builds. The workflow does not." ;;
+esac
 
 key=()
 if [ -n "${ASC_KEY_FILE:-}" ]; then
