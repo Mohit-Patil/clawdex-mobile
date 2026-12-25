@@ -13,12 +13,7 @@ struct RootView: View {
             case .loading: cx.bgScreen
             case .firstRun: FirstRunScreen()
             case .imported(let report): ImportScreen(report: report)
-            case .ready:
-                #if DEBUG
-                if Lab.variant != nil { LabRoot() } else { RootShell() }
-                #else
-                RootShell()
-                #endif
+            case .ready: RootShell()
             }
         }
         .background(cx.bgScreen)
