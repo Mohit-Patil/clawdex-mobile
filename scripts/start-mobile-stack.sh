@@ -7,7 +7,6 @@ if [[ ! -f "$ROOT_DIR/package.json" ]]; then
   ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -L)"
 fi
 
-SECURE_ENV_FILE="$ROOT_DIR/.env.secure"
 NETWORK_MODE=""
 EXPO_MODE="mobile"
 SKIP_STOP="false"
@@ -28,51 +27,9 @@ Options:
   -h, --help                  Show this help.
 
 Notes:
-  - Existing bridge token is preserved.
-  - Existing engine selection is preserved.
+  - Everything else in .env.secure stays as it is.
   - 'local' is the LAN/VLAN path.
 EOF
-}
-
-extract_env_value() {
-  local file="$1"
-  local key="$2"
-
-  [[ -f "$file" ]] || return 0
-
-  awk -F= -v key="$key" '$1 == key { print substr($0, index($0, "=")+1); exit }' "$file"
-}
-
-trim_value() {
-  printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
-}
-
-run_secure_setup() {
-  local active_engine="$1"
-  local enabled_engines="$2"
-  local bridge_port="$3"
-  local preview_port="$4"
-  local bridge_token="$5"
-  local opencode_cli_bin="$6"
-  local cursor_app_server_bin="$7"
-  local cursor_api_key="$8"
-  local cursor_model="$9"
-
-  info "Refreshing secure config for network mode: $NETWORK_MODE"
-  (
-    cd "$ROOT_DIR"
-    BRIDGE_NETWORK_MODE="$NETWORK_MODE" \
-    BRIDGE_ACTIVE_ENGINE="$active_engine" \
-    BRIDGE_ENABLED_ENGINES="$enabled_engines" \
-    BRIDGE_PORT_OVERRIDE="$bridge_port" \
-    BRIDGE_PREVIEW_PORT_OVERRIDE="$preview_port" \
-    BRIDGE_AUTH_TOKEN="$bridge_token" \
-    OPENCODE_CLI_BIN="$opencode_cli_bin" \
-    CURSOR_APP_SERVER_BIN="$cursor_app_server_bin" \
-    CURSOR_API_KEY="$cursor_api_key" \
-    CURSOR_MODEL="$cursor_model" \
-    npm run secure:setup
-  )
 }
 
 while [[ $# -gt 0 ]]; do
@@ -132,25 +89,6 @@ case "$EXPO_MODE" in
     ;;
 esac
 
-EXISTING_ACTIVE_ENGINE="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "BRIDGE_ACTIVE_ENGINE")")"
-EXISTING_ENABLED_ENGINES="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "BRIDGE_ENABLED_ENGINES")")"
-EXISTING_BRIDGE_PORT="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "BRIDGE_PORT")")"
-EXISTING_PREVIEW_PORT="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "BRIDGE_PREVIEW_PORT")")"
-EXISTING_TOKEN="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "BRIDGE_AUTH_TOKEN")")"
-EXISTING_OPENCODE_CLI_BIN="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "OPENCODE_CLI_BIN")")"
-EXISTING_CURSOR_APP_SERVER_BIN="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "CURSOR_APP_SERVER_BIN")")"
-EXISTING_CURSOR_API_KEY="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "CURSOR_API_KEY")")"
-EXISTING_CURSOR_MODEL="$(trim_value "$(extract_env_value "$SECURE_ENV_FILE" "CURSOR_MODEL")")"
-
-ACTIVE_ENGINE="${EXISTING_ACTIVE_ENGINE:-codex}"
-ENABLED_ENGINES="${EXISTING_ENABLED_ENGINES:-$ACTIVE_ENGINE}"
-BRIDGE_PORT="${EXISTING_BRIDGE_PORT:-8787}"
-PREVIEW_PORT="${EXISTING_PREVIEW_PORT:-$((BRIDGE_PORT + 1))}"
-OPENCODE_CLI_BIN="${EXISTING_OPENCODE_CLI_BIN:-opencode}"
-CURSOR_APP_SERVER_BIN="${EXISTING_CURSOR_APP_SERVER_BIN:-cursor-app-server}"
-CURSOR_API_KEY="${EXISTING_CURSOR_API_KEY:-}"
-CURSOR_MODEL="${EXISTING_CURSOR_MODEL:-}"
-
 if [[ "$SKIP_STOP" != "true" ]]; then
   info "Stopping existing Clawdex services for a clean restart"
   (
@@ -159,7 +97,11 @@ if [[ "$SKIP_STOP" != "true" ]]; then
   )
 fi
 
-run_secure_setup "$ACTIVE_ENGINE" "$ENABLED_ENGINES" "$BRIDGE_PORT" "$PREVIEW_PORT" "$EXISTING_TOKEN" "$OPENCODE_CLI_BIN" "$CURSOR_APP_SERVER_BIN" "$CURSOR_API_KEY" "$CURSOR_MODEL"
+info "Writing network mode '$NETWORK_MODE' to .env.secure"
+(
+  cd "$ROOT_DIR"
+  BRIDGE_NETWORK_MODE="$NETWORK_MODE" npm run secure:setup
+)
 
 info "Starting secure bridge in background"
 (
