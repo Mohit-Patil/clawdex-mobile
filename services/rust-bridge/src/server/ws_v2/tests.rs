@@ -144,10 +144,14 @@ impl<T: AsyncRead + AsyncWrite + Unpin> App<T> {
     /// Reads until the bridge closes the connection. Returns the code, and the frames before it.
     async fn end(&mut self) -> (u16, Vec<Value>) {
         let mut frames = Vec::new();
+        let mut pings = 0;
         loop {
             match self.0.next().await.unwrap().unwrap() {
                 Frame::Text(text) => frames.push(serde_json::from_str(&text).unwrap()),
-                Frame::Ping(_) => {}
+                Frame::Ping(_) => {
+                    pings += 1;
+                    assert!(pings < 10, "the bridge keeps the connection");
+                }
                 Frame::Close(Some(close)) => {
                     // This sends the answer.
                     assert!(self.0.next().await.is_none());
@@ -285,15 +289,17 @@ async fn an_app_that_reads_too_slowly_has_to_connect_again() {
     let mut app = server.in_front(65_536).await;
     let text = "x".repeat(60_000);
     let first = result::<Opened>("session.open").rev;
-    let mut rev = first;
-    while !server.edge.front.sockets().is_empty() {
-        rev += 1;
+    let mut published = 0;
+    for rev in first + 1.. {
         server.change(rev, &text);
+        published += text.len();
         tokio::task::yield_now().await;
+        if server.edge.front.sockets().is_empty() {
+            break;
+        }
+        assert!(published < WAITING_BYTES + 1_048_576, "{published}");
     }
-    let published = (rev - first) as usize * text.len();
     assert!(published > WAITING_BYTES, "{published}");
-    assert!(published < WAITING_BYTES + 1_048_576, "{published}");
 
     let (code, frames) = app.end().await;
     assert_eq!(code, 4008);
