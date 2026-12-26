@@ -47,6 +47,9 @@ import WebKit
         view.accessibilityElementsHidden = true
         // It lies under the status bar: without this its content would start below that.
         view.scrollView.contentInsetAdjustmentBehavior = .never
+        // The system blurs the edges of a scroller. That would be in the picture.
+        view.scrollView.topEdgeEffect.isHidden = true
+        view.scrollView.bottomEdgeEffect.isHidden = true
         // Behind everything else: a web view without a window draws nothing.
         window.insertSubview(view, at: 0)
         defer { view.removeFromSuperview() }

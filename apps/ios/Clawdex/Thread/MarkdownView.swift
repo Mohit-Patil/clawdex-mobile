@@ -180,47 +180,75 @@ private struct QuoteBlock: View {
     }
 }
 
-private struct TableBlock: View {
+/// Not private: `TableTests` draws it.
+struct TableBlock: View {
     let header: [[InlineRun]]
     let rows: [[[InlineRun]]]
     @Environment(\.cx) private var cx
 
     var body: some View {
         let columns = max(header.count, rows.map(\.count).max() ?? 0)
+        let lines = [header] + rows
         ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                line(header, columns, isHeader: true)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in line(row, columns, isHeader: false) }
+            TableLayout(columns: columns, widest: 260) {
+                ForEach(0..<lines.count * columns, id: \.self) { place in
+                    let line = lines[place / columns], column = place % columns
+                    cell(column < line.count ? line[column] : [], isHeader: place < columns)
+                }
             }
             .overlay(Rectangle().inset(by: 0.25).stroke(cx.border, lineWidth: 0.5))
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        // A list that measures a row offers it no height. The table is never lower than its lines.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func line(_ cells: [[InlineRun]], _ columns: Int, isHeader: Bool) -> some View {
-        GridRow {
-            ForEach(0..<columns, id: \.self) { index in
-                AtMostWide(width: 240) { InlineText(runs: index < cells.count ? cells[index] : [], font: isHeader ? CxFont.labelStrong : CxFont.label) }
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(isHeader ? cx.bgRaised : Color.clear)
-                    .overlay(Rectangle().inset(by: 0.125).stroke(cx.border, lineWidth: 0.25))
-            }
-        }
+    private func cell(_ runs: [InlineRun], isHeader: Bool) -> some View {
+        InlineText(runs: runs, font: isHeader ? CxFont.labelStrong : CxFont.label)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(isHeader ? cx.bgRaised : Color.clear)
+            .overlay(Rectangle().inset(by: 0.125).stroke(cx.border, lineWidth: 0.25))
     }
 }
 
-/// As wide as its one view needs, and at most `width`. A frame with a largest width would always take all of it.
-private struct AtMostWide: Layout {
-    let width: Double
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let view = subviews.first else { return .zero }
-        let ideal = view.sizeThatFits(.unspecified)
-        return ideal.width <= width ? ideal : view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+/// Every column is as wide as its widest cell needs, at most `widest`, and every line as high as its highest cell. The
+/// size that is offered does not count: a list that measures its rows offers no height.
+private struct TableLayout: Layout {
+    let columns: Int
+    let widest: Double
+
+    struct Sizes {
+        var widths: [Double] = []
+        var heights: [Double] = []
     }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+
+    func makeCache(subviews: Subviews) -> Sizes {
+        guard columns > 0 else { return Sizes() }
+        var sizes = Sizes(widths: Array(repeating: 0, count: columns), heights: Array(repeating: 0, count: (subviews.count + columns - 1) / columns))
+        for (place, cell) in subviews.enumerated() {
+            sizes.widths[place % columns] = max(sizes.widths[place % columns], min(widest, cell.sizeThatFits(.unspecified).width.rounded(.up)))
+        }
+        for (place, cell) in subviews.enumerated() {
+            let height = cell.sizeThatFits(ProposedViewSize(width: sizes.widths[place % columns], height: nil)).height
+            sizes.heights[place / columns] = max(sizes.heights[place / columns], height.rounded(.up))
+        }
+        return sizes
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Sizes) -> CGSize {
+        CGSize(width: cache.widths.reduce(0, +), height: cache.heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Sizes) {
+        var corner = bounds.origin
+        for (place, cell) in subviews.enumerated() {
+            let column = place % columns, size = ProposedViewSize(width: cache.widths[column], height: cache.heights[place / columns])
+            cell.place(at: corner, proposal: size)
+            corner.x += cache.widths[column]
+            if column == columns - 1 { corner = CGPoint(x: bounds.minX, y: corner.y + cache.heights[place / columns]) }
+        }
     }
 }
 

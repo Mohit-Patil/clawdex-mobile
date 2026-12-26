@@ -584,8 +584,27 @@ impl Actor {
             method,
             now: self.now(),
         };
-        let error = classify(&call, error);
+        let mut error = classify(&call, error);
+        if error.code() == ErrorCode::AgentError
+            && matches!(method, "session/load" | "session/resume")
+        {
+            // Not every agent says that this is why it cannot open the chat.
+            error = self.folder_gone().unwrap_or(error);
+        }
         error.with(|data| data.session_id = Some(self.id.clone()))
+    }
+
+    fn folder_gone(&self) -> Option<CoreError> {
+        let cwd = self.cwd();
+        let is_gone =
+            fs::metadata(&cwd).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+        is_gone.then(|| {
+            let name = self.agent().name;
+            let sentence = format!(
+                "{name} cannot open this chat: its folder {cwd} is no longer on this computer."
+            );
+            CoreError::new(ErrorCode::CwdInvalid, sentence).with(|data| data.cwd = Some(cwd))
+        })
     }
 
     /// What is wrong when there is no connection any more.

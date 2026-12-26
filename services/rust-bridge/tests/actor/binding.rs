@@ -188,6 +188,26 @@ async fn s5_a_history_that_cannot_be_read_is_asked_for_again() {
     }
 }
 
+/// OpenCode says only "Internal service failure" then.
+#[tokio::test(start_paused = true)]
+async fn s5_the_folder_of_the_chat_is_gone() {
+    let bridge = Bridge::that_loads(true);
+    let folder = bridge.folder.path().to_string_lossy().into_owned();
+    std::fs::remove_dir_all(&folder).unwrap();
+    let broken = || rpc(-32603, "Internal error: broken", Value::Null);
+    let open = tokio::spawn(bridge.session().open(None, 100));
+    bridge.conn.expect("session/load").await.fail(broken());
+    let (opened, _guard) = open.await.unwrap().unwrap();
+    let message = opened.session.history.message.unwrap();
+    assert!(message.contains(&folder), "{message}");
+
+    let send = bridge.send("m1");
+    bridge.conn.expect("session/load").await.fail(broken());
+    let error = send.await.unwrap_err();
+    assert_eq!(error.code(), ErrorCode::CwdInvalid);
+    assert_eq!(error.data.cwd, Some(folder));
+}
+
 #[tokio::test(start_paused = true)]
 async fn s5_the_agent_does_not_run() {
     let mut bridge = Bridge::that_reads();

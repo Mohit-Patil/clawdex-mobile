@@ -160,7 +160,7 @@ public enum Wording {
     public static func confirmAlways(agent: String) -> String { "Confirm that \(agent) may always do this." }
 
     /// The error catalogue: what the screen says for a failed call or a failed run, and the one next action.
-    /// Rule: the sentence is fixed per code; for `.other`, `.invalid`, `.timeout`, `.agentError` and `.providerError` the bridge's own
+    /// Rule: the sentence is fixed per code; for `.other`, `.invalid`, `.timeout`, `.cwdInvalid`, `.agentError` and `.providerError` the bridge's own
     /// message is shown under it as detail (`FailureCopy.detail`). `agent` and `computer` are display names.
     public static func failure(_ error: BridgeError, agent: String = "The agent", computer: String = "the computer") -> FailureCopy {
         let detail = error.message.isEmpty ? nil : error.message
@@ -206,7 +206,7 @@ public enum Wording {
         case .optionRejected: return copy("\(agent) did not accept this setting.")
         case .optionUnknown: return copy("This choice is no longer offered.")
         case .invalidAnswer: return copy("\(agent) did not accept this answer.", detail: detail)
-        case .cwdInvalid: return copy("This folder cannot be used.", .chooseFolder)
+        case .cwdInvalid: return copy("This folder cannot be used.", .chooseFolder, detail: detail)
         case .pathOutsideRoot: return copy("This folder is outside what the bridge allows.", .chooseFolder)
         case .pathNotFound: return copy("This file or folder no longer exists on \(computer).")
         case .notAGitRepo: return copy("This folder is not a Git repository.")

@@ -29,7 +29,7 @@ use tokio::{
 const NOW: Ms = 1_798_190_400_000;
 
 pub struct Bridge {
-    folder: Arc<TempDir>,
+    pub folder: Arc<TempDir>,
     pub agents: Arc<FakeAgents>,
     pub registry: Arc<Registry>,
     pub conn: Arc<FakeConn>,
