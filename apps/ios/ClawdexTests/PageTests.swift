@@ -3,6 +3,7 @@ import ClawdexKit
 import SwiftUI
 import Testing
 #if canImport(WebKit) && canImport(UIKit)
+import WebKit
 
 /// Pages and diagrams are drawn by the system's web view: only a device or a simulator can say whether they appear.
 @MainActor struct PageTests {
