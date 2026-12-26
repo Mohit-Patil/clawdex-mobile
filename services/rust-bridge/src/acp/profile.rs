@@ -6,7 +6,10 @@ mod errors;
 pub use errors::{classify, FailedCall};
 
 use super::agent::INTERNAL_ERROR;
-use crate::core::model::{Access, ErrorCode};
+use crate::{
+    clock,
+    core::model::{Access, ErrorCode},
+};
 
 /// A JSON pointer.
 type Pointer = &'static str;
@@ -30,6 +33,8 @@ pub struct AgentProfile {
     pub turn_marker: Option<TurnMarker>,
     /// What the agent shows live and leaves out when it sends the history.
     pub not_replayed: &'static [NotReplayed],
+    /// Messages of the person in the history that the agent wrote itself, to remember a stop.
+    pub own_messages: &'static [&'static str],
     /// Whether `session/close` ends background commands and sub-agents.
     pub close_stops_work: bool,
     /// Where a `session_info_update` says whether the agent is active.
@@ -257,6 +262,7 @@ const GENERIC: AgentProfile = AgentProfile {
     child_separator: None,
     turn_marker: None,
     not_replayed: &[],
+    own_messages: &[],
     close_stops_work: false,
     activity_marker: None,
     exit_code_paths: &[
@@ -421,6 +427,10 @@ static OPENCODE: AgentProfile = AgentProfile {
 /// Read in the source of the adapter. Nobody has recorded a session yet.
 static CLAUDE: AgentProfile = AgentProfile {
     history: HistorySource::Read,
+    own_messages: &[
+        "[Request interrupted by user]",
+        "[Request interrupted by user for tool use]",
+    ],
     close_stops_work: true,
     exit_code_paths: &["/_meta/terminal_exit/exit_code"],
     question_other_suffix: Some("_custom"),
@@ -489,6 +499,22 @@ pub struct PageTool {
 }
 
 impl AgentProfile {
+    /// The title of a session, or "" for the stand-in that the agent writes until it has one.
+    pub fn title<'t>(&self, title: &'t str) -> &'t str {
+        let is_stand_in = self.list_skip.iter().any(|skip| match skip {
+            ListSkip::UntouchedTitle(prefix) => {
+                let made = title.strip_prefix(prefix).and_then(clock::read);
+                made.is_some()
+            }
+            _ => false,
+        });
+        if is_stand_in {
+            ""
+        } else {
+            title
+        }
+    }
+
     /// Whether the agent gets this variable of the bridge (design, section 6.7). Case does not
     /// count, because it does not on Windows.
     pub fn passes(&self, variable: &str) -> bool {

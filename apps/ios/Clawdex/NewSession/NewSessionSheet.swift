@@ -24,6 +24,8 @@ struct NewSessionSheet: View {
     /// A sentence over the composer: the message or the trust was refused.
     @State private var sentence: String?
     @FocusState private var isWriting: Bool
+    /// The keyboard comes by itself only once. Under a screen that goes away it would cover the composer: the bar does not follow it then.
+    @State private var wasShown = false
 
     private enum Step: Hashable { case options, folders, elsewhere, prompts }
     private struct Place: Hashable { var computer: ComputerID, agent: AgentID?, cwd: String? }
@@ -101,7 +103,11 @@ struct NewSessionSheet: View {
             .padding(.horizontal, Space.floating)
             .padding(.bottom, Space.x8)
         }
-        .onAppear { isWriting = true }
+        .onAppear {
+            if !wasShown { isWriting = true }
+            wasShown = true
+        }
+        .onChange(of: step) { if step != nil { isWriting = false } }
         .onChange(of: composer.text) { sentence = nil }
         .task(id: place) {
             let store = form.store, agent = form.agent?.id, cwd = form.cwd ?? ""
@@ -185,7 +191,10 @@ struct NewSessionSheet: View {
             GroupedCard {
                 ForEach(prompts) { prompt in
                     if prompt.id != prompts.first?.id { hairline }
-                    Button { insert(prompt) } label: { StartRow(symbol: "bookmark", title: prompt.title, trailing: "arrow.up.right") }
+                    Button {
+                        insert(prompt)
+                        isWriting = true
+                    } label: { StartRow(symbol: "bookmark", title: prompt.title, trailing: "arrow.up.right") }
                         .buttonStyle(.plain)
                 }
                 if !elsewhere.isEmpty {
@@ -202,7 +211,6 @@ struct NewSessionSheet: View {
 
     private func insert(_ prompt: SavedPrompt) {
         composer.text = composer.hasDraft ? composer.text + "\n" + prompt.text : prompt.text
-        isWriting = true
     }
 
     private var hairline: some View { cx.separator.frame(height: 0.5).padding(.leading, 56) }

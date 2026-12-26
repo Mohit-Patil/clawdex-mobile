@@ -25,7 +25,8 @@ impl Step<'_> {
     /// `session_info_update`: the title, and what agents add to it under `_meta`.
     pub(super) fn session_info(&mut self, update: &Value) -> Written {
         if let Some(title) = string(update, "title") {
-            self.timeline.session_mut().row.title = title.to_string();
+            let title = self.ctx.profile.title(title).to_string();
+            self.timeline.session_mut().row.title = title;
         }
         let at = |path: Option<&str>| path.and_then(|path| update.pointer(path));
         if let Some(activity) = at(self.ctx.profile.activity_marker).and_then(Value::as_str) {

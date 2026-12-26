@@ -673,6 +673,7 @@ pub struct AgentProfile {
     pub child_separator: Option<&'static str>,     // a child session's id is the root's id, this text, and more
     pub turn_marker: Option<TurnMarker>,           // { start, end }: a `cursor_update` that names the agent's own turn (7.10)
     pub not_replayed: &'static [NotReplayed],      // what the agent leaves out of a replay (7.10)
+    pub own_messages: &'static [&'static str],     // user messages in a history that the agent wrote itself; not shown
     pub close_stops_work: bool,                    // does session/close end background commands and sub-agents?
     pub activity_marker: Option<&'static str>,     // JSON pointer inside session_info_update
     pub exit_code_paths: &'static [&'static str],  // JSON pointers on a tool update, first hit wins
@@ -712,12 +713,13 @@ pub struct AgentProfile {
 |---|---|---|---|---|
 | `history` | Read | Load | Read | Load if `loadSession`, else none |
 | `list_end` | NullCursor | EmptyPage | NullCursor | NullCursor |
-| `list_skip` | IdContains `:subagent:` | MetaKey `opencode/child-session` (children); UntouchedTitle `New session - ` (never prompted): the title is the prefix plus an ISO time, `updatedAt` is within 100 ms of that time, and the ledger has no turn for the session. A prompted session keeps that title when no title was generated, with `updatedAt` 0.9 s or more later (recorded), so the prefix alone must not hide a row. | | |
+| `list_skip` | IdContains `:subagent:` | MetaKey `opencode/child-session` (children); UntouchedTitle `New session - ` (never prompted): the title is the prefix plus an ISO time, `updatedAt` is within 100 ms of that time, and the ledger has no turn for the session. A prompted session keeps that title when no title was generated, with `updatedAt` 0.9 s or more later (recorded), so the prefix alone must not hide a row; its title is passed on as empty, and the start of the first message takes its place. | | |
 | `unknown_session` | (-32002, "") | (-32602, `session not found`); (-32603, `OpenCode service failure`) for OpenCode 1, which counts only for a call that opens a session (7.13) | (-32002, "") | (-32002, "") |
 | `lock_error` | code -32600 with reason `thread_active_writer`; code -32603 with details containing `active writer` (seen on `session/delete`, recorded) | none | none (assumption) | none |
 | `child_separator` | `:subagent:` | none (children arrive under the root id) | none | none |
 | `turn_marker` | start `before:`, end `after:` | none | none (assumption) | none |
 | `not_replayed` | checklist plans | none | none (assumption) | none |
+| `own_messages` | none | none | `[Request interrupted by user]` and the same with ` for tool use` (seen after a stop) | none |
 | `close_stops_work` | yes (recorded) | no (tested: a sub-agent's command went on after cancel and close) | yes (assumption) | no |
 | `activity_marker` | `/_meta/codex/threadStatus/type` | none | none | none |
 | `exit_code_paths` | `/_meta/terminal_exit/exit_code`, `/rawOutput/exit_code` | `/rawOutput/metadata/exit` | `/_meta/terminal_exit/exit_code` | the three paths in this order |

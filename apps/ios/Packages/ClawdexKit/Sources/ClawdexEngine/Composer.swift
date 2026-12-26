@@ -79,7 +79,7 @@ public enum ComposerRules {
     /// access is `.full`; `context` is the used share of the context window from `contextWarning` on, else nil.
     public static func chip(_ head: SessionHead) -> ComposerChip {
         let controls = head.controls
-        var chip = ComposerChip(model: controls.option(.model)?.current?.name, effort: controls.option(.effort)?.current?.name)
+        var chip = ComposerChip(model: controls.option(.model).flatMap(modelName), effort: controls.option(.effort)?.current?.name)
         if let option = controls.option(.mode), let current = option.current {
             let careful = option.choices.first { $0.access == .ask } ?? option.choices.first
             chip.isFullAccess = current.access == .full
@@ -90,6 +90,13 @@ public enum ComposerRules {
             if share >= contextWarning { chip.context = share }
         }
         return chip
+    }
+
+    /// A model that the agent does not offer any more has no name but its value.
+    private static func modelName(_ option: SessionOption) -> String? {
+        if let current = option.current { return current.name }
+        guard case .text(let value) = option.value, !value.isEmpty else { return nil }
+        return value
     }
 
     /// The context ring appears on the chip from this share of the window.

@@ -16,6 +16,8 @@ import UIKit
 
         let space = 200.0
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 370, height: height + 2 * space))
+        // Without a scene nothing of a window is drawn.
+        window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         window.overrideUserInterfaceStyle = .light
         window.backgroundColor = .white
         row.frame = CGRect(x: 0, y: space, width: 370, height: height)

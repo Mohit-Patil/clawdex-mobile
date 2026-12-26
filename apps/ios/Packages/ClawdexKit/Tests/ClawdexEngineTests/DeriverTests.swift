@@ -108,6 +108,28 @@ struct DeriverTests {
         #expect(ids(run(.completed, items: [text("a1", "One."), text("a2", "Two.")])) == ["p:a1:0", "p:a2:0", "foot:t1"])
     }
 
+    @Test func aDrawingBetweenTheStepsStaysWhenTheFoldCloses() {
+        let drawn = text("a1", "Here it is:\n\n```mermaid\ngraph TD; A-->B\n```"), code = text("a2", "I ran:\n\n```swift\nlet a = 1\n```")
+        let rows = ids(run(.completed, items: [read("r1", "a.ts"), drawn, code, read("r2", "b.ts"), text("a3", "Done.")]))
+        #expect(rows == ["fold:t1", "p:a1:0", "p:a1:1", "p:a3:0", "foot:t1"])
+    }
+
+    @Test func anErrorIsSaidOnce() {
+        func rows(_ notice: String, _ level: Notice.Level = .error) -> [String] {
+            var state = run(.failed, items: [Item(id: "n1", turnID: "t1", text: notice, content: .notice(Notice(level: level, code: "other")))])
+            state.turns[0].error = TurnError(code: .other, message: "Your credit is too low.")
+            return ids(state)
+        }
+        #expect(rows("Your credit is too low.") == ["err:t1"])
+        #expect(rows("The server of the tools did not start.") == ["n:n1", "err:t1"])
+        #expect(rows("Your credit is too low.", .warning) == ["n:n1", "err:t1"])
+    }
+
+    @Test func aStoppedRunSaysSoWithAndWithoutAStep() {
+        #expect(ids(run(.interrupted, items: [text("a1", "One, two")])) == ["p:a1:0", "foot:t1", "stopped:t1"])
+        #expect(ids(run(.interrupted, items: [read("r1", "a.ts"), text("a1", "One")])).contains("stopped:t1") == false)
+    }
+
     @Test func stepsMergeAndSubagents() {
         let state = run(items: [
             read("i2", "a", "b", "c", "d"), search("i3"), search("i4"), ran("i5", "npm test"), read("i6", "a"),

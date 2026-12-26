@@ -3,13 +3,22 @@
 use super::{
     edits::with_slashes, facts::PROVIDER_ERROR, message_item, string, NoTurn, Step, StoreBlob,
 };
-use crate::core::model::{
-    Item, ItemBody, ItemStatus, NoticeLevel, ShownBlock, UserBody, UserIntent, UserOrigin,
+use crate::{
+    acp::profile::AgentProfile,
+    core::model::{
+        Item, ItemBody, ItemStatus, NoticeLevel, ShownBlock, UserBody, UserIntent, UserOrigin,
+    },
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+
+/// Whether the agent wrote this message of the person itself, to remember that it was stopped.
+pub(super) fn is_own_message(profile: &AgentProfile, update: &Value) -> bool {
+    let text = update.pointer("/content/text").and_then(Value::as_str);
+    text.is_some_and(|text| profile.own_messages.contains(&text.trim()))
+}
 
 /// The two kinds of text that an agent streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,6 +170,9 @@ impl Step<'_> {
     /// `user_message_chunk` while the agent works: somebody writes in another client.
     pub(super) fn user_text(&mut self, update: &Value) -> Result<(), NoTurn> {
         let turn = self.turn()?;
+        if is_own_message(self.ctx.profile, update) {
+            return Ok(());
+        }
         let id = format!("{turn}:user");
         let held = self.timeline.item(&id);
         if let Some(ItemBody::User { user }) = held.map(|item| &item.body) {

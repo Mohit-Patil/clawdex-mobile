@@ -471,7 +471,7 @@ The running step: the ring takes the symbol's place, the verb is `textPrimary` w
 
 **Error card** (`.error`). A card (2.5), radius 20, padding 14. `exclamationmark.triangle.fill` 18 in `failed` and the title in Row semibold (the catalogue's sentence, design 9.2). Explanation in Detail `textSecondary`: "The run stopped while `<last step>` was running. The 2 files it changed are still changed." (first sentence only when a step was cut off; second only when the run changed files). The bridge's raw message in a mono box, at most 4 lines. Actions in one row (`ErrorRow.actions`): the catalogue's fix as a small primary button (left out when it would fix an agent that is ready again); "Try again" as the next button when a message started the run (it sends that message again as a new one); "Copy details" last, as a text button with `doc.on.doc`.
 
-**Notice** (`.notice`). One line in Detail: `info.circle` (`textMuted`), `exclamationmark.triangle.fill` (`attention`) or `exclamationmark.circle.fill` (`failed`) by level, then the text in `textSecondary`. With `retryAt`: a countdown after the text, "· in 6 s", in Mono small. An agent that does not say when it tries again has no countdown.
+**Notice** (`.notice`). One line in Detail: `info.circle` (`textMuted`), `exclamationmark.triangle.fill` (`attention`) or `exclamationmark.circle.fill` (`failed`) by level, then the text in `textSecondary`. With `retryAt`: a countdown after the text, "· in 6 s", in Mono small. An agent that does not say when it tries again has no countdown. An error notice that says the same as the error card under it is left out. A stopped run without steps ends with the notice "You stopped it".
 
 **Closed request** (`.request`). One line in Detail `textMuted`: `checkmark` (`done`) when allowed, `xmark` (`failed`) when rejected, `checkmark.circle` otherwise; then the words of `RequestRules.closedText` as plain text: "Approved: npm run db:migrate", "Rejected", "Answered", "Declined", "Answered on <device>", "Answered by the agent", "No longer needed".
 
@@ -1086,7 +1086,7 @@ A sheet at the large detent on black. The image fits the screen; pinch zooms fro
 
 ### 6.26 Folder picker and Clone (`FolderPickerScreen`, `CloneScreen`, inside New session)
 
-Pushed inside the New session sheet by "Other folder…". Title "Choose a folder"; subtitle the current path in mono. A search field, "Search folders", filters the rows shown. First row "Up" (`arrow.up`), absent at the top the bridge allows. Rows: `folder` (or `folder.fill` with the tag "Git" for a repository), the name in Row, `chevron.right`; a tap enters. A long press on a row: Pin. Bottom bar: "Use this folder" (primary) and a text button "Clone a repository…".
+Pushed inside the New session sheet by "Other folder…". Title "Choose a folder"; subtitle the current path in mono. A search field, "Search folders", filters the rows shown. First row "Up" (`arrow.up`), absent at the top the bridge allows. Rows: `folder` (or `folder.fill` with the tag "Git" for a repository), the name in Row, `chevron.right`; a tap enters. A long press on a row: Pin. Bottom bar: "Use this folder" (primary) and a text button "Clone a repository…". Back on New session the keyboard stays away until the composer is tapped.
 
 | State | What shows |
 |---|---|

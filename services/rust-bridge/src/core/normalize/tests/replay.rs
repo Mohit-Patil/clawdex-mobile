@@ -429,6 +429,49 @@ fn a_message_that_joined_a_turn_stays_in_it() {
     assert_eq!(item["user"]["origin"], "elsewhere");
 }
 
+/// Claude writes into the history that it was stopped, as if the person had said so.
+#[test]
+fn the_mark_of_a_stop_is_no_message() {
+    let history = |mark| {
+        [
+            user("m1", "Hello"),
+            says("a1", "One, two"),
+            user("m2", mark),
+            user("m3", "Go on"),
+            says("a3", "Three"),
+        ]
+    };
+    for mark in [
+        "[Request interrupted by user]",
+        "[Request interrupted by user for tool use]",
+    ] {
+        let ledger = [
+            ran("t1", "Hello", Some("a1"), 10),
+            ran("t2", "Go on", Some("a3"), 20),
+        ];
+        let live = read("claude", &history(mark), &ledger);
+        assert_eq!(
+            turns(&live.timeline),
+            [
+                "t1 user completed",
+                "  t1:user: Hello",
+                "  a1: One, two",
+                "t2 user completed",
+                "  t2:user: Go on",
+                "  a3: Three",
+            ]
+        );
+        // The words of another agent's person are words.
+        assert_eq!(
+            read("opencode", &history(mark), &ledger)
+                .timeline
+                .items()
+                .len(),
+            5
+        );
+    }
+}
+
 /// Codex keeps an answer as a message, inside the turn that asked, or as the start of a new turn
 /// when that one was over. The question shows the answer already.
 #[test]

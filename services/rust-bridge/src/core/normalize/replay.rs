@@ -2,9 +2,9 @@
 //! and calls, and few signs of the turns that they belong to. The ledger tells the rest.
 
 use super::{
-    end_turn, facts::not_recorded, message_item, settle, string, text_hash, turn_notice,
-    AgentUpdate, Applied, Ctx, LedgerEnd, LedgerSteer, LedgerTurn, Normalizer, Step, StoreBlob,
-    TurnNotice,
+    end_turn, facts::not_recorded, message_item, settle, string, text::is_own_message, text_hash,
+    turn_notice, AgentUpdate, Applied, Ctx, LedgerEnd, LedgerSteer, LedgerTurn, Normalizer, Step,
+    StoreBlob, TurnNotice,
 };
 use crate::{
     core::{
@@ -146,6 +146,7 @@ impl<'a> Replay<'a> {
             let update = &sent.update;
             let is_root = sent.agent_session == self.ctx.root_session;
             match string(update, "sessionUpdate").filter(|_| is_root) {
+                Some("user_message_chunk") if is_own_message(self.ctx.profile, update) => {}
                 Some("user_message_chunk") => {
                     let id = string(update, "messageId");
                     match &mut last.message {

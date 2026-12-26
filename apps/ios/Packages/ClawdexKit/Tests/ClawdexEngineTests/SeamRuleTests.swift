@@ -93,6 +93,9 @@ struct HomeEmptyTests {
 
 struct ComposerChipTests {
     @Test func theChipSaysWhatIsNotTheCarefulDefault() {
+        var old = DemoFixtures.head()
+        if let place = old.options.firstIndex(where: { $0.category == .model }) { old.options[place].value = .text("vendor/gone") }
+        #expect(ComposerRules.chip(old).model == "vendor/gone") // no longer offered: named by its value
         let careful = ComposerRules.chip(DemoFixtures.head(mode: "read-only"))
         #expect(careful.model == "Atlas Medium" && careful.effort == "Medium" && careful.mode == nil && !careful.isFullAccess && careful.context == nil)
         #expect(ComposerRules.chip(DemoFixtures.head()).mode == "Auto") // not the agent's most careful mode: named

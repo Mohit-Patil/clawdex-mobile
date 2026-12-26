@@ -565,7 +565,7 @@ public enum TimelineDeriver {
     ///    shown, so it is right also when the phone holds only the end of a long run. The blocks of one text count as one
     ///    row here.
     /// 4. Always outside the fold, each in its place: a steer, the run's answer (`Turn.finalItem`; without one, the last
-    ///    assistant item of the run), closed requests (`RequestRules.closedText` with `context.deviceID`), error rows,
+    ///    assistant item of the run), every other text that draws something (`MadeRules.drawing`), closed requests (`RequestRules.closedText` with `context.deviceID`), error rows,
     ///    notices and items of a kind this version does not know. An open request is no row: it is the card above the
     ///    composer.
     /// 5. Steps: a tool item is a `step` row once it runs or has settled; a pending one is no row. Neighbours of kind read
@@ -590,6 +590,8 @@ public enum TimelineDeriver {
     ///    error's own message, left out when the title already is that message. Actions, in this order: the catalogue's action when it is sign in, restart agent, open
     ///    computer or update bridge (sign in and restart are left out when `context.agentReady`); `.tryAgain` when a
     ///    message started the turn (`Turn.clientMessageID` or a leading user item); `.copyDetails`.
+    ///    A notice that says the same as this row is left out. A stopped turn without a step, which has no fold to say
+    ///    it, ends with the notice "You stopped it" under its footer.
     /// 7. While a turn has not ended, no request item of it is open, and no row of its run is streaming text, a running
     ///    step or a running sub-agent, a `working` row follows the run: "Stopping" when the turn is stopping, "Waiting
     ///    to retry" when its newest notice carries a `retryAt`, else "Thinking". A turn that has no item yet has its
@@ -850,7 +852,7 @@ public enum TimelineDeriver {
             let answer = (turn?.finalItem).flatMap { final in items.first { $0.id == final } } ?? items.last { $0.content == .assistant }
             var parts = parts
             for index in parts.indices {
-                if case .text(let item) = parts[index].content, item.id == answer?.id { parts[index].folds = false }
+                if case .text(let item) = parts[index].content, item.id == answer?.id || draws(item, blocks) { parts[index].folds = false }
             }
             if !isSettled, let newestEdit, let lines = context.previews[newestEdit.item], case .row(var row) = parts[newestEdit.place].content,
                case .step(var step) = row.content {
@@ -858,6 +860,9 @@ public enum TimelineDeriver {
                 row.content = .step(step)
                 parts[newestEdit.place].content = .row(row)
             }
+
+            let failure = isSettled ? turn.flatMap { $0.state == .failed ? errorRow($0, agent: agent) : nil } : nil
+            if let failure { parts.removeAll { repeats($0, failure) } }
 
             var rows: [TimelineRow] = []
             let steps = max(turn?.steps ?? 0, parts.reduce(0) { $0 + $1.steps })
@@ -921,8 +926,26 @@ public enum TimelineDeriver {
                 let seconds: Double? = if let start = turn?.startedAt, let end = turn?.endedAt { end.timeIntervalSince(start) } else { nil }
                 rows.append(TimelineRow(id: "foot:\(id)", .footer(FooterRow(turn: id, copyText: answer.text, endedAt: turn?.endedAt, seconds: seconds))))
             }
-            if let turn, turn.state == .failed { rows.append(errorRow(turn, agent: agent)) }
+            if let failure { rows.append(failure) }
+            if steps == 0, turn?.state == .interrupted {
+                rows.append(TimelineRow(id: "stopped:\(id)", .notice(text: Wording.fold(.stopped, seconds: nil, steps: 0).lead, level: .info, retryAt: nil)))
+            }
             return rows
+        }
+
+        /// Whether a text holds a diagram or a picture: that is something to look at, not a word between two steps.
+        private func draws(_ item: Item, _ blocks: (Item) -> ProseBlocks) -> Bool {
+            guard item.text.contains("```") || item.text.contains("~~~") else { return false }
+            return blocks(item).blocks.contains { block in
+                if case .code(let language, let text, isOpen: false) = block { MadeRules.drawing(language: language, code: text) != nil } else { false }
+            }
+        }
+
+        /// Whether a part is the notice of the error that the last row shows.
+        private func repeats(_ part: Part, _ failure: TimelineRow) -> Bool {
+            guard case .row(let row) = part.content, case .notice(let text, .error, _) = row.content, case .error(let error) = failure.content else { return false }
+            let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return said.isEmpty || error.title.contains(said) || error.detail?.contains(said) == true
         }
 
         private func errorRow(_ turn: Turn, agent: AgentID) -> TimelineRow {

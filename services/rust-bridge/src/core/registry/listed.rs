@@ -54,7 +54,7 @@ pub fn read(
     (!hidden).then(|| Listed {
         id,
         cwd: cwd.to_string(),
-        title: timeline::title(title),
+        title: timeline::title(profile.title(title)),
         created_at: made_at(profile.time_from_id, own_id, updated_at.unwrap_or(now)),
         updated_at,
     })
@@ -144,8 +144,8 @@ mod tests {
         // One that has a message and no title yet, and its child.
         let rows = recorded("opencode2-subagent-meta");
         assert_eq!(rows[1]["title"], "Look around");
-        let shown = ["New session - 2026-12-25T00:47:55.863Z"];
-        assert_eq!(titles(profile("opencode"), &rows), shown);
+        // The agent's stand-in for a title tells the person nothing.
+        assert_eq!(titles(profile("opencode"), &rows), [""]);
 
         let mut child = recorded("codex-cli").remove(0);
         let parent = child["sessionId"].as_str().unwrap();
