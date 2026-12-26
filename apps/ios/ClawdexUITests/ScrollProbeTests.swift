@@ -72,7 +72,8 @@ final class ScrollProbeTests: XCTestCase {
         let anchor = app.element(reading: "Read 4 files and searched twice")
         list.swipeDown()
         XCTAssertTrue(latest.waitForExistence(timeout: 3), "scrolling away did not unpin the list")
-        for _ in 0..<4 where !anchor.isHittable { list.swipeDown() }
+        // The slower the machine, the more text has come in by now, and the longer the way up.
+        for _ in 0..<20 where !anchor.isHittable { list.swipeDown() }
         sleep(1) // let the scroll come to rest
         if anchor.isHittable {
             let before = anchor.frame.minY
