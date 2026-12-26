@@ -301,6 +301,7 @@ A session detail has every field of the summary, plus:
 | `files` | array | opt | For `edit`: one entry per file: `path` (relative to `cwd` when inside it), `oldPath` (opt, for renames), `change` (`add`, `modify`, `delete`, `rename`), `added`, `removed` (line counts), `tooLarge` (opt: the patch is too large to send), `noDiff` (opt: the agent sent no patch for this file; the counts are 0 and `item.read` answers `not_found`). The patch text through `item.read`. |
 | `mcp` | object | opt | `server`, `tool`. |
 | `review` | object | opt | When the agent's own reviewer judged the call: `status` (`approved`, `denied`, `pending`), `rationale` (opt). |
+| `made` | array | opt | What the call made for the person to look at. Missing when that is nothing. Each: `kind` (`image`; `page`: HTML that can be used, not only looked at; `file`), `name`, and `path` (absolute, opt), `url` (`https`, opt) or both. Fetch the bytes with `GET /v2/files?path=`. It holds the pictures and pages of the output, new files of an edit that are pictures, pages or documents, and pages that the agent published. A call of the kind `read` can have pictures too: the agent looked at them, it did not make them. |
 
 `plan` payload: either `entries` (array of `text`, `status`: `pending`, `in_progress`, `completed`) or `markdown` (a plan proposed for review).
 
@@ -5733,6 +5734,84 @@ A sub-agent: a `tool` item of kind `agent`, and the sub-agent's own items, which
 }
 ```
 
+What a call made for the person to look at: a generated picture, and a page that the agent also published.
+
+<!-- fixture: session.event.made.notification -->
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "session.event",
+  "params": {
+    "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+    "prev": 2243,
+    "rev": 2245,
+    "events": [
+      {
+        "type": "item",
+        "item": {
+          "id": "ig_1",
+          "seq": 17,
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "kind": "tool",
+          "status": "done",
+          "createdAt": 1798190410000,
+          "title": "Image generation",
+          "text": "",
+          "textBytes": 0,
+          "truncated": false,
+          "rev": 2244,
+          "tool": {
+            "kind": "other",
+            "name": "image_generation",
+            "startedAt": 1798190410000,
+            "endedAt": 1798190414000,
+            "locations": [],
+            "made": [
+              {
+                "kind": "image",
+                "name": "cat.png",
+                "path": "/home/dev/.clawdex/uploads/2d711642b726b044.png"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "item",
+        "item": {
+          "id": "toolu_1",
+          "seq": 18,
+          "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+          "kind": "tool",
+          "status": "done",
+          "createdAt": 1798190420000,
+          "title": "Artifact",
+          "text": "",
+          "textBytes": 0,
+          "truncated": false,
+          "rev": 2245,
+          "tool": {
+            "kind": "other",
+            "name": "Artifact",
+            "startedAt": 1798190420000,
+            "endedAt": 1798190424000,
+            "locations": [],
+            "made": [
+              {
+                "kind": "page",
+                "name": "sales.html",
+                "path": "/tmp/claude/sales.html",
+                "url": "https://claude.ai/code/artifact/12ab"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
 An agent that tries again to reach its model: one `notice` item per turn, replaced whole at every try. `attempt` counts the tries. `retryAt` is there only when the agent says when it will try next (OpenCode does, Codex does not). The turn stays `running`; the notice is the only sign that it is waiting.
 
 <!-- fixture: session.event.retrying.notification -->
@@ -7808,6 +7887,7 @@ These names have no example either: `HEAD`, `clawdex/bridge-pair`, `clawdex/brid
 | `session.event.reset.notification.json` | bridge | notification |
 | `session.event.plan.notification.json` | bridge | notification |
 | `session.event.subagent.notification.json` | bridge | notification |
+| `session.event.made.notification.json` | bridge | notification |
 | `session.event.retrying.notification.json` | bridge | notification |
 | `sessions.changed.notification.json` | bridge | notification |
 | `request.changed.notification.json` | bridge | notification |

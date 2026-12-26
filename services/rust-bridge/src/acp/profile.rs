@@ -63,6 +63,8 @@ pub struct AgentProfile {
     pub child_update_method: Option<&'static str>,
     /// The tool that starts a child session.
     pub subagent_tool: Option<&'static str>,
+    /// The tool that publishes a page.
+    pub page_tool: Option<PageTool>,
     /// The option that holds the mode. `None`: the first one of the category `mode`.
     pub mode_option: Option<&'static str>,
     /// What the values of the mode allow. A value that is not listed is `Access::Unknown`.
@@ -276,6 +278,7 @@ const GENERIC: AgentProfile = AgentProfile {
     goal_path: None,
     child_update_method: None,
     subagent_tool: None,
+    page_tool: None,
     mode_option: None,
     mode_access: &[],
     legacy_policy_mode: &[],
@@ -421,6 +424,13 @@ static CLAUDE: AgentProfile = AgentProfile {
     close_stops_work: true,
     exit_code_paths: &["/_meta/terminal_exit/exit_code"],
     question_other_suffix: Some("_custom"),
+    // It writes the page to a file and publishes that on claude.ai.
+    page_tool: Some(PageTool {
+        name_path: "/_meta/claudeCode/toolName",
+        name: "Artifact",
+        file_path: "/rawInput/file_path",
+        address: "https://claude.ai/",
+    }),
     mode_option: Some("mode"),
     mode_access: &[
         ("default", Access::Ask),
@@ -465,6 +475,18 @@ static CURSOR: AgentProfile = AgentProfile {
     model_env: Some("CURSOR_MODEL"),
     ..GENERIC
 };
+
+/// A tool that publishes a page, and how its calls tell about it.
+#[derive(Debug)]
+pub struct PageTool {
+    /// Where an update names the tool.
+    pub name_path: Pointer,
+    pub name: &'static str,
+    /// Where the call holds the file that it publishes.
+    pub file_path: Pointer,
+    /// The address of the page starts with this. It stands in the text of the result.
+    pub address: &'static str,
+}
 
 impl AgentProfile {
     /// Whether the agent gets this variable of the bridge (design, section 6.7). Case does not

@@ -1,0 +1,83 @@
+import ClawdexDomain
+import ClawdexEngine
+import ClawdexText
+import Foundation
+import Testing
+
+struct MadeTests {
+    private func tool(_ id: ItemID, _ kind: ToolKind = .other, parent: ItemID? = nil, made: [Made]? = nil) -> Item {
+        Item(id: id, turnID: "t1", status: .done, title: "Step", parent: parent, content: .tool(ToolCall(kind: kind, made: made)))
+    }
+    private func rows(_ items: [Item], files: [FileChange] = []) -> [TimelineRow] {
+        var state = FeedState(summary: SessionSummary(id: "codex:s1", agentID: "codex", title: "T", cwd: "/x/app", lastActivityAt: Date(timeIntervalSince1970: 0)))
+        state.turns = [Turn(id: "t1", state: .completed, files: files)]
+        state.items = items
+        return TimelineDeriver.rows(state)
+    }
+    private func things(_ row: TimelineRow?) -> [String] { if case .made(let made)? = row?.content { made.things.map(\.made.name) } else { [] } }
+    private func answer(_ text: String) -> Item { Item(id: "a", turnID: "t1", status: .done, text: text, content: .assistant) }
+
+    @Test func whatStepsMadeStaysOutsideTheFoldAndNeighboursAreOneRow() {
+        let cat = Made(.image, name: "cat.png", path: "/x/cat.png"), dog = Made(.image, name: "dog.png", path: "/x/dog.png")
+        let rows = rows([tool("1", made: [cat]), tool("2"), tool("3", made: [dog]), answer("Here they are.")])
+        #expect(rows.map(\.id) == ["fold:t1", "made:1", "p:a:0", "foot:t1"])
+        #expect(things(rows[1]) == ["cat.png", "dog.png"])
+    }
+
+    @Test func aFileThatIsMadeAgainIsShownOnceAndALookAtAPictureIsNotShown() {
+        let page = Made(.page, name: "a.html", path: "/x/a.html")
+        let rows = rows([tool("1", made: [page]), tool("2", .read, made: [Made(.image, name: "seen.png", path: "/x/seen.png")]), tool("3", made: [page]), answer("Done.")])
+        #expect(rows.map(\.id) == ["fold:t1", "made:3", "p:a:0", "foot:t1"])
+    }
+
+    @Test func whatASubagentMadeIsShown() {
+        let rows = rows([tool("1", .agent), tool("2", parent: "1", made: [Made(.page, name: "a.html", path: "/x/a.html")]), answer("Done.")])
+        #expect(things(rows.first { $0.id == "made:1" }) == ["a.html"])
+    }
+
+    @Test func aPictureThatOnlyTheAnswerNamesIsShownUnlessItIsAChangedFile() {
+        let text = "I drew `out/chart.png`, see [the report](docs/report.html), and changed `index.html`. Run `python plot.py > x.png`."
+        let rows = rows([answer(text)], files: [FileChange(path: "index.html", change: .modify)])
+        let row = rows.first { $0.id == "made:t1:named" }
+        #expect(things(row) == ["chart.png", "report.html"])
+        if case .made(let made)? = row?.content { #expect(made.things.allSatisfy(\.isGuess) && made.things[0].made.path == "/x/app/out/chart.png") }
+    }
+
+    @Test func pathsAsAgentsWriteThem() {
+        #expect(MadeRules.path("./out/../a.png", in: "/x/app/") == "/x/app/a.png")
+        #expect(MadeRules.path("sandbox:/x/a%20b.png", in: nil) == "/x/a b.png")
+        #expect(MadeRules.path("file:///x/a.png", in: nil) == "/x/a.png")
+        #expect(MadeRules.path("https://example.com/a.png", in: "/x") == nil && MadeRules.path("a.png", in: nil) == nil)
+        #expect(MadeRules.path(#"C:\out\a.png"#, in: "/x") == #"C:\out\a.png"#)
+    }
+
+    @Test func whatIsAlreadyInTheTextIsNotShownAgain() {
+        let blocks = MarkdownParser.blocks(from: "![Chart](out/a.png)\n\nIt is in `out/a.png`.")
+        #expect(MadeRules.named(in: blocks, folder: "/x", except: []).isEmpty)
+    }
+
+    @Test func onlyWholeDrawingsAreDrawn() {
+        #expect(MadeRules.drawing(language: "mermaid", code: "graph TD") == .diagram("graph TD"))
+        #expect(MadeRules.drawing(language: "html", code: "<div>") == nil)
+        #expect(MadeRules.drawing(language: "HTML", code: "\n<!DOCTYPE html><p>") == .html("\n<!DOCTYPE html><p>"))
+        #expect(MadeRules.drawing(language: "xml", code: "<svg></svg>") == .svg("<svg></svg>"))
+        #expect(MadeRules.drawing(language: "swift", code: "let a = 1") == nil)
+    }
+
+    @Test func theLimitsOfAPageStandBeforeItsScripts() throws {
+        let page = PageDocument.html("<!DOCTYPE html>\n<html><script>1</script></html>")
+        #expect(page.hasPrefix("<!DOCTYPE html><meta http-equiv=\"Content-Security-Policy\""))
+        #expect(PageDocument.html("<script>1</script>").hasPrefix("<!doctype html><meta http-equiv"))
+        #expect(!PageDocument.html("<meta name=viewport content=x>").contains("initial-scale=1"))
+        #expect(!PageDocument.svg("<svg onload=\"x()\"/>").contains("onload"))
+    }
+
+    @Test func aPageReadsOnlyWhatPagesAreMadeOfInItsOwnFolder() throws {
+        func path(_ address: String) throws -> String? { PageDocument.neighbour(try #require(URL(string: address)), of: "/x/app/index.html")?.path }
+        #expect(try path("clawdex-page://page/js/chart.js") == "/x/app/js/chart.js")
+        #expect(try path("clawdex-page://page/.env.json") == nil)
+        #expect(try path("clawdex-page://page/a/%2E%2E/%2E%2E/b.json") == nil)
+        #expect(try path("clawdex-page://page/notes.txt") == nil)
+        #expect(try path("https://page/js/chart.js") == nil)
+    }
+}

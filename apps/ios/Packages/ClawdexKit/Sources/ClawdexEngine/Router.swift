@@ -27,6 +27,8 @@ public enum PairingEntry: Hashable, Sendable { case scan, manual, offer(PairingO
 public enum SheetRoute: Hashable, Sendable, Identifiable {
     case newSession(computer: ComputerID?, cwd: String?, text: String?)
     case options(SessionRef)
+    /// What can be added to the message of a session.
+    case attach(SessionRef)
     case pairing(PairingEntry)
     case plan(SessionRef)
     case commit(SessionRef)
@@ -37,6 +39,8 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
     case selectText(String)
     /// An image on the computer, by its path there.
     case image(ComputerID, path: String)
+    /// A page or a diagram, alive: it can be used and zoomed. `url`: where the agent published it.
+    case page(PageSource, title: String, url: URL?)
     /// Web servers on the computer that can be opened in Safari.
     case preview(ComputerID)
     case prompts(insertInto: SessionRef?)
@@ -53,6 +57,7 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
         switch self {
         case .newSession: "newSession"
         case .options: "options"
+        case .attach: "attach"
         case .pairing: "pairing"
         case .plan: "plan"
         case .commit: "commit"
@@ -62,6 +67,7 @@ public enum SheetRoute: Hashable, Sendable, Identifiable {
         case .stepDetail: "stepDetail"
         case .selectText: "selectText"
         case .image: "image"
+        case .page: "page"
         case .preview: "preview"
         case .prompts: "prompts"
         case .promptEditor: "promptEditor"

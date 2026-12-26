@@ -80,6 +80,7 @@ fn call(id: &str, kind: ToolKind) -> Item {
         files: None,
         mcp: None,
         review: None,
+        made: Vec::new(),
     };
     item(id, ItemBody::Tool { tool }, "")
 }

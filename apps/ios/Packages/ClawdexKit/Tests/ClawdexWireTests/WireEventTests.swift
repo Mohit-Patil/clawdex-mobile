@@ -40,6 +40,11 @@ struct WireEventTests {
         let steps = try feed("session.event.subagent")
         #expect(steps.count == 4 && steps.last == position(2243))
         #expect(try feed("session.event.retrying").count == 2)
+        guard case .item(let picture)? = try feed("session.event.made").first, case .tool(let tool) = picture.content else {
+            Issue.record("no picture")
+            return
+        }
+        #expect(tool.made == [Made(.image, name: "cat.png", path: "/home/dev/.clawdex/uploads/2d711642b726b044.png")])
         #expect(try feed("session.event.reset") == [.reset])
         // A type and a field of a newer bridge are skipped, and the position still moves.
         var revisions = WireRevisions(sessions: [codex: 1])
@@ -94,7 +99,7 @@ struct WireEventTests {
 
     @Test func everyNotificationFileIsRead() throws {
         let files = Fixtures.names.filter { $0.hasSuffix(".notification") }.map { String($0.dropLast(13)) }
-        #expect(files.count == 15)
+        #expect(files.count == 16)
         for file in files {
             var revisions = WireRevisions()
             #expect(try event(file, &revisions) != nil, "\(file)")

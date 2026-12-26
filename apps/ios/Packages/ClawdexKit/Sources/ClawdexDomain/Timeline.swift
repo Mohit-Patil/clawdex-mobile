@@ -146,10 +146,12 @@ public struct ToolCall: Sendable, Codable, Equatable {
     /// For `.mcp`: the server's name.
     public var server: String?
     public var review: ToolReview?
+    /// What the call made for the person to look at. Optional, because a feed that an earlier version of the app saved has none.
+    public var made: [Made]?
 
     public init(kind: ToolKind, name: String? = nil, command: String? = nil, cwd: String? = nil, exitCode: Int? = nil, isBackground: Bool = false,
                 startedAt: Date? = nil, endedAt: Date? = nil, locations: [FileLocation] = [], input: String? = nil, outputTail: String = "",
-                outputBytes: Int = 0, outputTruncated: Bool = false, files: [FileChange] = [], server: String? = nil, review: ToolReview? = nil) {
+                outputBytes: Int = 0, outputTruncated: Bool = false, files: [FileChange] = [], server: String? = nil, review: ToolReview? = nil, made: [Made]? = nil) {
         self.kind = kind
         self.name = name
         self.command = command
@@ -166,6 +168,25 @@ public struct ToolCall: Sendable, Codable, Equatable {
         self.files = files
         self.server = server
         self.review = review
+        self.made = made
+    }
+}
+
+/// A picture, a page or a file that an agent made. It has a path, an address or both.
+public struct Made: Sendable, Codable, Hashable {
+    /// `page`: HTML that can be used, not only looked at.
+    public enum Kind: String, Sendable, Codable { case image, page, file }
+    public var kind: Kind
+    public var name: String
+    /// Absolute, on the computer. Read with `FetchFile`.
+    public var path: String?
+    /// Where the agent published it: https only.
+    public var url: URL?
+    public init(_ kind: Kind, name: String, path: String? = nil, url: URL? = nil) {
+        self.kind = kind
+        self.name = name
+        self.path = path
+        self.url = url
     }
 }
 

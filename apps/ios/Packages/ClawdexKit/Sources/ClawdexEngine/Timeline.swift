@@ -151,6 +151,25 @@ public struct StepRow: Equatable, Sendable {
     }
 }
 
+/// Pictures, pages and files that a run made, next to each other.
+public struct MadeRow: Equatable, Sendable {
+    public struct Thing: Equatable, Sendable, Identifiable {
+        public var made: Made
+        /// The item that made it. A file that is written again is another picture under the same name.
+        public var version: ItemID
+        /// Only named in the answer: nobody knows yet whether the file is there. It is drawn once it is.
+        public var isGuess: Bool
+        public var id: String { "\(version) \(made.path ?? made.url?.absoluteString ?? made.name)" }
+        public init(_ made: Made, version: ItemID, isGuess: Bool = false) {
+            self.made = made
+            self.version = version
+            self.isGuess = isGuess
+        }
+    }
+    public var things: [Thing]
+    public init(things: [Thing]) { self.things = things }
+}
+
 /// The files a run changed, under its answer.
 public struct FilesRow: Equatable, Sendable {
     public var turn: TurnID
@@ -239,7 +258,7 @@ public struct SubagentRow: Equatable, Sendable {
 /// bridge's queue and after it became an item, so the bubble is never replaced); `u:<item>` a person's message without one;
 /// `q:<queue item>` a queued message without one; `p:<item>:<n>` block n of an agent's text; `fold:<turn>`; `s:<first item>` step (the id does
 /// not change when more items merge into it); `files:<turn>`; `foot:<turn>`; `req:<request>`; `err:<turn>`; `n:<item>` notice;
-/// `sub:<item>`; `x:<item>` unknown kind; `more:<turn>` the steps a running fold does not show; `earlier`; `working`.
+/// `made:<item>` what a step made, `made:<turn>:named` what only the answer names; `sub:<item>`; `x:<item>` unknown kind; `more:<turn>` the steps a running fold does not show; `earlier`; `working`.
 public struct TimelineRow: Identifiable, Equatable, Sendable {
     /// The kinds of rows the list draws.
     public enum Content: Equatable, Sendable {
@@ -247,6 +266,7 @@ public struct TimelineRow: Identifiable, Equatable, Sendable {
         case prose(ProseRow)
         case fold(FoldRow)
         case step(StepRow)
+        case made(MadeRow)
         case files(FilesRow)
         case footer(FooterRow)
         /// A closed request, one line of plain text: "Approved: npm run db:migrate", "Rejected", "Answered on iPad".
@@ -560,7 +580,10 @@ public enum TimelineDeriver {
     ///    ended -> `.cutOff`, but a background command runs on while `context.isLive`; an edit -> `.counts`, or no result
     ///    when it has no patch; a command that passed -> `.passed`. `diffPreview` comes from
     ///    `context.previews` and only for the newest edit step of a turn that has not ended.
-    /// 6. After a settled turn: a `files` row when `Turn.files` is not empty and the turn did not fail (branch and
+    ///    What a step made (`ToolCall.made`; not what a read looked at) follows the step as a `made` row, outside the fold;
+    ///    `made` rows that become neighbours are one. The same file made twice is shown where it was made last.
+    /// 6. After a settled turn: a `made` row with the pictures, pages and documents that only the answer names
+    ///    (`MadeRules.named`), then a `files` row when `Turn.files` is not empty and the turn did not fail (branch and
     ///    `canCommit` from the context), then a `footer` row when it has an answer, then an `error` row when it failed:
     ///    title `Wording.failure(...).text` for `TurnError.code` (`.other` when the turn carries no error), explanation
     ///    `Wording.failedRun` (the cut-off step named by its command, else its path, else its title), detail the
@@ -600,8 +623,9 @@ public enum TimelineDeriver {
             }
             for item in items { run.add(item) }
             run.flush()
+            run.keepNewestMade()
             if let id = chunk.turn {
-                rows += run.rows(id, items: chunk.items, isLast: id == state.turns.last?.id, agent: state.summary.agentID, folds: folds, blocks: blocks)
+                rows += run.rows(id, items: chunk.items, isLast: id == state.turns.last?.id, agent: state.summary.agentID, folder: state.summary.cwd, folds: folds, blocks: blocks)
             } else {
                 rows += run.parts.flatMap { $0.rows(blocks) }
             }
@@ -727,6 +751,7 @@ public enum TimelineDeriver {
         }
 
         private mutating func add(_ item: Item, _ tool: ToolCall) {
+            defer { addMade([item] + (children[item.id] ?? [])) }
             let result = result(item, tool)
             if result == .cutOff { cutOff = tool.command ?? tool.files.first?.path ?? tool.locations.first?.path ?? item.title }
             switch tool.kind {
@@ -753,6 +778,30 @@ public enum TimelineDeriver {
                 }
                 put(TimelineRow(id: "s:\(item.id)", .step(row)), folds: true, steps: 1)
                 if tool.kind == .edit { newestEdit = (parts.count - 1, item.id) }
+            }
+        }
+
+        private mutating func addMade(_ items: [Item]) {
+            let things = items.flatMap { item -> [MadeRow.Thing] in
+                guard case .tool(let tool) = item.content, tool.kind != .read else { return [] }
+                return (tool.made ?? []).map { MadeRow.Thing($0, version: item.id) }
+            }
+            if let first = items.first, !things.isEmpty { put(TimelineRow(id: "made:\(first.id)", .made(MadeRow(things: things)))) }
+        }
+
+        /// Leaves only the newest of what was made more than once.
+        mutating func keepNewestMade() {
+            var seen: Set<String> = []
+            for index in parts.indices.reversed() {
+                guard case .row(var row) = parts[index].content, case .made(var made) = row.content else { continue }
+                made.things = made.things.reversed().filter { seen.insert($0.made.path ?? $0.made.url?.absoluteString ?? $0.made.name).inserted }.reversed()
+                row.content = .made(made)
+                parts[index].content = .row(row)
+            }
+            parts.removeAll { if case .row(let row) = $0.content, case .made(let made) = row.content { made.things.isEmpty } else { false } }
+            // The numbers in `newestEdit` are places in `parts`.
+            newestEdit = newestEdit.flatMap { edit in
+                parts.firstIndex { if case .row(let row) = $0.content { row.id == "s:\(edit.item)" } else { false } }.map { ($0, edit.item) }
             }
         }
 
@@ -797,7 +846,7 @@ public enum TimelineDeriver {
         }
 
         /// The rows of the run after its message.
-        func rows(_ id: TurnID, items: [Item], isLast: Bool, agent: AgentID, folds: FoldChoices, blocks: (Item) -> ProseBlocks) -> [TimelineRow] {
+        func rows(_ id: TurnID, items: [Item], isLast: Bool, agent: AgentID, folder: String, folds: FoldChoices, blocks: (Item) -> ProseBlocks) -> [TimelineRow] {
             let answer = (turn?.finalItem).flatMap { final in items.first { $0.id == final } } ?? items.last { $0.content == .assistant }
             var parts = parts
             for index in parts.indices {
@@ -834,7 +883,15 @@ public enum TimelineDeriver {
                     }
                 }
             }
-            for part in parts { rows += part.rows(blocks) }
+            for part in parts {
+                let new = part.rows(blocks)
+                if let first = new.first, case .made(let more) = first.content, let last = rows.last, case .made(var made) = last.content {
+                    made.things += more.things
+                    rows[rows.count - 1].content = .made(made)
+                } else {
+                    rows += new
+                }
+            }
 
             guard isSettled else {
                 let isBusy = rows.contains { row in
@@ -849,6 +906,13 @@ public enum TimelineDeriver {
                     rows.append(TimelineRow(id: "working", .working(label: turn?.state == .stopping ? "Stopping" : retries ? "Waiting to retry" : "Thinking")))
                 }
                 return rows
+            }
+            if let answer {
+                let text = blocks(answer).blocks
+                let shown = rows.flatMap { if case .made(let made) = $0.content { made.things.compactMap(\.made.path) } else { [String]() } }
+                let changed = (turn?.files ?? []).filter { $0.change != .add }.compactMap { MadeRules.path($0.path, in: folder) }
+                let named = MadeRules.named(in: text, folder: folder, except: Set(shown + changed))
+                if !named.isEmpty { rows.append(TimelineRow(id: "made:\(id):named", .made(MadeRow(things: named.map { MadeRow.Thing($0, version: answer.id, isGuess: true) })))) }
             }
             if let turn, !turn.files.isEmpty, turn.state != .failed {
                 rows.append(TimelineRow(id: "files:\(id)", .files(FilesRow(turn: id, files: turn.files, branch: context.branch, canCommit: context.canCommit))))

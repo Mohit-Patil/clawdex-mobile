@@ -274,7 +274,12 @@ import Observation
     }
 
     /// A file's bytes by its path on the computer, from the image cache or the computer.
-    public func file(_ path: String) async -> Data? { try? await call(FetchFile(path: path)) }
+    public func file(_ path: String) async -> Data? {
+        if let sample = sampleFiles[path] { return sample }
+        return try? await call(FetchFile(path: path))
+    }
+    /// Files of a demo, which has no computer.
+    @ObservationIgnored public var sampleFiles: [String: Data] = [:]
 
     /// Looks for web servers on the computer and puts them into `previews`.
     public func findPreviews() async {

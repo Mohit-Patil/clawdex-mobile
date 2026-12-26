@@ -149,7 +149,15 @@ extension WireCodec {
             endedAt: json.date("endedAt", context),
             locations: json.objects("locations").compactMap { place in place.text("path").map { FileLocation(path: $0, line: place.int("line")) } },
             input: json.text("input"), outputTail: output.text("tail") ?? "", outputBytes: output.int("bytes") ?? 0,
-            outputTruncated: output.flag("truncated"), files: json.objects("files").compactMap(fileChange), server: mcp.text("server"), review: review)
+            outputTruncated: output.flag("truncated"), files: json.objects("files").compactMap(fileChange), server: mcp.text("server"), review: review,
+            made: json["made"] == nil ? nil : json.objects("made").compactMap(made))
+    }
+
+    /// A kind that this version does not know is a file: it can still be opened. An address that is not https is none.
+    private static func made(_ json: [String: Any]) -> Made? {
+        let path = json.text("path"), url = json.text("url").flatMap(URL.init).flatMap { $0.scheme == "https" ? $0 : nil }
+        guard let name = json.text("name"), path != nil || url != nil else { return nil }
+        return Made(json.word("kind") ?? .file, name: name, path: path, url: url)
     }
 
     private static func fileChange(_ json: [String: Any]) -> FileChange? {

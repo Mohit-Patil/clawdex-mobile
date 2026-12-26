@@ -1,8 +1,9 @@
 import ClawdexKit
 import SwiftUI
 
-/// The composer of a thread: the plus button and the glass pill with text, agent chip, mic and send. The plus menu,
-/// the attachment strip and the suggestion list are the views of `ComposerParts.swift`.
+/// The composer of a thread: one glass shape. At rest it is one line with plus, text, microphone and send. While somebody
+/// writes, the text has the whole width and the buttons stand in a line below it, with the agent's settings. The attach
+/// sheet, the attachment strip and the suggestion list are the views of `ComposerParts.swift`.
 /// UI spec: 5.10 Composer. Rules: `ComposerRules` in the package.
 struct ComposerBar: View {
     let feed: SessionFeed
@@ -11,7 +12,7 @@ struct ComposerBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.cx) private var cx
     @Environment(\.isLargeText) private var largeText
-    @Namespace private var glass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The pill's width; 0 until it was measured.
     @State private var width: CGFloat = 0
     /// The send whose stop guard is over (`ComposerRules.stopGuard`).
@@ -29,35 +30,31 @@ struct ComposerBar: View {
                                                 voiceOffered: offersVoice, isOnline: feed.isOnline, largeText: largeText)
         VStack(alignment: .leading, spacing: Space.x8) {
             if !isListHidden { SuggestionList(composer: composer, commands: feed.head.commands, chosen: chosen) }
-            GlassEffectContainer(spacing: Space.x8) {
-                HStack(alignment: .bottom, spacing: Space.x8) {
-                    AttachMenu(composer: composer, session: feed.ref, takesImages: feed.head.can.images,
-                               record: offersVoice && feed.isOnline && accessory != .mic && !isRecording ? { Task { await composer.startVoice() } } : nil,
-                               onRefusal: { note = $0 }) {
-                        Image(systemName: "plus").font(.system(size: 22)).foregroundStyle(cx.textPrimary).frame(width: 48, height: 48).contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .cxGlass(in: Circle(), interactive: true)
-                    .glassEffectID("plus", in: glass)
-                    .accessibilityLabel("Add")
-                    HStack(alignment: .bottom, spacing: 0) {
-                        if isRecording || composer.voice == .transcribing {
-                            VoiceLine(composer: composer)
-                        } else {
-                            field(composer, agent: store?.agent(feed.summary.agentID)?.name)
-                            AgentChip(feed: feed, agent: store?.agent(feed.summary.agentID), width: width).padding(.leading, Space.x6)
+            Group {
+                if isRecording || composer.voice == .transcribing {
+                    VoiceLine(composer: composer).padding(.leading, Space.x16).padding(.trailing, 2)
+                } else {
+                    ComposerLayout(isOpen: isOpen) {
+                        field(composer, agent: store?.agent(feed.summary.agentID)?.name)
+                        HStack(spacing: 0) {
+                            Button { model.router.present(.attach(feed.ref)) } label: { CircleGlyph(symbol: "plus", size: 21, fill: .clear, glyph: cx.textPrimary) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Add")
+                                .accessibilityIdentifier(AccessID.composerAdd)
+                            if isOpen { AgentChip(feed: feed, agent: store?.agent(feed.summary.agentID), width: width).transition(.opacity) }
+                        }
+                        HStack(spacing: 0) {
                             accessoryButton(accessory)
                             sendButton
                         }
                     }
-                    .padding(.leading, Space.x16)
-                    .padding(.trailing, 2)
-                    .frame(minHeight: 48)
-                    .cxGlass(in: RoundedRectangle(cornerRadius: Radius.ask, style: .continuous))
-                    .glassEffectID("pill", in: glass)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                    .padding(.horizontal, 2)
                 }
             }
+            .frame(minHeight: 48)
+            .cxGlass(in: RoundedRectangle(cornerRadius: Radius.ask, style: .continuous))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .animation(reduceMotion ? nil : .snappy(duration: Motion.swap), value: isOpen)
             if let sentence = composer.notice ?? note {
                 Text(sentence).font(CxFont.label).foregroundStyle(cx.failed).padding(.horizontal, Space.x16)
             }
@@ -81,6 +78,8 @@ struct ComposerBar: View {
         }
     }
 
+    /// Somebody writes, or something is written.
+    private var isOpen: Bool { focus?.wrappedValue == true || !feed.composer.text.isEmpty || feed.composer.attachments.contains { $0.kind != .mention } }
     private var offersVoice: Bool { model.computer(feed.ref.computer)?.has(.voice) ?? false }
     private var isRecording: Bool { if case .recording = feed.composer.voice { true } else { false } }
 
@@ -89,7 +88,7 @@ struct ComposerBar: View {
     private func field(_ composer: ComposerModel, agent: String?) -> some View {
         @Bindable var composer = composer
         return VStack(alignment: .leading, spacing: 0) {
-            AttachmentStrip(composer: composer).padding(.top, Space.x10)
+            AttachmentStrip(composer: composer).padding(.top, Space.x12)
             TextField(text: $composer.text, axis: .vertical) {
                 Text(ComposerRules.placeholder(agentName: agent, requestOpen: !feed.openRequests.isEmpty)).foregroundStyle(cx.textMuted)
             }
@@ -112,11 +111,13 @@ struct ComposerBar: View {
                 return .handled
             }
             .padding(.vertical, 13)
+            // The whole width takes the tap, not only the line of text.
+            .contentShape(.rect)
+            .onTapGesture { focus?.wrappedValue = true }
             .accessibilityIdentifier(AccessID.composerField)
         }
         .frame(maxWidth: .infinity)
-        // The chip and the buttons give way before the text does.
-        .layoutPriority(1)
+        .padding(.horizontal, isOpen ? Space.x14 : 0)
     }
 
     private func move(_ step: Int) -> KeyPress.Result {
@@ -179,6 +180,34 @@ struct ComposerBar: View {
     }
 }
 
+/// The field, the buttons before it and the buttons behind it: in one line, or the field above the buttons. One layout for both,
+/// so the field stays the same view: it keeps the keyboard, and the change is a movement.
+private struct ComposerLayout: Layout {
+    let isOpen: Bool
+
+    private func sizes(_ width: CGFloat, _ views: Subviews) -> (field: CGSize, before: CGSize, behind: CGSize) {
+        let behind = views[2].sizeThatFits(.unspecified)
+        let before = views[1].sizeThatFits(isOpen ? ProposedViewSize(width: max(0, width - behind.width), height: nil) : .unspecified)
+        let room = isOpen ? width : max(0, width - before.width - behind.width)
+        return (views[0].sizeThatFits(ProposedViewSize(width: room, height: nil)), before, behind)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 48)).width, sizes = sizes(width, subviews)
+        let row = max(sizes.before.height, sizes.behind.height)
+        // The text's own space below it is enough between the two lines.
+        return CGSize(width: width, height: isOpen ? sizes.field.height - 6 + row : max(sizes.field.height, row))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = sizes(bounds.width, subviews)
+        let room = isOpen ? bounds.width : max(0, bounds.width - sizes.before.width - sizes.behind.width)
+        subviews[0].place(at: CGPoint(x: isOpen ? bounds.minX : bounds.minX + sizes.before.width, y: bounds.minY), proposal: ProposedViewSize(width: room, height: sizes.field.height))
+        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: ProposedViewSize(sizes.before))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.maxY), anchor: .bottomTrailing, proposal: ProposedViewSize(sizes.behind))
+    }
+}
+
 /// Attaches the field to the screen's focus when the screen asked for it.
 private struct Focus: ViewModifier {
     let binding: FocusState<Bool>.Binding?
@@ -219,12 +248,12 @@ private struct AgentChip: View {
             HStack(spacing: Space.x4) {
                 AgentMark(badge: AgentBadge(iconKey: agent?.iconKey ?? "generic", name: name), side: 16).foregroundStyle(cx.textPrimary).accessibilityIgnoresInvertColors()
                 if chip.isFullAccess { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(cx.attention) }
-                if let mode = chip.mode, !largeText, !chip.isFullAccess || width >= 340 {
+                if let mode = chip.mode, !largeText, isWide || model.isEmpty, !chip.isFullAccess || width >= 340 {
                     CappedWidth(limit: isWide ? 96 : 72) { Text(mode).font(CxFont.caption).fontWeight(.medium).foregroundStyle(cx.textSecondary).lineLimit(1) }
                 }
-                // By the text and not by the field's height: the name takes width from the field, which would then wrap and hide the name again.
-                if isWide, !model.isEmpty, feed.composer.text.count < 40, !feed.composer.text.contains("\n") {
-                    CappedWidth(limit: 180) { Text(model).font(CxFont.caption).foregroundStyle(cx.textSecondary).lineLimit(1).truncationMode(.middle) }
+                // The plus button, the microphone and send need 132, the rest of the chip about 70.
+                if !model.isEmpty, !largeText, width >= 300 {
+                    CappedWidth(limit: isWide ? 180 : max(60, width - 210)) { Text(model).font(CxFont.caption).foregroundStyle(cx.textSecondary).lineLimit(1).truncationMode(.middle) }
                 }
                 if let share = chip.context {
                     ZStack {
@@ -239,7 +268,6 @@ private struct AgentChip: View {
             .frame(height: 32)
             .background(cx.bgRaised.opacity(0.6), in: .capsule)
             .frame(minWidth: 44)
-            // A frame with only a least width also takes that width when there is little room, and its content lies over the microphone.
             .fixedSize(horizontal: true, vertical: false)
             .frame(height: 48)
             .contentShape(.rect)

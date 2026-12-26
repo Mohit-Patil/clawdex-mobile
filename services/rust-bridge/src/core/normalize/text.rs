@@ -215,13 +215,18 @@ impl Step<'_> {
             _ => return None,
         };
         let bytes = BASE64.decode(string(block, "data")?).ok()?;
+        Some(self.keep(bytes, extension))
+    }
+
+    /// Stores what the agent sent, under a name made from its content.
+    pub(super) fn keep(&mut self, bytes: Vec<u8>, extension: &str) -> &StoreBlob {
         let name = format!("{:x}", Sha256::digest(&bytes));
         let path = self
             .ctx
             .uploads
             .join(format!("{}.{extension}", &name[..16]));
         self.blobs.push(StoreBlob { path, bytes });
-        self.blobs.last()
+        &self.blobs[self.blobs.len() - 1]
     }
 }
 

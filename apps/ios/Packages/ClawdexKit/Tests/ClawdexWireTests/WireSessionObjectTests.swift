@@ -85,7 +85,7 @@ struct WireSessionObjectTests {
 
         // Every item of the event frames and of a whole run: no kind falls through.
         let names = Fixtures.names.filter { $0.hasPrefix("session.event.") }
-        #expect(names.count == 6)
+        #expect(names.count == 7)
         var frames = try names.map { try Fixtures.params($0) }
         frames += try Fixtures.scenario("text-turn-command-diff").filter { $0.text("method") == "session.event" }.compactMap { $0.object("params") }
         let raw = frames.flatMap { $0.objects("events") }.compactMap { $0.object("item") }

@@ -33,6 +33,10 @@ Ship `LICENSE` and `THIRD-PARTY-NOTICES.txt` with every copy of the bridge progr
 
 The Claude adapter is not part of the package. `clawdex agents install claude` gets it from npm.
 
+## Mermaid in the Native iOS App
+
+`apps/ios/Clawdex/Resources/mermaid.min.js` is `dist/mermaid.min.js` of the npm package `mermaid` 13.0.0, unchanged, under the MIT License. Its license and its THIRD_PARTY_NOTICES are in `apps/ios/Clawdex/Settings/Licences.txt`, which the app shows in Settings. Update them together.
+
 ## Practical Policy
 
 - Do not remove existing license headers from source files.

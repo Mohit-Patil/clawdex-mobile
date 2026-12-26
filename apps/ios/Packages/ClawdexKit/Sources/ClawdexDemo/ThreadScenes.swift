@@ -39,6 +39,11 @@ enum ThreadScenes {
                 ]
             }
         case .threadLoading: open(F.checkout, in: model) { $0.load = .loading }
+        case .threadWriting: open(F.dates, in: model) { feed in
+            done(feed, in: model)
+            feed.composer.text = "Also accept a lower-case z, and add a test for each form that the Android client sends."
+        }
+        case .threadMade: open(F.schema, in: model) { made($0, in: model) }
         case .threadQueued: open(F.checkout, in: model) { queued($0, in: model) }
         case .threadStreaming:
             // The running thread with a long answer that keeps growing, 20 words a second for as long as the app runs. For the
@@ -78,6 +83,49 @@ enum ThreadScenes {
     /// The rows of a text an agent wrote, as the deriver makes them.
     static func prose(_ item: ItemID, _ text: String, isStreaming: Bool = false, isTruncated: Bool = false) -> [TimelineRow] {
         ProseRow.rows(item, ProseBlocks(StreamingMarkdown(text), isStreaming: isStreaming), isTruncated: isTruncated)
+    }
+
+    /// What an agent makes, in every form: a page it published, two pictures, a document, a diagram, and a path in the answer.
+    @MainActor static func made(_ feed: SessionFeed, in model: AppModel) {
+        let folder = "/Users/dev/code/atlas-api/out"
+        let page = """
+        <!doctype html><html><head><meta charset="utf-8"><title>Requests</title><style>body{font:15px -apple-system;margin:0;padding:18px;background:#fff;color:#222}
+        h1{font-size:19px;margin:0 0 14px}.bar{height:26px;margin:8px 0;border-radius:6px;background:#4a7dff;color:#fff;padding:0 10px;line-height:26px}button{font:inherit;margin-top:10px;padding:8px 14px}</style></head>
+        <body><h1>Requests per day</h1><div id="bars"></div><button onclick="draw()">Another week</button><script>
+        let n=0;function draw(){const v=n++%2?[52,88,71,40,95]:[80,64,91,73,58];document.getElementById('bars').innerHTML=v.map((x,i)=>'<div class="bar" style="width:'+x*0.8+'%">'+['Mon','Tue','Wed','Thu','Fri'][i]+' '+x+'</div>').join('')}draw()
+        </script></body></html>
+        """
+        func drawing(_ colour: String, _ points: String) -> String {
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 160\"><rect width=\"320\" height=\"160\" fill=\"#f6f7f9\"/><polyline points=\"\(points)\" fill=\"none\" stroke=\"\(colour)\" stroke-width=\"5\"/></svg>"
+        }
+        let store = model.computer(F.studio)
+        store?.sampleFiles = ["\(folder)/requests.html": Data(page.utf8), "\(folder)/latency.svg": Data(drawing("#d9534f", "20,130 80,90 140,100 200,40 300,60").utf8)]
+        let answer = """
+        The limiter holds. Traffic goes through three stages, and the limit is checked in the second one:
+
+        ```mermaid
+        flowchart LR
+          A[Phone] --> B{Limiter}
+          B -->|under the limit| C[API]
+          B -->|over the limit| D[429]
+        ```
+
+        The page above can be used. The latency is in `out/latency.svg`, and `make report` writes both again.
+        """
+        let turn: TurnID = "t1"
+        feed.rows = [
+            TimelineRow(id: "u:i1", .user(UserRow(text: "Show me the traffic of this week and how the limiter works.", at: F.ago(300)))),
+            TimelineRow(id: "fold:t1", .fold(FoldRow(turn: turn, state: .finished, startedAt: F.ago(298), endedAt: F.ago(210), steps: 6, isExpanded: false))),
+            TimelineRow(id: "made:i2", .made(MadeRow(things: [
+                MadeRow.Thing(Made(.page, name: "requests.html", path: "\(folder)/requests.html", url: URL(string: "https://example.com/requests")), version: "i2"),
+                MadeRow.Thing(Made(.file, name: "requests.csv", path: "\(folder)/requests.csv"), version: "i2"),
+            ]))),
+        ] + prose("i3", answer) + [
+            TimelineRow(id: "made:t1:named", .made(MadeRow(things: MadeRules.named(in: StreamingMarkdown(answer).blocks, folder: "/Users/dev/code/atlas-api", except: []).map {
+                MadeRow.Thing($0, version: "i3", isGuess: true)
+            }))),
+            TimelineRow(id: "foot:t1", .footer(FooterRow(turn: turn, copyText: answer, endedAt: F.ago(210), seconds: 88))),
+        ]
     }
 
     static let checkoutPlan = Plan(entries: [

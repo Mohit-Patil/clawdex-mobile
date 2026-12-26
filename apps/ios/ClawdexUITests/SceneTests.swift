@@ -10,7 +10,7 @@ final class SceneTests: XCTestCase {
         ("homeNoResults", "home.list"),
         ("archived", "archived.list"), ("firstRun", "firstRun"), ("imported", "import"),
         ("threadRunning", "thread.list"), ("threadDone", "thread.list"), ("threadFailed", "thread.list"), ("threadOffline", "thread.list"),
-        ("threadLong", "thread.list"), ("threadElsewhere", "thread.list"), ("threadLoading", "thread.list"), ("threadQueued", "thread.list"),
+        ("threadLong", "thread.list"), ("threadElsewhere", "thread.list"), ("threadLoading", "thread.list"), ("threadQueued", "thread.list"), ("threadMade", "thread.list"), ("threadWriting", "composer.field"), ("attach", "attach.sheet"),
         ("approvalCommand", "request.approval"), ("approvalEdit", "request.approval"), ("planReview", "request.approval"),
         ("question", "request.question"),
         ("changes", "changes.list"), ("changesEmpty", "changes.list"), ("commit", "commit.sheet"), ("branches", "branches.sheet"),

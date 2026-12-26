@@ -8,13 +8,13 @@ public enum DemoScene: String, CaseIterable, Sendable {
     // Home
     case home, homeEmpty, homeOffline, homeNeedsUpdate, homeNoResults, archived, firstRun, imported
     // Thread
-    case threadRunning, threadDone, threadFailed, threadOffline, threadLong, threadElsewhere, threadLoading, threadQueued, threadStreaming
+    case threadRunning, threadDone, threadFailed, threadOffline, threadLong, threadElsewhere, threadLoading, threadQueued, threadStreaming, threadMade, threadWriting
     // Requests
     case approvalCommand, approvalEdit, planReview, question
     // Changes. `changesLarge` is a probe, not a screenshot: one open file with as many changed lines as the view ever draws.
     case changes, changesEmpty, commit, branches, changesLarge
     // Sheets
-    case options, newSession, newSessionNeedsSignIn, newSessionOffline, signIn, plan, stepDetail, preview
+    case options, newSession, newSessionNeedsSignIn, newSessionOffline, signIn, plan, stepDetail, preview, attach
     // Computers
     case computers, computer, computerNeedsUpdate, bridgeUpdate, pairingOffer, pairingFailed, pairingManual
     // Settings
@@ -25,10 +25,10 @@ public enum DemoScene: String, CaseIterable, Sendable {
         let model = DemoFixtures.baseModel()
         switch self {
         case .home, .homeEmpty, .homeOffline, .homeNeedsUpdate, .homeNoResults, .archived, .firstRun, .imported: HomeScenes.apply(self, to: model)
-        case .threadRunning, .threadDone, .threadFailed, .threadOffline, .threadLong, .threadElsewhere, .threadLoading, .threadQueued, .threadStreaming: ThreadScenes.apply(self, to: model)
+        case .threadRunning, .threadDone, .threadFailed, .threadOffline, .threadLong, .threadElsewhere, .threadLoading, .threadQueued, .threadStreaming, .threadMade, .threadWriting: ThreadScenes.apply(self, to: model)
         case .approvalCommand, .approvalEdit, .planReview, .question: RequestScenes.apply(self, to: model)
         case .changes, .changesEmpty, .commit, .branches, .changesLarge: ChangesScenes.apply(self, to: model)
-        case .options, .newSession, .newSessionNeedsSignIn, .newSessionOffline, .signIn, .plan, .stepDetail, .preview: SheetScenes.apply(self, to: model)
+        case .options, .newSession, .newSessionNeedsSignIn, .newSessionOffline, .signIn, .plan, .stepDetail, .preview, .attach: SheetScenes.apply(self, to: model)
         case .computers, .computer, .computerNeedsUpdate, .bridgeUpdate, .pairingOffer, .pairingFailed, .pairingManual: ComputerScenes.apply(self, to: model)
         case .settings, .prompts, .tipJar: SettingsScenes.apply(self, to: model)
         }

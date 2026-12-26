@@ -7,6 +7,7 @@ import SwiftUI
 struct TimelineRowView: View {
     let row: TimelineRow
     let feed: SessionFeed
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         content.padding(.top, row.spaceAbove).id(row.id)
@@ -20,6 +21,7 @@ struct TimelineRowView: View {
         case .step(let step): StepLine(step: step, feed: feed)
         case .hiddenSteps(let turn, let count): HiddenSteps(turn: turn, count: count, feed: feed)
         case .subagent(let agent): SubagentLine(agent: agent, feed: feed)
+        case .made(let made): MadeCards(made: made, store: model.computer(feed.ref.computer))
         case .files(let files): FilesCard(files: files, feed: feed)
         case .footer(let footer): RunFooter(footer: footer, savedAt: savedAt)
         case .error(let error): ErrorCard(error: error, feed: feed)
@@ -104,7 +106,7 @@ private struct UserBubble: View {
             if !images.isEmpty {
                 Flow(spacing: Space.x6) {
                     ForEach(images) { file in
-                        ComputerImage(path: file.path, alt: file.name, store: model.computer(feed.ref.computer), isThumbnail: true)
+                        ComputerImage(path: file.path, alt: file.name, store: model.computer(feed.ref.computer), size: .thumbnail)
                     }
                 }
             }
@@ -308,6 +310,7 @@ private struct ProseBlock: View {
             Button("Select text", systemImage: "text.cursor") { model.router.present(.selectText(plainText)) }
             ShareLink(item: feed.messageText(prose.item))
         }
+        .environment(\.sessionFolder, feed.summary.cwd)
         .environment(\.openURL, OpenURLAction { url in
             // An address of the computer itself means nothing on the phone.
             guard ["localhost", "127.0.0.1", "[::1]", "::1"].contains(url.host() ?? "") else { return .systemAction }

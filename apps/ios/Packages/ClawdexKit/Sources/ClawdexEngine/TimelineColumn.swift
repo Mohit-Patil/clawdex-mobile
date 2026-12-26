@@ -1,3 +1,4 @@
+import ClawdexDomain
 import ClawdexText
 
 /// The arithmetic of the thread's list: heights, places, and the one rule of reading. No view knows this rule, the
@@ -186,7 +187,7 @@ extension TimelineRow {
         case .fold: 10
         case .step, .subagent, .hiddenSteps: 0
         case .prose(let prose): prose.block > 0 ? 10 : 12
-        case .files, .error: 12
+        case .files, .error, .made: 12
         case .footer: 6
         case .notice, .request, .working, .unknown, .earlier: 8
         }
@@ -204,6 +205,8 @@ extension TimelineRow {
         case .hiddenSteps: 31
         case .subagent: 39
         case .files(let files): 102 + 40 * Double(min(files.files.count, 5))
+        case .made(let made):
+            if made.things.contains(where: \.isGuess) { 0 } else { made.things.reduce(0) { $0 + ($1.made.kind == .file ? 60 : 0) } + (made.things.contains { $0.made.kind != .file } ? 260 : 0) }
         case .footer: 28
         case .error: 160
         case .notice, .request, .working: 19

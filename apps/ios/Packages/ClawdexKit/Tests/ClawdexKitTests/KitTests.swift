@@ -16,6 +16,6 @@ struct KitTests {
         #expect(MarkdownParser.blocks(from: "x").count == 1) // ClawdexText
         #expect(Backoff.delay(attempt: 1, jitter: 0) == 1) // ClawdexEngine
         #expect(Radius.pane == 28) // ClawdexDomain
-        #expect(DemoScene.allCases.count == 44) // ClawdexDemo
+        #expect(DemoScene.allCases.count == 47) // ClawdexDemo
     }
 }

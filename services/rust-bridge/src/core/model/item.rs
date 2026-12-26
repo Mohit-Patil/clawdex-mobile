@@ -139,6 +139,33 @@ pub struct ToolBody {
     pub mcp: Option<McpTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
+    /// What the call made for the person to look at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<Made>,
+}
+
+/// A picture, a page or a file that an agent made. It has a `path`, a `url` or both: an agent can
+/// write a page and publish it too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Made {
+    pub kind: MadeKind,
+    pub name: String,
+    /// Absolute. The bytes come from `GET /v2/files`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Always `https`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MadeKind {
+    Image,
+    /// HTML that can be used, not only looked at.
+    Page,
+    File,
 }
 
 /// Reads a field that is there, so that its `null` is not taken for a missing field.

@@ -19,6 +19,17 @@ enum PlatformImage {
         #endif
     }
 
+    /// Reads an image of the web with a connection of its own, without cookies and without a cache.
+    @concurrent nonisolated static func bytes(from url: URL) async -> Data? {
+        #if canImport(ImageIO)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        return try? await session.data(from: url).0
+        #else
+        nil
+        #endif
+    }
+
     /// The pixel size of an image without decoding it. Nil when the bytes are no image.
     nonisolated static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
         #if canImport(ImageIO)

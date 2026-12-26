@@ -4,9 +4,8 @@ import SwiftUI
 // The parts of the composer that a thread and New session share, and the two that come and go with what is being
 // written. UI spec: 5.10 Composer ("Plus button", "Attachment strip", "Suggestions").
 
-/// The composer's plus menu around the button that opens it: Photo library, Camera, File, "Mention a file", "Saved
-/// prompts" and, whenever voice is offered and the microphone is not drawn in the pill, "Record a voice message". What
-/// is picked goes into `composer`.
+/// The plus menu of New session: Photo library, Camera, File, "Mention a file", "Saved prompts" and, when the microphone is
+/// not drawn, "Record a voice message". What is picked goes into `composer`. A thread has `AttachSheet`.
 struct AttachMenu<Label: View>: View {
     let composer: ComposerModel
     /// The session whose composer takes a saved prompt.
@@ -43,6 +42,77 @@ struct AttachMenu<Label: View>: View {
         .attachmentPicker($source, onPick: { picked in
             for attachment in picked { if let refusal = composer.attach(attachment) { onRefusal(refusal) } }
         }, onFailure: onRefusal)
+    }
+}
+
+/// What the plus button of a thread opens: the newest photos in a row, then Camera, Photo library, File, "Mention a file",
+/// "Saved prompts" and, when the computer can turn speech into text, "Record a voice message".
+struct AttachSheet: View {
+    let feed: SessionFeed
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.cx) private var cx
+    @State private var source: AttachmentSource?
+    @State private var refusal: String?
+
+    var body: some View {
+        let composer = feed.composer, takesImages = feed.head.can.images
+        let room = ComposerRules.maxAttachments - composer.attachments.count(where: { $0.kind != .mention })
+        ScrollView {
+            VStack(spacing: Space.x16) {
+                if let refusal { Text(refusal).font(CxFont.label).foregroundStyle(cx.failed).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Space.x20) }
+                #if canImport(PhotosUI) && canImport(UIKit)
+                if takesImages, room > 0 { PhotoStrip(limit: room, onPick: attach, onFailure: { refusal = $0 }) }
+                #endif
+                VStack(spacing: 0) {
+                    if takesImages {
+                        entry("Camera", "camera", isOff: room <= 0) { source = .camera }
+                        entry("Photo library", "photo.on.rectangle", isOff: room <= 0) { source = .photos }
+                    }
+                    entry("File", "folder", isOff: room <= 0) { source = .files }
+                    entry("Mention a file", "at") {
+                        composer.text += (composer.text.isEmpty || composer.text.last?.isWhitespace == true ? "" : " ") + "@"
+                        dismiss()
+                    }
+                    entry("Saved prompts", "bookmark") { model.router.show(.prompts(insertInto: feed.ref)) }
+                    if model.computer(feed.ref.computer)?.has(.voice) == true, feed.isOnline {
+                        entry("Record a voice message", "mic") {
+                            dismiss()
+                            Task { await composer.startVoice() }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, Space.x24)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(cx.bgSheet)
+        .accessibilityIdentifier(AccessID.attachSheet)
+        .attachmentPicker($source, onPick: attach, onFailure: { refusal = $0 })
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func entry(_ title: String, _ symbol: String, isOff: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: Space.x14) {
+                Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(cx.textPrimary).frame(width: 40, height: 40).background(cx.bgRaised, in: .circle)
+                Text(title).font(CxFont.body).foregroundStyle(cx.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Space.x20)
+            .frame(minHeight: 54)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(isOff)
+        .opacity(isOff ? 0.4 : 1)
+    }
+
+    /// The sheet closes once something was taken. What cannot be taken is said here.
+    private func attach(_ picked: [DraftAttachment]) {
+        for attachment in picked { if let sentence = feed.composer.attach(attachment) { refusal = sentence } }
+        if refusal == nil { dismiss() }
     }
 }
 

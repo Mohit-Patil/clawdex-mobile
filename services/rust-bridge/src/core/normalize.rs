@@ -5,6 +5,7 @@ mod children;
 mod edits;
 mod ends;
 mod facts;
+mod made;
 mod merge;
 mod notices;
 mod options;

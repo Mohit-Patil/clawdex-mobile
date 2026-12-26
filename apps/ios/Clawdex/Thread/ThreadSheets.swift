@@ -116,6 +116,13 @@ struct StepDetailSheet: View {
     @ViewBuilder private func content(_ detail: StepDetail) -> some View {
         switch detail.item.content {
         case .tool(let tool):
+            if let made = tool.made, !made.isEmpty {
+                ScrollView(.vertical) {
+                    MadeCards(made: MadeRow(things: made.map { MadeRow.Thing($0, version: detail.item.id) }), store: model.computer(feed.ref.computer)).padding(Space.page)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 300)
+            }
             switch tool.kind {
             case .execute: command(detail, tool)
             case .edit where !tool.files.isEmpty: edit(detail, tool)

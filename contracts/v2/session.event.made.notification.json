@@ -1,0 +1,77 @@
+{
+  "name": "session.event.made.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "session.event",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "prev": 2243,
+      "rev": 2245,
+      "events": [
+        {
+          "type": "item",
+          "item": {
+            "id": "ig_1",
+            "seq": 17,
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "kind": "tool",
+            "status": "done",
+            "createdAt": 1798190410000,
+            "title": "Image generation",
+            "text": "",
+            "textBytes": 0,
+            "truncated": false,
+            "rev": 2244,
+            "tool": {
+              "kind": "other",
+              "name": "image_generation",
+              "startedAt": 1798190410000,
+              "endedAt": 1798190414000,
+              "locations": [],
+              "made": [
+                {
+                  "kind": "image",
+                  "name": "cat.png",
+                  "path": "/home/dev/.clawdex/uploads/2d711642b726b044.png"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "item",
+          "item": {
+            "id": "toolu_1",
+            "seq": 18,
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "kind": "tool",
+            "status": "done",
+            "createdAt": 1798190420000,
+            "title": "Artifact",
+            "text": "",
+            "textBytes": 0,
+            "truncated": false,
+            "rev": 2245,
+            "tool": {
+              "kind": "other",
+              "name": "Artifact",
+              "startedAt": 1798190420000,
+              "endedAt": 1798190424000,
+              "locations": [],
+              "made": [
+                {
+                  "kind": "page",
+                  "name": "sales.html",
+                  "path": "/tmp/claude/sales.html",
+                  "url": "https://claude.ai/code/artifact/12ab"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

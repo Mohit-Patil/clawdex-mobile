@@ -22,6 +22,9 @@ enum SheetScenes {
 
     @MainActor static func apply(_ scene: DemoScene, to model: AppModel) {
         switch scene {
+        case .attach:
+            ThreadScenes.open(F.dates, in: model) { ThreadScenes.done($0, in: model) }
+            model.router.present(.attach(F.dates))
         case .options:
             ThreadScenes.open(F.dates, in: model) { ThreadScenes.done($0, in: model) }
             model.router.present(.options(F.dates))

@@ -41,7 +41,7 @@ private struct AttachmentPicker: ViewModifier {
             .onChange(of: photos) { _, picked in
                 guard !picked.isEmpty else { return }
                 photos = []
-                Task { await take(picked) }
+                Task { await takePhotos(picked, onPick: onPick, onFailure: onFailure) }
             }
             .fileImporter(isPresented: shows(.files), allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
                 switch result {
@@ -56,17 +56,6 @@ private struct AttachmentPicker: ViewModifier {
         Binding(get: { source == kind }, set: { if !$0, source == kind { source = nil } })
     }
 
-    private func take(_ picked: [PhotosPickerItem]) async {
-        for (index, item) in picked.enumerated() {
-            let type = item.supportedContentTypes.first { $0.conforms(to: .image) } ?? .image, name = picked.count == 1 ? "Photo" : "Photo \(index + 1)"
-            guard let data = try? await item.loadTransferable(type: Data.self), let photo = await PickedFiles.image(data, type: type, name: name) else {
-                onFailure(Wording.cannotRead(name))
-                continue
-            }
-            onPick([photo])
-        }
-    }
-
     private func take(_ photo: UIImage) async {
         guard let data = await PickedFiles.bytes(of: photo), let attachment = await PickedFiles.image(data, type: .jpeg, name: "Photo") else {
             return onFailure(Wording.cannotRead("Photo"))
@@ -79,6 +68,55 @@ private struct AttachmentPicker: ViewModifier {
             switch await PickedFiles.file(file) {
             case .success(let attachment): onPick([attachment])
             case .failure(let refusal): onFailure(refusal.sentence)
+            }
+        }
+    }
+}
+
+private func takePhotos(_ picked: [PhotosPickerItem], onPick: ([DraftAttachment]) -> Void, onFailure: (String) -> Void) async {
+    for (index, item) in picked.enumerated() {
+        let type = item.supportedContentTypes.first { $0.conforms(to: .image) } ?? .image, name = picked.count == 1 ? "Photo" : "Photo \(index + 1)"
+        guard let data = try? await item.loadTransferable(type: Data.self), let photo = await PickedFiles.image(data, type: type, name: name) else {
+            onFailure(Wording.cannotRead(name))
+            continue
+        }
+        onPick([photo])
+    }
+}
+
+/// The newest photos in one row, to pick from at once, and below it "Add 2 photos". The system draws the row, so the app
+/// needs no access to the library.
+struct PhotoStrip: View {
+    /// How many more a message can carry.
+    let limit: Int
+    let onPick: ([DraftAttachment]) -> Void
+    let onFailure: (String) -> Void
+    @State private var picked: [PhotosPickerItem] = []
+    /// The photos are read: one that lies in iCloud takes a moment.
+    @State private var isReading = false
+
+    var body: some View {
+        VStack(spacing: Space.x12) {
+            PhotosPicker(selection: $picked, maxSelectionCount: limit, selectionBehavior: .continuousAndOrdered, matching: .images) { Text("Photos") }
+                .photosPickerStyle(.compact)
+                .photosPickerDisabledCapabilities([.search, .collectionNavigation, .stagingArea, .selectionActions])
+                .photosPickerAccessoryVisibility(.hidden)
+                .frame(height: 120)
+            if !picked.isEmpty {
+                Button(picked.count == 1 ? "Add photo" : "Add \(picked.count) photos") {
+                    isReading = true
+                    Task {
+                        // Handed over together: the sheet closes with the first ones.
+                        var photos: [DraftAttachment] = []
+                        await takePhotos(picked, onPick: { photos += $0 }, onFailure: onFailure)
+                        isReading = false
+                        picked = []
+                        if !photos.isEmpty { onPick(photos) }
+                    }
+                }
+                .disabled(isReading)
+                .buttonStyle(CxButtonStyle(kind: .primary))
+                .padding(.horizontal, Space.page)
             }
         }
     }

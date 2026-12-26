@@ -135,6 +135,7 @@ impl Step<'_> {
             self.timeline.set_output(id, &whole);
         }
         self.merge_edits(id, update);
+        self.merge_made(id, update);
         Ok(())
     }
 
@@ -189,6 +190,7 @@ pub(super) fn new_tool() -> ToolBody {
         files: None,
         mcp: None,
         review: None,
+        made: Vec::new(),
     }
 }
 

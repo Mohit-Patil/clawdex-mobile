@@ -393,6 +393,7 @@ The list has no spacing of its own. Each row brings the space above it:
 | step, sub-agent, earlier steps | 0 | | error | 12 |
 | prose | 12 | | notice, closed request, working | 8 |
 | unknown | 8 | | earlier | 8 |
+| made | 12 | | | |
 
 Side padding is 16; in panes 20.
 
@@ -417,14 +418,19 @@ A waiting message can also end as failed with one of these sentences, each with 
 
 | Block | Look |
 |---|---|
-| paragraph | Runs with bold, italic, strikethrough. Inline code: mono at 0.85 size on `bgRaised`, radius 6, 3 pt side padding. Links in `accent`, no underline. |
+| paragraph | Runs with bold, italic, strikethrough. Inline code: mono at 0.85 size. Up to 24 letters without a blank stand on `bgRaised` and never break; a longer one has no box and a medium weight. Links in `accent`, no underline. |
 | heading | 2.2. 6 more above. |
 | list | Marker column 18 wide: a 5 pt dot in `textMuted`, the number in Body `textMuted`, or a check square 16 (done: `checkmark` in `done`). Items 4 apart. Nested lists indent 18. |
 | quote | A 3 pt `separator`-coloured bar at the left, 12 gap, text in `textSecondary` |
 | code | The code block below |
 | table | A grid in a horizontal scroll view: cells padding 6 × 10, Label; header row semibold on `bgRaised`; 0.5 pt `border` lines; column width by content, at most 240 |
 | rule | 0.5 pt `separator`, 6 above and below |
-| image | A box of the image's aspect, at most 320 high, radius 12; tap opens the viewer. While loading: `bgRaised`. Failed: `photo` in `textFaint` and "Image not available". |
+| image | A box of the image's aspect, at most 420 high, radius 18; tap opens the viewer. While loading: `bgRaised`, 240 high. Failed: `photo` in `textFaint` and "Image not available". A path is relative to the session's folder. An image of the web is a row "Show from <host>": a tap loads it, because what an agent wrote must not make the phone call an address nobody chose. |
+| Mermaid, SVG, a whole HTML page | Once its fence is closed: a page card (below) in the place of the code, with a button that shows the code. A drawing that cannot be drawn is a code block. |
+
+**Made** (`.made`, `MadeCards`). What the agent made for the person: the `made` list of its steps, outside the fold, and after the run what only the answer names (`MadeRules.named`), drawn once the file is there. Pictures: one alone as an image block; several in a sideways row, 200 high, 8 apart. A page or an SVG file: a page card. Another file: a row at least 56 high with `doc.text` (`safari` when it has only an address), its name and a chevron; a tap reads it and opens it in Quick Look.
+
+**Page card** (`PageCard`). `bgCard`, radius 18, 0.5 pt `border`. On top the picture of the page (at most 420 high), below a hairline a line of 44: `macwindow` or `chart.xyaxis.line`, the name, `arrow.up.left.and.arrow.down.right`. The picture is drawn once, out of sight (`PageShots`): a live page in a row would make scrolling stutter. A tap opens the page itself (6.28).
 
 While the item streams, a block that can still change draws `SessionFeed.block(of:)`; the blocks before it are final and are not drawn again. The last block (`ProseRow.isLast`) ends with the caret. A text the phone holds only in part ends, under its last block (`isTruncated`), with the text button "Show the whole answer" (`SessionFeed.fullText`). The agent's reasoning is not prose: with "Show reasoning" on it is a step "Thought" that opens Step detail; with it off it is not drawn. Long press on any block: Copy, Copy as Markdown, Select text, Share, each for the whole message (`SessionFeed.messageText`).
 
@@ -504,15 +510,18 @@ A refused action: when the computer refuses what a person asked for from a menu 
 
 ### 5.10 Composer (`ComposerBar`, rules `ComposerRules`)
 
-Floats at the bottom of a thread through `safeAreaBar`, 12 from the sides. Two glass shapes 8 apart in one `GlassEffectContainer`.
+Floats at the bottom of a thread through `safeAreaBar`, 12 from the sides: one glass shape, at least 48 high, radius 24. It has two forms, and the change between them is a movement (`ComposerLayout`; none with Reduce Motion):
+
+- **At rest** (no keyboard, no draft): one line with the plus button, the text, the microphone and send.
+- **Writing** (the keyboard is up, or there is a text or an attachment): the text has the whole width, and below it stand the plus button and the agent chip at the left, the microphone and send at the right.
 
 | Part | Value |
 |---|---|
-| Plus button | Glass circle 48, `plus` 22. Menu: Photo library, Camera, File, Mention a file (`at`, inserts "@"), Saved prompts (`bookmark`), and, whenever voice is offered and the microphone is not drawn in the pill (at accessibility sizes, or while Stop has its place), "Record a voice message". The first three are disabled at 8 attachments. Label "Add". The whole circle is the control's frame. |
-| Pill | Glass, at least 48 high, radius 24, padding 16 left and 7 right. |
-| Attachment strip | Inside the pill, above the text, only when there are attachments: a horizontal row, 8 apart, 10 above the text. Image: thumbnail 56 × 56, radius 10. File: a capsule 32 high with `doc.text` and the name (at most 160 wide). Each has a remove button: an 18 pt `xmark.circle.fill` at the top right (hit 44), label "Remove <name>". |
+| Plus button | `plus` 21, hit 44 × 48. Opens the attach sheet. Label "Add". |
+| Attach sheet (`AttachSheet`, scene `attach`) | Medium. The newest photos in one row, 120 high (the system draws it, so the app needs no access to the library), and "Add 2 photos" once some are picked. Then rows of 54 with a symbol in a circle of 40: Camera, Photo library, File, Mention a file (inserts "@"), Saved prompts, Record a voice message. The first three are off at 8 attachments. What cannot be added is said at the top of the sheet. New session has the same entries in a menu. |
+| Attachment strip | Above the text, only when there are attachments: a horizontal row, 8 apart, 10 above the text. Image: thumbnail 56 × 56, radius 10. File: a capsule 32 high with `doc.text` and the name (at most 160 wide). Each has a remove button: an 18 pt `xmark.circle.fill` at the top right (hit 44), label "Remove <name>". |
 | Text | Body 16 / 22, grows to 6 lines and then scrolls. Placeholder `ComposerRules.placeholder`: "Message Codex", or "Message" for a long name; while a request of the session is open "Answer above, or write what to do next"; in `textMuted`. |
-| Agent chip (`ComposerRules.chip`) | 32 high (hit 44), `bgRaised` at 60%. Always: the agent's mark 16 and `chevron.up.chevron.down` 12. The mode's name (Caption medium `textSecondary`, at most 96 wide) when the session is not in the agent's most careful mode; a full-access mode always, with `exclamationmark.triangle.fill` 12 in `attention` in front, and the triangle alone when the pill is under 340 wide. The model's name and the effort ("Atlas · Medium", Caption `textSecondary`, at most 180 wide, middle truncation) when the pill is at least 480 wide and the field has one line. From 80% of the context window a ring 14 with the used share: `attention`, and `failed` from 95%. Opens the options sheet (6.8). Label "Options for <agent>", then what the chip shows: "Atlas, Medium, Full access, context 84% used". |
+| Agent chip (`ComposerRules.chip`) | 32 high (hit 44), `bgRaised` at 60%. Always: the agent's mark 16 and `chevron.up.chevron.down` 12. Only while writing. The model's name and the effort ("Atlas · Medium", Caption `textSecondary`, middle truncation) when the composer is at least 300 wide. The mode's name (Caption medium `textSecondary`) when the composer is at least 480 wide or the agent names no model, and the session is not in the agent's most careful mode. A full-access mode always has `exclamationmark.triangle.fill` 12 in `attention`. From 80% of the context window a ring 14 with the used share: `attention`, and `failed` from 95%. Opens the options sheet (6.8). Label "Options for <agent>", then what the chip shows: "Atlas, Medium, Full access, context 84% used". |
 | Accessory | `ComposerRules.accessory`: `mic` 21 in a 34 slot (hit 44), or a `stop.fill` button of the same size while a run is in progress and there is a draft, or nothing. |
 | Send circle | 34 (hit 44 × 48), by `ComposerRules.button`, see below |
 
@@ -525,11 +534,11 @@ Floats at the bottom of a thread through `safeAreaBar`, 12 from the sides. Two g
 
 For 0.6 s after a send the circle stays the disabled arrow before it turns into Stop (`ComposerRules.stopGuard`): a double tap on Send never stops the run it just started.
 
-Under the pill, when there is something to say, one line in Label `failed`: `composer.notice` ("This message is too long."), what `ComposerModel.attach` answers ("A message can carry 8 attachments.", "<name> is larger than 20 MB."), or the voice failure for 4 s.
+Under the composer, when there is something to say, one line in Label `failed`: `composer.notice` ("This message is too long."), what `ComposerModel.attach` answers ("A message can carry 8 attachments.", "<name> is larger than 20 MB."), or the voice failure for 4 s.
 
 **Suggestions.** While `composer.trigger` is set and there are suggestions, a list floats above the composer, 8 gap: `bgCard`, radius 18, 0.5 pt `border`, at most 5 rows of 44, scrolling. A mention row: `doc.text` 16 `textMuted` (`folder` for a path that ends in `/`), the path in Mono small with head truncation. A command row: "/name" in Mono small `textPrimary`, the hint and the detail in Label `textMuted`. A tap completes the token. The keyboard stays up. While a file search is running: one row with a ring and "Searching files…". No match: "No matching files." VoiceOver announces "5 suggestions".
 
-**Voice.** Tap `mic`: the pill's text area is replaced by `waveform` 18 in `accent` (variable colour while sound comes in), the time `0:07` in Mono small, and "Listening…" in `textMuted`; the accessory becomes `xmark` (Cancel) and the send circle becomes `checkmark` on `prominent` (Done). Done: the row shows a ring and "Transcribing…"; then the text is appended to the draft. The microphone is not drawn when the bridge has no voice feature or the computer is offline.
+**Voice.** Tap `mic`: the whole composer becomes one line: `waveform` 18 in `accent` (variable colour while sound comes in), the time `0:07` in Mono small, and "Listening…" in `textMuted`; the accessory becomes `xmark` (Cancel) and the send circle becomes `checkmark` on `prominent` (Done). Done: the row shows a ring and "Transcribing…"; then the text is appended to the draft. The microphone is not drawn when the bridge has no voice feature or the computer is offline.
 
 **Draft.** Kept per session, restored when the thread opens and after a relaunch. Opening a thread does not focus the field. New session does.
 
@@ -710,7 +719,7 @@ Header (`SectionHeader`): Label semibold `textMuted`, the count after it in regu
 
 **Row actions.** 5.7. Rename uses an alert with a text field, title "Rename session", buttons "Rename" and "Cancel". Archive acts at once and needs no confirmation (the Archived list brings it back).
 
-### 6.2 Thread (`ThreadScreen`) scenes: `threadRunning`, `threadDone`, `threadFailed`, `threadOffline`, `threadLong`, `threadElsewhere`, `threadLoading`, `threadQueued`
+### 6.2 Thread (`ThreadScreen`) scenes: `threadRunning`, `threadDone`, `threadFailed`, `threadOffline`, `threadLong`, `threadElsewhere`, `threadLoading`, `threadQueued`, `threadMade`, `threadWriting`
 
 **Layout.** Thread header (5.6). The timeline (`TimelineList`): rows of 5.8, text column at most 720. The bottom stack in `safeAreaBar(edge: .bottom)`, 8 between its parts, top to bottom: task chip; banner (5.9); request card or its collapsed bar; composer, or the question card in its place.
 
@@ -1085,6 +1094,12 @@ Pushed inside the New session sheet by "Other folder…". Title "Choose a folder
 
 **Clone** (pushed after the folder picker). Title "Clone a repository". Field "Repository", placeholder `git@github.com:org/repo.git`. Field "Folder name", filled from the address. A line in Label `textMuted`: "Will clone into <path>/<name>". "Clone and use" (primary). Working: a ring in the button and "Cloning…"; back and close are disabled. Failed: "Git could not clone this repository." and Git's words in a mono box. Worked: the stack goes back to New session with the new folder chosen.
 
+### 6.28 Page (`PageSheet`, `PageView`)
+
+A large sheet with the page of an agent, alive. Close at the left; Reload and, when the agent published it, "Open in browser" at the right. A swipe does not close it: a chart is moved with the same finger.
+
+The page was written by a model that can have been steered by something it read. So (`PageDocument`): a web view of its own that keeps nothing, no form, no frame, no other page; scripts, styles and fonts only from the page, from the files next to it (only the kinds that pages are made of, read through the computer) and from the public hosts of the common chart libraries. A tap on a link opens the browser. A Mermaid diagram is drawn by the copy of Mermaid in the app, without the network.
+
 ### 6.27 Notifications question (`AllowNotificationsSheet`)
 
 A sheet, medium, once, after the first message was sent from this phone and only while iOS has not been asked. `bell.badge` 34 in `accent`. "Get a notification when an agent needs you or finishes?" in Headline, centred. "Approvals and questions reach you on the lock screen. You can change this in Settings." in Label `textMuted`. "Allow notifications" (primary; asks iOS), "Not now" (text button). Either way it is not shown again.
@@ -1167,7 +1182,7 @@ The title names the folder and the computer, because the lock screen keeps only 
 | Home | `home`, `homeEmpty`, `homeOffline`, `homeNeedsUpdate`, `homeNoResults` | `home.list` |
 | | `archived` | `archived.list` |
 | First launch | `firstRun`, `imported` | `firstRun`, `import` |
-| Thread | `threadRunning`, `threadDone`, `threadFailed`, `threadOffline`, `threadLong`, `threadElsewhere`, `threadLoading`, `threadQueued` | `thread.list` |
+| Thread | `threadRunning`, `threadDone`, `threadFailed`, `threadOffline`, `threadLong`, `threadElsewhere`, `threadLoading`, `threadQueued`, `threadMade`, `threadWriting` | `thread.list` |
 | Requests | `approvalCommand`, `approvalEdit`, `planReview` | `request.approval` |
 | | `question` | `request.question` |
 | Changes | `changes`, `changesEmpty` | `changes.list` |

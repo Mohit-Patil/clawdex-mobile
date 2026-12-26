@@ -29,12 +29,28 @@ struct MarkdownView: View {
         case .heading(let level, let runs):
             InlineText(runs: runs, font: level == 1 ? CxFont.headline : level == 2 ? CxFont.rowStrong : CxFont.choiceStrong, hasCaret: hasCaret)
                 .padding(.top, 6).accessibilityAddTraits(.isHeader)
-        case .code(let language, let text, _): CodeBlockView(code: text, language: language, wraps: wrapsCode, toggleWrap: toggleWrap)
+        case .code(let language, let text, let isOpen):
+            if !isOpen, let drawing = MadeRules.drawing(language: language, code: text) {
+                PageCard(source: drawing, title: drawing.word, store: computer, code: text)
+            } else {
+                CodeBlockView(code: text, language: language, wraps: wrapsCode, toggleWrap: toggleWrap)
+            }
         case .list(let items): ListBlock(items: items, wrapsCode: wrapsCode, computer: computer, hasCaret: hasCaret)
         case .quote(let inner): QuoteBlock(blocks: inner, wrapsCode: wrapsCode, computer: computer, hasCaret: hasCaret)
         case .table(let header, let rows): TableBlock(header: header, rows: rows)
         case .rule: Hairline().padding(.vertical, 6)
         case .image(let alt, let source): ImageBlock(alt: alt, source: source, computer: computer)
+        }
+    }
+}
+
+extension PageSource {
+    /// What a drawing in an answer is called.
+    fileprivate var word: String {
+        switch self {
+        case .diagram: "Diagram"
+        case .svg: "Drawing"
+        case .html, .file: "Page"
         }
     }
 }
@@ -92,10 +108,12 @@ private struct InlineText: View {
             }
             if run.traits.contains(.strikethrough) { part.strikethroughStyle = .single }
             if run.traits.contains(.code) {
-                // Thin spaces stand for the padding of the box: a stretch of text has none.
-                part = AttributedString("\u{2009}\(run.text)\u{2009}")
-                part.font = .system(size: codeSize, weight: run.traits.contains(.bold) ? .semibold : .regular, design: .monospaced)
-                part.fill(cx.bgRaised, part.startIndex..<part.endIndex)
+                // A short name stands in a box and never breaks: thin spaces are the box's padding, word joiners hold the parts
+                // of a path. A box that breaks over two lines looks torn, so a longer one has none.
+                let isShort = run.text.count <= 24 && !run.text.contains(where: \.isWhitespace)
+                if isShort { part = AttributedString("\u{2009}\(run.text.map(String.init).joined(separator: "\u{2060}"))\u{2009}") }
+                part.font = .system(size: codeSize, weight: run.traits.contains(.bold) ? .semibold : isShort ? .regular : .medium, design: .monospaced)
+                if isShort { part.fill(cx.bgRaised, part.startIndex..<part.endIndex) }
             }
             if let link = run.link, let url = URL(string: link), ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
                 part.link = url
@@ -212,18 +230,58 @@ private struct ImageBlock: View {
     let alt: String
     let source: String
     let computer: ComputerStore?
-    @Environment(\.cx) private var cx
+    @Environment(\.sessionFolder) private var folder
 
     var body: some View {
         if let url = URL(string: source), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-            // Not loaded by itself: what an agent wrote must not make the phone call an address nobody chose.
-            Link(destination: url) {
-                Label(alt.isEmpty ? url.host() ?? source : alt, systemImage: "photo").font(CxFont.label).foregroundStyle(cx.accent).frame(minHeight: 44).contentShape(.rect)
-            }
+            WebImage(url: url, alt: alt)
         } else {
-            ComputerImage(path: source, alt: alt, store: computer)
+            let path = MadeRules.path(source, in: folder)
+            if let path, let computer, MadeRules.isSVG(path) {
+                PageCard(source: .file(computer.id, path: path, version: ""), title: alt.isEmpty ? source : alt, store: computer)
+            } else {
+                ComputerImage(path: path, alt: alt, store: computer)
+            }
         }
     }
+}
+
+/// An image of the web. Not loaded by itself: what an agent wrote must not make the phone call an address nobody chose.
+/// A tap shows it, the next one opens its address.
+private struct WebImage: View {
+    let url: URL
+    let alt: String
+    @Environment(\.cx) private var cx
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let entry = RowImages.shared.entries[url.absoluteString]
+        if case .image(let image, let aspect)? = entry {
+            Button { openURL(url) } label: {
+                image.resizable().aspectRatio(aspect, contentMode: .fit).frame(maxHeight: 320).clipShape(.rect(cornerRadius: Radius.box))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: alt.isEmpty ? "Image" : alt))
+        } else {
+            Button { Task { await RowImages.shared.load(web: url) } } label: {
+                HStack(spacing: Space.x10) {
+                    if case .loading? = entry { CxRing().frame(width: 18, height: 18) } else { Image(systemName: "photo").font(CxFont.body).foregroundStyle(cx.textMuted) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: alt.isEmpty ? "Image" : alt).font(CxFont.labelStrong).foregroundStyle(cx.textPrimary).lineLimit(1)
+                        Text(verbatim: isFailed(entry) ? "Could not be loaded" : "Show from \(url.host() ?? "the web")").font(CxFont.caption).foregroundStyle(cx.textMuted).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Space.x14)
+                .frame(minHeight: 56)
+                .background(cx.bgRaised, in: .rect(cornerRadius: Radius.box))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func isFailed(_ entry: RowImages.Entry?) -> Bool { if case .failed? = entry { true } else { false } }
 }
 
 /// The images rows have drawn, by computer and path. Not in the rows: a cell that comes back into view draws its image at once.
@@ -232,55 +290,78 @@ private struct ImageBlock: View {
     enum Entry { case loading, image(Image, aspect: Double), failed }
     private(set) var entries: [String: Entry] = [:]
 
-    func load(_ path: String, from store: ComputerStore) async {
-        let key = Self.key(path, store)
+    func load(_ path: String, version: String = "", from store: ComputerStore) async {
+        await load(Self.key(path, version, store)) { await store.file(path) }
+    }
+
+    /// Without cookies, and nothing of it is kept.
+    func load(web url: URL) async {
+        await load(url.absoluteString) { await PlatformImage.bytes(from: url) }
+    }
+
+    private func load(_ key: String, bytes: () async -> Data?) async {
         switch entries[key] {
         case .loading?, .image?: return
         case .failed?, nil: break
         }
         if entries.count > 60 { entries = entries.filter { if case .loading = $0.value { true } else { false } } }
         entries[key] = .loading
-        guard let data = await store.file(path), let image = await PlatformImage.decode(data, maxPixel: 1200) else {
+        guard let data = await bytes(), let image = await PlatformImage.decode(data, maxPixel: 1200) else {
             entries[key] = .failed
             return
         }
         let size = PlatformImage.pixelSize(of: data)
         entries[key] = .image(image, aspect: size.map { Double($0.width) / Double(max($0.height, 1)) } ?? 4 / 3)
     }
-    static func key(_ path: String, _ store: ComputerStore) -> String { "\(store.id) \(path)" }
+    static func key(_ path: String, _ version: String, _ store: ComputerStore) -> String { "\(store.id) \(version) \(path)" }
 }
 
-/// An image that is on the computer: at most 320 high in an answer, 72 square in a person's message. A tap opens the viewer.
+/// An image that is on the computer. A tap opens the viewer.
 struct ComputerImage: View {
+    /// `full`: at most 420 high in an answer. `strip`: 200 high next to others. `thumbnail`: 72 square in a person's message.
+    enum Size { case full, strip, thumbnail }
     let path: String?
     let alt: String
     let store: ComputerStore?
-    var isThumbnail = false
+    var size = Size.full
+    /// Tells two states of the same file apart.
+    var version = ""
+    /// Nothing is drawn until the image is there.
+    var isGuess = false
     @Environment(AppModel.self) private var model
     @Environment(\.cx) private var cx
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: isThumbnail ? 10 : Radius.box, style: .continuous)
-        let entry = path.flatMap { path in store.flatMap { RowImages.shared.entries[RowImages.key(path, $0)] } }
+        let shape = RoundedRectangle(cornerRadius: size == .thumbnail ? 10 : Radius.card, style: .continuous)
+        let entry = path.flatMap { path in store.flatMap { RowImages.shared.entries[RowImages.key(path, version, $0)] } }
         Group {
             if case .image(let image, let aspect)? = entry, let path, let store {
                 Button { model.router.present(.image(store.id, path: path)) } label: {
-                    if isThumbnail {
-                        image.resizable().scaledToFill().frame(width: 72, height: 72).clipShape(shape)
-                    } else {
-                        image.resizable().aspectRatio(aspect, contentMode: .fit).frame(maxHeight: 320).clipShape(shape)
+                    switch size {
+                    case .thumbnail: image.resizable().scaledToFill().frame(width: 72, height: 72).clipShape(shape)
+                    case .strip: image.resizable().scaledToFill().frame(width: 200 * min(max(aspect, 0.6), 1.6), height: 200).clipShape(shape)
+                    case .full: image.resizable().aspectRatio(aspect, contentMode: .fit).frame(maxHeight: 420).clipShape(shape)
                     }
                 }
                 .buttonStyle(.plain)
+            } else if isGuess {
+                Color.clear.frame(width: 0, height: 0)
             } else {
                 shape.fill(cx.bgRaised)
-                    .frame(maxWidth: isThumbnail ? 72 : nil, minHeight: isThumbnail ? 72 : 120, maxHeight: isThumbnail ? 72 : 120)
-                    .frame(width: isThumbnail ? 72 : nil)
+                    .frame(width: size == .full ? nil : side, height: side)
                     .overlay { if isMissing(entry) { missing } }
             }
         }
         .accessibilityLabel(Text(verbatim: alt.isEmpty ? "Image" : alt))
-        .task(id: path) { if let path, let store { await RowImages.shared.load(path, from: store) } }
+        .task(id: path) { if let path, let store { await RowImages.shared.load(path, version: version, from: store) } }
+    }
+
+    private var side: CGFloat {
+        switch size {
+        case .thumbnail: 72
+        case .strip: 200
+        case .full: 240
+        }
     }
 
     private func isMissing(_ entry: RowImages.Entry?) -> Bool {
@@ -291,7 +372,7 @@ struct ComputerImage: View {
     private var missing: some View {
         VStack(spacing: Space.x4) {
             Image(systemName: "photo").font(CxFont.cardTitle).foregroundStyle(cx.textFaint)
-            if !isThumbnail { Text("Image not available").font(CxFont.label).foregroundStyle(cx.textMuted) }
+            if size != .thumbnail { Text("Image not available").font(CxFont.label).foregroundStyle(cx.textMuted) }
         }
     }
 }

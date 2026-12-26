@@ -158,6 +158,7 @@ struct SheetHost: View {
         switch route {
         case .newSession(let computer, let cwd, let text): NewSessionSheet(computer: computer, cwd: cwd, text: text)
         case .options(let ref): if let feed = model.feed(ref) { OptionsSheet(feed: feed) }
+        case .attach(let ref): if let feed = model.feed(ref) { AttachSheet(feed: feed) }
         case .pairing(let entry): PairingScreen(entry: entry)
         case .plan(let ref): if let feed = model.feed(ref) { PlanSheet(feed: feed) }
         case .commit(let ref): CommitSheet(store: model.changes(ref, scope: .uncommitted))
@@ -167,6 +168,7 @@ struct SheetHost: View {
         case .stepDetail(let ref, let item): if let feed = model.feed(ref) { StepDetailSheet(feed: feed, item: item) }
         case .selectText(let text): SelectTextSheet(text: text)
         case .image(let computer, let path): if let store = model.computer(computer) { ImageViewer(store: store, path: path) }
+        case .page(let source, let title, let url): PageSheet(source: source, title: title, url: url, store: owner(of: source))
         case .preview(let computer): if let store = model.computer(computer) { PreviewSheet(store: store) }
         case .prompts(let ref): NavigationStack { PromptsScreen(insertInto: ref) }
         case .promptEditor(let id): PromptEditorSheet(id: id)
@@ -174,4 +176,6 @@ struct SheetHost: View {
         case .allowNotifications: AllowNotificationsSheet()
         }
     }
+
+    private func owner(of page: PageSource) -> ComputerStore? { if case .file(let computer, _, _) = page { model.computer(computer) } else { nil } }
 }
