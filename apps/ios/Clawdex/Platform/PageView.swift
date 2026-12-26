@@ -26,14 +26,18 @@ import WebKit
         // Not the row's own task: a row that is scrolled away must not leave a half drawn page.
         let work = Task {
             await before?.value
-            entries[key] = await Self.draw(key, file: file).map { .image($0.0, aspect: $0.1) } ?? .failed
+            #if canImport(WebKit) && canImport(UIKit)
+            entries[key] = await Self.picture(key, file: file).map { .image(Image(uiImage: $0), aspect: $0.size.width / $0.size.height) } ?? .failed
+            #else
+            entries[key] = .failed
+            #endif
         }
         last = work
         await work.value
     }
 
-    private static func draw(_ key: Key, file: @escaping (String) async -> Data?) async -> (Image, Double)? {
-        #if canImport(WebKit) && canImport(UIKit)
+    #if canImport(WebKit) && canImport(UIKit)
+    static func picture(_ key: Key, file: @escaping (String) async -> Data?) async -> UIImage? {
         guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
         let width = min(window.bounds.width - 32, 640)
         let page = LivePage(source: key.source, isDark: key.isDark, file: file)
@@ -41,22 +45,24 @@ import WebKit
         view.frame = CGRect(x: 0, y: 0, width: width, height: width * 0.75)
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
+        // It lies under the status bar: without this its content would start below that.
+        view.scrollView.contentInsetAdjustmentBehavior = .never
         // Behind everything else: a web view without a window draws nothing.
         window.insertSubview(view, at: 0)
         defer { view.removeFromSuperview() }
         guard await page.load() else { return nil }
         if page.isStill, let height = await page.contentHeight(), height > 0 {
             view.frame.size.height = min(max(height, 40), width * 2)
+            // The web process draws the new size a moment later. A picture taken before that is empty.
+            await page.redrawn()
         } else {
             // Charts are drawn by a script and often move at first.
             try? await Task.sleep(for: .milliseconds(1200))
         }
         guard let picture = try? await view.takeSnapshot(configuration: nil), picture.size.height > 0 else { return nil }
-        return (Image(uiImage: picture), picture.size.width / picture.size.height)
-        #else
-        return nil
-        #endif
+        return picture
     }
+    #endif
 }
 
 /// A page that can be used: touched, scrolled, zoomed. Links open outside of the app.
@@ -161,6 +167,13 @@ final class LivePage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func contentHeight() async -> Double? {
         let height = try? await view.callAsyncJavaScript("return document.body.getBoundingClientRect().height", arguments: [:], in: nil, contentWorld: .defaultClient)
         return (height as? NSNumber)?.doubleValue
+    }
+
+    /// Returns once the page was drawn at its present size, at the latest after a second.
+    func redrawn() async {
+        let frames = "await Promise.race([new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))), new Promise(done => setTimeout(done, 1000))])"
+        _ = try? await view.callAsyncJavaScript(frames, arguments: [:], in: nil, contentWorld: .defaultClient)
+        try? await Task.sleep(for: .milliseconds(250))
     }
 
     private func show(_ html: String) async -> Bool {

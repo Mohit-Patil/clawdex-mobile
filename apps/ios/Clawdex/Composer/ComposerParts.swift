@@ -58,7 +58,7 @@ struct AttachSheet: View {
     var body: some View {
         let composer = feed.composer, takesImages = feed.head.can.images
         let room = ComposerRules.maxAttachments - composer.attachments.count(where: { $0.kind != .mention })
-        ScrollView {
+        SmallSheet(title: "Add", id: AccessID.attachSheet) {
             VStack(spacing: Space.x16) {
                 if let refusal { Text(refusal).font(CxFont.label).foregroundStyle(cx.failed).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Space.x20) }
                 #if canImport(PhotosUI) && canImport(UIKit)
@@ -83,14 +83,8 @@ struct AttachSheet: View {
                     }
                 }
             }
-            .padding(.vertical, Space.x24)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(cx.bgSheet)
-        .accessibilityIdentifier(AccessID.attachSheet)
         .attachmentPicker($source, onPick: attach, onFailure: { refusal = $0 })
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
     }
 
     private func entry(_ title: String, _ symbol: String, isOff: Bool = false, action: @escaping () -> Void) -> some View {
