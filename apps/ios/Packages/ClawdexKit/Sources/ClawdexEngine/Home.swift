@@ -138,12 +138,14 @@ public enum HomeSections {
     /// Builds the home list. Rules:
     /// - A row passes when it matches the computer, project and agent filters, is not archived (unless shown), and every
     ///   word of `search` occurs in its title, project name or context, ignoring case.
+    /// - `onlyStartedHere` (a setting) leaves out sessions that were started in another program, except one that waits for the
+    ///   person or holds a message of this phone: the person must be able to find it.
     /// - Grouping by status: Needs you (approve, answer; longest wait first), Running (newest start first), Pinned (pinned
     ///   rows that are in neither section above, newest first), Recent (the rest with activity in the last 7 days, newest
     ///   first), Earlier (the rest, newest first). A row is in exactly one section. Empty sections are left out.
     /// - Grouping by project or computer: one section per name, sections ordered by their newest row, rows newest first.
     /// - The computer's name is on a row only when more than one computer is paired.
-    public static func build(_ sources: [HomeSource], filter: HomeFilter, search: String, now: Date) -> [HomeSection] {
+    public static func build(_ sources: [HomeSource], filter: HomeFilter, search: String, onlyStartedHere: Bool = false, now: Date) -> [HomeSection] {
         let words = search.lowercased().split(separator: " ")
         var rows: [HomeRow] = []
         for source in sources where filter.computer == nil || filter.computer == source.computer.id {
@@ -155,6 +157,7 @@ public enum HomeSections {
                 let waiting = source.waitingOnPhone[summary.id] ?? 0
                 let isCurrent = source.isOnline && !source.unconfirmed.contains(summary.id)
                 let slot = StatusSlot.resolve(summary, waitingOnPhone: waiting, isOnline: isCurrent)
+                guard !onlyStartedHere || summary.origin != .elsewhere || slot.needsPerson || slot == .queued else { continue }
                 let request = source.openRequests.filter { $0.sessionID == summary.id && $0.state == .open }.min { $0.createdAt < $1.createdAt }
                 let agent = agents[summary.agentID]
                 let context = context(for: summary, slot: slot, waiting: waiting, request: request, agent: agent?.name ?? "The agent",
@@ -254,6 +257,8 @@ public struct HomeNotice: Identifiable, Equatable, Sendable {
 public enum HomeEmpty: Equatable, Sendable {
     /// Search or a filter hides every row: "No sessions match" with "Clear".
     case noResults
+    /// Only the setting "Only sessions from Clawdex" hides every row: it says so, with "Show all sessions".
+    case noneStartedHere
     /// No computer can be reached and nothing was saved: the notice's own sentence and button. Never "New session".
     case unreachable(HomeNotice)
     /// A first connection is on its way and nothing was saved: six skeleton rows.
@@ -261,13 +266,15 @@ public enum HomeEmpty: Equatable, Sendable {
     /// Connected, and there are no sessions yet: "No sessions yet" with "New session".
     case noSessions
 
-    /// First match wins, when the list has no rows: sessions exist but search or the filter hides them -> `.noResults`;
+    /// First match wins, when the list has no rows: sessions exist but search or the filter hides them -> `.noResults`,
+    /// or only the setting does -> `.noneStartedHere`;
     /// a notice exists and no computer's rows are current -> `.unreachable` with the first notice; a computer is at its
     /// first connection attempt or its bridge is still reading an agent's sessions (`HomeSource.isConnecting`) ->
     /// `.connecting`; else `.noSessions`.
-    public static func resolve(_ sources: [HomeSource], notices: [HomeNotice], filter: HomeFilter, search: String) -> HomeEmpty {
+    public static func resolve(_ sources: [HomeSource], notices: [HomeNotice], filter: HomeFilter, search: String, onlyStartedHere: Bool = false) -> HomeEmpty {
         let hidden = filter.isActive || !search.trimmingCharacters(in: .whitespaces).isEmpty
         if hidden, sources.contains(where: { !$0.sessions.isEmpty }) { return .noResults }
+        if onlyStartedHere, sources.contains(where: { $0.sessions.contains { !$0.archived } }) { return .noneStartedHere }
         if let notice = notices.first, !sources.contains(where: \.isOnline) { return .unreachable(notice) }
         return sources.contains(where: \.isConnecting) ? .connecting : .noSessions
     }
@@ -277,6 +284,8 @@ public enum HomeEmpty: Equatable, Sendable {
 @MainActor @Observable public final class HomeStore {
     public var filter = HomeFilter() { didSet { rebuild() } }
     public var search = "" { didSet { rebuild() } }
+    /// `AppSettings.onlyStartedHere`. `AppModel` keeps it equal.
+    public package(set) var onlyStartedHere = false { didSet { if onlyStartedHere != oldValue { rebuild() } } }
     public package(set) var sections: [HomeSection] = []
     /// What to show in place of the list. Nil while it has rows.
     public package(set) var empty: HomeEmpty?
@@ -296,8 +305,8 @@ public enum HomeEmpty: Equatable, Sendable {
 
     /// Builds the sections again from the sources and the filter.
     package func rebuild() {
-        sections = HomeSections.build(sources, filter: filter, search: search, now: now())
-        let nothing = sections.isEmpty ? HomeEmpty.resolve(sources, notices: notices, filter: filter, search: search) : nil
+        sections = HomeSections.build(sources, filter: filter, search: search, onlyStartedHere: onlyStartedHere, now: now())
+        let nothing = sections.isEmpty ? HomeEmpty.resolve(sources, notices: notices, filter: filter, search: search, onlyStartedHere: onlyStartedHere) : nil
         if empty != nothing { empty = nothing }
         somethingNeedsYou = sources.contains { source in source.isOnline && source.sessions.contains { $0.phase == .needsApproval || $0.phase == .needsAnswer } }
     }

@@ -16,7 +16,7 @@ use crate::{
     testing::result,
 };
 use serde_json::json;
-use std::fs;
+use std::{fs, path::Path};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 
@@ -200,8 +200,11 @@ fn example_rows() -> Vec<SessionRow> {
 /// A bridge that finds of this session what its agent, the ledger and the marks can know of it.
 fn start_with(computer: &Computer, example: &SessionRow) -> Bridge {
     let state = computer.state();
+    let before = Ledger::open(state.clone(), NOW);
+    if example.origin == SessionOrigin::Bridge {
+        before.record_create("c_1", &example.id, NOW);
+    }
     if let Some(last) = &example.last_turn {
-        let before = Ledger::open(state.clone(), NOW);
         let running = turn(&last.id, last.ended_at.unwrap() - 9_000);
         before.start(&example.id, &running, None);
         before.end(&example.id, &ended(running, last));
@@ -237,4 +240,23 @@ fn the_rows_after_a_start_are_those_of_the_examples() {
         assert_eq!(bridge.index.row(&expected.id), Some(expected.clone()));
         assert_eq!(bridge.told(), (vec![expected], Vec::new()));
     }
+}
+
+/// A message from the phone does not make a chat of the terminal one of ours.
+#[test]
+fn a_restart_does_not_change_where_a_chat_was_started() {
+    let computer = Computer::new();
+    let ledger = Ledger::open(computer.state(), NOW);
+    ledger.record_create("c_1", &id(1), NOW);
+    ledger.start(&id(2), &turn("t_1", NOW), None);
+    let bridge = computer.start();
+    bridge
+        .index
+        .listed(&agent(), vec![listed(1, NOW), listed(2, NOW)]);
+    let origin = |number| bridge.index.row(&id(number)).unwrap().origin;
+    assert_eq!(origin(1), SessionOrigin::Bridge);
+    assert_eq!(origin(2), SessionOrigin::Elsewhere);
+    // The bridge worked there itself, so the chat is no sign that the person trusts the folder.
+    let cwd = bridge.index.row(&id(2)).unwrap().cwd;
+    assert!(!bridge.index.was_used_in(Path::new(&cwd), &agent()));
 }

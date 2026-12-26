@@ -110,10 +110,14 @@ impl Index {
     }
 
     /// Whether the person has a session in this folder, or in one below it, that comes from the
-    /// agent's own program. `folder` has no links.
+    /// agent's own program. `folder` has no links. One in which the bridge ran a turn does not count:
+    /// this decides about trust.
     pub fn was_used_in(&self, folder: &Path, agent_id: &AgentId) -> bool {
-        let is_own =
-            |row: &SessionRow| row.agent_id == *agent_id && row.origin == SessionOrigin::Elsewhere;
+        let is_own = |row: &SessionRow| {
+            row.agent_id == *agent_id
+                && row.origin == SessionOrigin::Elsewhere
+                && !self.ledger.knows(&row.id)
+        };
         let folders = self.folders(is_own);
         folders.iter().map(Path::new).any(|own| {
             let own = real_path(own).unwrap_or_else(|_| normalize_path(own));

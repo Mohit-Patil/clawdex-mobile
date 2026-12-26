@@ -14,6 +14,7 @@ struct SettingsScreen: View {
                 AppearanceGroup()
                 ApprovalsGroup()
                 NotificationsGroup()
+                SessionListGroup()
                 ConversationGroup()
                 AboutGroup()
             }
@@ -106,6 +107,21 @@ private struct NotificationsGroup: View {
     }
 }
 
+private struct SessionListGroup: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        GroupTitle("Session list")
+        GroupedCard {
+            SwitchRow(symbol: "iphone", title: "Only sessions from Clawdex", isOn: $settings.value.onlyStartedHere)
+            RowLine()
+            RouteRow(symbol: "archivebox", title: "Archived sessions", route: .archived)
+        }
+        GroupFooter("Hides sessions you started in a terminal or another program. They still show while they wait for your answer.")
+    }
+}
+
 private struct ConversationGroup: View {
     @Environment(AppModel.self) private var model
 
@@ -118,8 +134,6 @@ private struct ConversationGroup: View {
             SwitchRow(symbol: "sparkle", title: "Show reasoning", isOn: $settings.value.showReasoning)
             RowLine()
             RouteRow(symbol: "bookmark", title: "Saved prompts", route: .prompts)
-            RowLine()
-            RouteRow(symbol: "archivebox", title: "Archived sessions", route: .archived)
         }
     }
 }

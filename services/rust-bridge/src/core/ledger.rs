@@ -15,7 +15,7 @@ use crate::state_dir::StateDir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -43,6 +43,8 @@ struct Known {
     sessions: HashMap<String, Vec<LedgerTurn>>,
     /// The sessions by the `createId` that they were created with.
     creates: HashMap<String, SessionId>,
+    /// The same sessions.
+    created: HashSet<SessionId>,
 }
 
 /// A line in the file of a session.
@@ -168,6 +170,12 @@ impl Ledger {
         self.known().sessions.contains_key(&file_of(session))
     }
 
+    /// Whether an app created the session. A session of the agent's own program in which the bridge
+    /// ran a turn is known, but not created here.
+    pub fn is_created_here(&self, session: &SessionId) -> bool {
+        self.known().created.contains(session)
+    }
+
     /// The turn that this message started or joined.
     pub fn seen_message(&self, session: &SessionId, message_id: &str) -> Option<String> {
         let known = self.known();
@@ -278,6 +286,7 @@ impl Ledger {
 impl Known {
     fn add_create(&mut self, create_id: String, session: SessionId) {
         self.sessions.entry(file_of(&session)).or_default();
+        self.created.insert(session.clone());
         self.creates.insert(create_id, session);
     }
 }

@@ -125,6 +125,7 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         home.now = env.now
         outbox.changed = { [weak self] in self?.outboxChanged() }
         settings.changed = { [weak self] in
+            if let self { home.onlyStartedHere = settings.value.onlyStartedHere }
             self?.saveSoon(Storage.settings)
             self?.rederiveFeeds()
         }

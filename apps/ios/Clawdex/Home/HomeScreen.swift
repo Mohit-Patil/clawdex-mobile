@@ -73,6 +73,7 @@ struct HomeScreen: View {
         .dockBar()
         .onChange(of: fieldHasFocus) { _, focused in model.router.searchFocused = focused }
         .onDisappear { model.router.searchFocused = false }
+        .task(id: fillKey) { await model.fillHome() }
         .task(id: model.home.search) {
             let words = model.home.search
             guard !words.trimmingCharacters(in: .whitespaces).isEmpty else { return }
@@ -80,6 +81,9 @@ struct HomeScreen: View {
             for store in model.computers where !Task.isCancelled { await store.search(words) }
         }
     }
+
+    /// The list may need more of the index when the setting is turned on or a computer connects.
+    private var fillKey: [String] { model.home.onlyStartedHere ? model.computers.filter { $0.isOnline && $0.hasMoreSessions }.map(\.id.rawValue) : [] }
 
     // MARK: - The list
 
@@ -213,6 +217,7 @@ private struct FilterMenu: View {
 
     var body: some View {
         @Bindable var home = model.home
+        @Bindable var settings = model.settings
         Menu {
             if layout != .phone {
                 Menu("Agent") { AgentPicker() }
@@ -223,6 +228,7 @@ private struct FilterMenu: View {
                 if model.computers.count > 1 { Text("Computer").tag(HomeGrouping.computer) }
             }
             .pickerStyle(.menu)
+            Toggle("Only sessions from Clawdex", systemImage: "iphone", isOn: $settings.value.onlyStartedHere)
             Divider()
             Button("Mark all as seen", systemImage: "checkmark.circle") { Task { await model.markAllSeen() } }
             Button("Archived sessions", systemImage: "archivebox") {
@@ -385,6 +391,10 @@ struct HomeEmptyView: View {
                     model.home.filter.grouping = grouping
                 }
                 .buttonStyle(CxButtonStyle(kind: .secondary, small: true))
+            }
+        case .noneStartedHere:
+            EmptyState(title: "No sessions from Clawdex yet", message: "Sessions you started in a terminal or another program are hidden.") {
+                Button("Show all sessions") { model.settings.value.onlyStartedHere = false }.buttonStyle(CxButtonStyle(kind: .secondary, small: true))
             }
         case .unreachable(let notice):
             TimelineView(.periodic(from: .now, by: 1)) { _ in

@@ -39,6 +39,8 @@ public struct AppSettings: Sendable, Codable, Equatable {
     public var steps = StepsDefault.folded
     public var showReasoning = false
     public var wrapCode = false
+    /// Home leaves out the sessions that were started in a terminal or another program (`HomeSections.build`).
+    public var onlyStartedHere = false
     /// Seconds the app has been in front, for the one review prompt after 600 s.
     public var foregroundSeconds: Double = 0
     public var reviewAskedAt: Date?
@@ -73,6 +75,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
         steps = value(.steps, .folded)
         showReasoning = value(.showReasoning, false)
         wrapCode = value(.wrapCode, false)
+        onlyStartedHere = value(.onlyStartedHere, false)
         foregroundSeconds = value(.foregroundSeconds, 0)
         reviewAskedAt = try? c.decodeIfPresent(Date.self, forKey: .reviewAskedAt)
         pinnedFolders = value(.pinnedFolders, [])

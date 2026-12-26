@@ -6,6 +6,16 @@ struct SessionsWork {}
 
 /// Starting a session and reading the archived ones.
 extension AppModel {
+    /// Under `onlyStartedHere` the newest part of the index can hold few rows that show. Reads on until there are 20 or
+    /// 10 more pages were read; "Show older sessions" goes on from there.
+    public func fillHome() async {
+        for _ in 0..<10 {
+            let more = computers.filter { $0.isOnline && $0.hasMoreSessions }
+            guard home.onlyStartedHere, !more.isEmpty, home.sections.reduce(0, { $0 + $1.rows.count }) < 20, !Task.isCancelled else { return }
+            for store in more { await store.loadMoreSessions() }
+        }
+    }
+
     /// Creates a session with its first message and opens it. Works offline: the row shows Queued and the session
     /// starts when the computer is back. Returns nil with `banner` set when it cannot even be queued.
     public func startSession(on computer: ComputerID, plan: NewSessionPlan, text: String, attachments: [DraftAttachment] = []) async -> SessionRef? {

@@ -695,7 +695,7 @@ Header (`SectionHeader`): Label semibold `textMuted`, the count after it in regu
 | Computer chip menu | "All computers"; then one item per computer: name and state ("Connected", "Connecting…", "Offline since 9:36", "Needs an update", "Pair again"); "Add a computer…" (opens pairing) |
 | Project chip | "All projects"; menu: every project name of the sessions held, in mono. Two folders with the same name show their parent too. |
 | Agent chip | "All agents"; menu: every agent name |
-| Filter menu (`home.filter`) | In panes, where the agent chip has no room: "Agent" with "All agents" and every agent name. "Group by" with Status, Project, Computer (only with several computers); "Mark all as seen" (`checkmark.circle`); "Archived sessions" (6.20) |
+| Filter menu (`home.filter`) | In panes, where the agent chip has no room: "Agent" with "All agents" and every agent name. "Group by" with Status, Project, Computer (only with several computers); "Only sessions from Clawdex" (`iphone`, with a tick; the setting of 6.14); "Mark all as seen" (`checkmark.circle`); "Archived sessions" (6.20) |
 | Search | A tap on the glass puts a search field in place of the chip row and focuses it; "Cancel" at its right. Placeholder "Search sessions". Rows are filtered as you type (every word must occur in the title, the project or the context); after 0.3 s the computers are asked too, so older sessions appear. |
 
 **States.**
@@ -706,6 +706,7 @@ Header (`SectionHeader`): Label semibold `textMuted`, the count after it in regu
 | No rows yet: a first connection is on its way, or the bridge is still reading an agent's sessions | six skeleton rows (5.15). Never "No sessions yet" while that is not known. (`HomeEmpty.connecting`) | - |
 | No sessions | Empty state: "No sessions yet" / "Start one here, or pick up one that you started in a terminal." / "New session" | `homeEmpty` |
 | Search or a filter hides every row | "No sessions match" / "Nothing fits the search or the filter." / "Clear" (small secondary; clears both) | `homeNoResults` |
+| Only the setting "Only sessions from Clawdex" hides every row | "No sessions from Clawdex yet" / "Sessions you started in a terminal or another program are hidden." / "Show all sessions" (small secondary; turns the setting off). (`HomeEmpty.noneStartedHere`) | - |
 | No computer paired (the last one was forgotten) | "Pair a computer to start" / "Clawdex runs agents on your own computer." / "Scan QR code", "Enter the address by hand" | - |
 | No computer answers and nothing is saved | Empty state with the words of 5.9 for the first computer in trouble and its button ("studio-mac needs a bridge update." / "Update bridge"); where 5.9 has no second line: "Your sessions show here when <computer> answers." Never "New session". (`HomeEmpty.unreachable`) | `homeNeedsUpdate` |
 | A computer is offline | Its card at the top (5.9). Its rows move out of Needs you and Running into Recent, lose their hue and show `wifi.slash` with the age of their own last activity (5.2). Queued keeps its gold. | `homeOffline` |
@@ -985,7 +986,9 @@ Root header (5.6): C mark, "Settings". Grouped cards (5.13). The dock shows. The
 | Approvals footer | "Agent's default starts each agent the way it is set up on your computer. The other choices pick the agent's mode of that kind, or its next more careful one. New session shows the mode before you send." |
 | Notifications | **Approvals and questions** (`bell.badge`): toggle. **Finished and failed runs** (`checkmark.circle`): toggle. **Include commands and replies** (`text.quote`): toggle. |
 | Notifications footer | "Notifications are sent by your computer through Expo's push service and Apple. Turn the last switch off to keep commands and reply text out of them." |
-| Conversation | **Steps** (`list.bullet`): Folded, Open. **Show reasoning** (`sparkle`): toggle. **Saved prompts** (`bookmark`): opens 6.15. **Archived sessions** (`archivebox`): opens 6.20. |
+| Session list | **Only sessions from Clawdex** (`iphone`): toggle, off at first. Home leaves out sessions with the origin `elsewhere`, except one that waits for the person or holds a message of this phone. **Archived sessions** (`archivebox`): opens 6.20. |
+| Session list footer | "Hides sessions you started in a terminal or another program. They still show while they wait for your answer." |
+| Conversation | **Steps** (`list.bullet`): Folded, Open. **Show reasoning** (`sparkle`): toggle. **Saved prompts** (`bookmark`): opens 6.15. |
 | About | **Version**: "6.0.0 (412)" in mono. **Copy diagnostics** (`waveform.path.ecg`). **Rate Clawdex** (`heart`). **Tip jar** (`heart`, only when the store has products): 6.16. **Privacy policy**, **Terms of service**, **Support**: open in Safari. **Licences** (`info.circle`): 6.17. |
 
 Pickers are menus on the value. Choosing "Full access" for new sessions asks: "Start new sessions with full access?" / "Agents will run commands and change files without asking, where they have such a mode." / Use full access, Cancel. "Copy diagnostics" copies `AppModel.diagnostics()` and turns its glyph into a check; the text holds versions and connection states, never a key, a path or a message.

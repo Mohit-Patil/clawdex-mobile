@@ -228,7 +228,7 @@ All objects may gain fields. `null` and a missing field mean the same thing unle
 | `unread` | bool | | True when something that deserves attention happened after `seenAt`: a turn ended as completed or failed, or a request opened. A turn the person stopped does not count. It is computed from times only, so it also turns true while a client is watching; that client then calls `session.seen` (section 10, step 15). |
 | `seenAt` | integer | opt | Last time any device reported the session as seen (`session.seen`). Shared by all devices. A send, a create, an answer to a request and a queue change by a client count as seen at that moment. |
 | `archived` | bool | | Kept by the bridge. Archived sessions are left out of lists unless asked for. |
-| `origin` | string | | `bridge` (created through this bridge) or `elsewhere` (found in the agent's own list, for example started in a terminal). |
+| `origin` | string | | `bridge` (created through this bridge, by any app; also after a restart) or `elsewhere` (found in the agent's own list, for example started in a terminal). A message from an app does not change it. |
 | `lock` | string | | `none`; `here` (this bridge holds the agent's session open and can write); `elsewhere` (the last attempt to write failed because another program holds it). |
 | `elsewhereAt` | integer | opt | Last time the bridge saw activity in this session that it did not cause. |
 | `listRev` | integer | | Value of the list counter at this row's last change. |

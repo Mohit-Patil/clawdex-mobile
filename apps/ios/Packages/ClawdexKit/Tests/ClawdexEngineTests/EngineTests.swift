@@ -90,6 +90,49 @@ struct HomeSectionsTests {
     }
 }
 
+struct StartedHereTests {
+    private func row(_ id: SessionID, _ origin: SessionOrigin, phase: SessionPhase = .idle) -> SessionSummary {
+        var row = SessionSummary(id: id, agentID: "codex", title: id.rawValue, cwd: "/x", lastActivityAt: DemoFixtures.now)
+        row.origin = origin
+        row.phase = phase
+        return row
+    }
+    private func source(_ rows: [SessionSummary], waiting: [SessionID: Int] = [:]) -> HomeSource {
+        HomeSource(computer: Computer(id: "c1", name: "studio-mac", endpoints: [], pairedAt: DemoFixtures.now), isOnline: true, agents: [], sessions: rows, waitingOnPhone: waiting)
+    }
+
+    @Test func theSettingLeavesOutWhatWasStartedElsewhere() {
+        let sources = [source([row("ours", .bridge), row("theirs", .elsewhere), row("asks", .elsewhere, phase: .needsAnswer), row("queued", .elsewhere)], waiting: ["queued": 1])]
+        func shown(_ only: Bool) -> Set<String> {
+            Set(HomeSections.build(sources, filter: HomeFilter(), search: "", onlyStartedHere: only, now: DemoFixtures.now).flatMap(\.rows).map(\.title))
+        }
+        #expect(shown(false) == ["ours", "theirs", "asks", "queued"])
+        #expect(shown(true) == ["ours", "asks", "queued"])
+    }
+
+    @Test func anEmptyListSaysWhy() {
+        let sources = [source([row("theirs", .elsewhere)])]
+        #expect(HomeEmpty.resolve(sources, notices: [], filter: HomeFilter(), search: "", onlyStartedHere: true) == .noneStartedHere)
+        #expect(HomeEmpty.resolve(sources, notices: [], filter: HomeFilter(), search: "zzz", onlyStartedHere: true) == .noResults)
+        #expect(HomeEmpty.resolve([source([])], notices: [], filter: HomeFilter(), search: "", onlyStartedHere: true) == .noSessions)
+    }
+
+    @Test @MainActor func theListReadsOnUntilItHasRows() async {
+        let bench = Bench(), theirs = row("codex:t", .elsewhere), ours = row("codex:o", .bridge)
+        bench.links.setHello(Hello(bridge: BridgeInfo(bridgeID: "b1", instanceID: "i", version: "6.0.0"), agents: [Agent(id: "codex", name: "Codex")],
+                                   sessions: [row("codex:s1", .elsewhere)], nextPage: "p2"))
+        bench.store.handle(.start)
+        await settle()
+        bench.links.links[0].on(LoadSessions.self) { $0.page == "p2" ? SessionPage(sessions: [theirs], nextPage: "p3") : SessionPage(sessions: [ours]) }
+        await bench.model.fillHome()
+        #expect(bench.store.hasMoreSessions)
+        bench.model.settings.value.onlyStartedHere = true
+        #expect(bench.model.home.onlyStartedHere)
+        await bench.model.fillHome()
+        #expect(!bench.store.hasMoreSessions && bench.store.sessions.contains { $0.id == "codex:o" })
+    }
+}
+
 struct WordingTests {
     @Test func durations() {
         #expect(Wording.duration(48.9) == "48s")

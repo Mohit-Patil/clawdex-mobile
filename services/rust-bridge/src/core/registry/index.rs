@@ -257,7 +257,7 @@ impl Index {
         // Without a mark nobody knows what the person has seen. The old turns are not news then.
         let is_seen = mark.is_some_and(|mark| mark.seen_at.is_some());
         let news_at = is_seen.then(|| self.ledger.last_news(&session.id));
-        let origin = match self.ledger.knows(&session.id) {
+        let origin = match self.ledger.is_created_here(&session.id) {
             true => SessionOrigin::Bridge,
             false => SessionOrigin::Elsewhere,
         };

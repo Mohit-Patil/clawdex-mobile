@@ -231,6 +231,7 @@ fn a_repeated_id_is_found_whatever_the_clock_says() {
         assert_eq!(ledger.created("c_1"), Some(session(2)));
         assert_eq!(ledger.created("c_2"), None);
         assert!(ledger.knows(&session(2)) && !ledger.knows(&session(3)));
+        assert!(ledger.is_created_here(&session(2)) && !ledger.is_created_here(&session(1)));
         assert_eq!(ledger.last_turn(&session(2)), None);
     };
     check(&ledger);

@@ -77,6 +77,8 @@ struct ModelRuleTests {
         // A tier that cannot be chosen for new sessions is read as "not chosen".
         #expect(try JSONDecoder().decode(AppSettings.self, from: Data(#"{"newSessionAccess":"plan"}"#.utf8)).newSessionAccess == nil)
         #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(chosen)) == chosen)
+        #expect(!chosen.onlyStartedHere)
+        #expect(try JSONDecoder().decode(AppSettings.self, from: Data(#"{"onlyStartedHere":true}"#.utf8)).onlyStartedHere)
     }
 
     @Test func titlesAndRequests() {
