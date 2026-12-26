@@ -141,7 +141,7 @@ final class ScrollProbeTests: XCTestCase {
             sleep(3)
             let after = try place()
             XCTAssertEqual(after.row, before.row, "round \(round): another row is at the top after turning back: \(after), turned: \(turned), before: \(before)")
-            XCTAssertEqual(after.y, before.y, accuracy: 1, "round \(round), turned back")
+            XCTAssertEqual(after.y, before.y, accuracy: 1, "round \(round), turned back: \(after), turned: \(turned), before: \(before)")
         }
     }
 }

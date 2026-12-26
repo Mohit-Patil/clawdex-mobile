@@ -80,6 +80,10 @@ struct HomeSectionsTests {
     }
 
     @Test func searchAndFilters() {
+        var untitled = source()
+        untitled.sessions[0].title = ""
+        let found = HomeSections.build([untitled], filter: HomeFilter(), search: "new session", now: DemoFixtures.now).flatMap(\.rows)
+        #expect(found.contains { $0.id.session == untitled.sessions[0].id && $0.title == "New session" })
         #expect(HomeSections.build([source()], filter: HomeFilter(), search: "flaky STORE", now: DemoFixtures.now).flatMap(\.rows).map(\.title) == ["Fix flaky checkout test"])
         var filter = HomeFilter()
         filter.agent = DemoFixtures.claude

@@ -137,7 +137,7 @@ public struct HomeSection: Identifiable, Equatable, Sendable {
 public enum HomeSections {
     /// Builds the home list. Rules:
     /// - A row passes when it matches the computer, project and agent filters, is not archived (unless shown), and every
-    ///   word of `search` occurs in its title, project name or context, ignoring case.
+    ///   word of `search` occurs in the title it shows, its project name or context, ignoring case.
     /// - `onlyStartedHere` (a setting) leaves out sessions that were started in another program, except one that waits for the
     ///   person or holds a message of this phone: the person must be able to find it.
     /// - Grouping by status: Needs you (approve, answer; longest wait first), Running (newest start first), Pinned (pinned
@@ -162,7 +162,7 @@ public enum HomeSections {
                 let agent = agents[summary.agentID]
                 let context = context(for: summary, slot: slot, waiting: waiting, request: request, agent: agent?.name ?? "The agent",
                                       computer: source.computer.name)
-                let haystack = "\(summary.title) \(summary.projectName) \(context.text)".lowercased()
+                let haystack = "\(summary.displayTitle) \(summary.projectName) \(context.text)".lowercased()
                 guard words.allSatisfy({ haystack.contains($0) }) else { continue }
                 rows.append(HomeRow(
                     ref: SessionRef(computer: source.computer.id, session: summary.id), title: summary.displayTitle, agentID: summary.agentID,

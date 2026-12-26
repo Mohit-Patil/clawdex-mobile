@@ -138,7 +138,7 @@ final class TimelineColumnView: UICollectionView, UICollectionViewDelegate {
         look = newLook
         byID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         change {
-            layout.column.setRows(new.map(\.columnRow))
+            layout.column.setRows(new.map(\.columnRow), changed: Set(new.lazy.filter { row in old[row.id].map { $0 != row } ?? false }.map(\.id)))
             let ids = layout.column.rows.map(\.id)
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])

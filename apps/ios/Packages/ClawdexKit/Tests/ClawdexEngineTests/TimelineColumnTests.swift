@@ -82,6 +82,30 @@ struct TimelineColumnTests {
         #expect(view.top == 1010)
     }
 
+    /// While the device turns a row is measured more than once at one width. The last height counts, and the way back ends at the same point.
+    @Test func aRowMeasuredTwiceWhileTurningKeepsItsShare() {
+        var column = column()
+        column.look(seen(1010))
+        column.setMeasure(width: 718, textSize: "large")
+        for index in 0..<100 { column.measure(index, 40) }
+        column.measure(20, 30)
+        #expect(abs(place("r20", column, seen(1010)) + 6) < 0.001)
+        column.setMeasure(width: 370, textSize: "large")
+        for height in [55.0, 50] { for index in 0..<100 { column.measure(index, height) } }
+        #expect(abs(place("r20", column, seen(1010)) + 10) < 0.001)
+    }
+
+    /// After a turn the text of the kept row grows: what was above the top stays there.
+    @Test func aKeptRowThatGrowsAfterATurnKeepsItsText() {
+        var column = column()
+        column.look(seen(1010))
+        column.setMeasure(width: 718, textSize: "large")
+        for index in 0..<100 { column.measure(index, 40) }
+        column.setRows(column.rows, changed: ["r20"])
+        column.measure(20, 400)
+        #expect(abs(place("r20", column, seen(1010)) + 8) < 0.001)
+    }
+
     @Test func aRowBelowTheTopKeepsItsDistanceAtAnotherWidth() {
         var column = column(measured: false)
         column.measure(20, 40)

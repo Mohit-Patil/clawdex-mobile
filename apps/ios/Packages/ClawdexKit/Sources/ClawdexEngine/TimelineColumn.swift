@@ -81,8 +81,10 @@ public struct TimelineColumn: Sendable {
 
     // MARK: Changes
 
-    /// Other rows. A kept row that is gone hands over to the next one below it that is still there, else to the nearest above.
-    public mutating func setRows(_ new: [Row]) {
+    /// Other rows; `changed` are those that say something else now. When the kept row is one of them (its text grew), what is above
+    /// its cut stays, and there is no share to go by any more. A kept row that is gone hands over to the next one below it that is still there, else to the nearest above.
+    public mutating func setRows(_ new: [Row], changed: Set<String> = []) {
+        if let held = hold, changed.contains(held.id) { hold = Hold(id: held.id, cut: cut(held)) }
         var seen: Set<String> = []
         let unique = new.filter { seen.insert($0.id).inserted }
         if let old = hold, !seen.contains(old.id), let from = places[old.id] {
@@ -122,10 +124,9 @@ public struct TimelineColumn: Sendable {
     }
 
     public mutating func measure(_ index: Int, _ height: Double) {
-        let id = rows[index].id, isFirst = measured.insert(id).inserted
+        let id = rows[index].id
+        measured.insert(id)
         guard heights[id] != height else { return }
-        // The kept row itself changed (its text grew): what is above its cut stays, and there is no share to go by any more.
-        if !isFirst, let held = hold, held.id == id { hold = Hold(id: id, cut: cut(held)) }
         heights[id] = height
         place(from: index)
     }
