@@ -240,7 +240,8 @@ async fn the_first_word_chooses_the_script() {
         "{text}"
     );
     say(&agent, two, "slow");
-    second.text().await;
+    // The first message only says that the agent works.
+    while !second.text().await.contains("tick 1") {}
     agent
         .conn
         .notify("session/cancel", json!({ "sessionId": two }));
