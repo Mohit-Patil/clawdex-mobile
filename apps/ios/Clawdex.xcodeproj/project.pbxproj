@@ -369,6 +369,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Clawdex/Clawdex.entitlements;
+				"ENABLE_DEBUG_DYLIB[sdk=iphonesimulator*]" = NO;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = Clawdex/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Clawdex;
@@ -386,6 +387,10 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"-Wl,-stack_size,0x100000",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.mohitpatil973.clawdexmobile;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;

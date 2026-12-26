@@ -2,37 +2,20 @@ import ClawdexKit
 import SwiftUI
 
 /// Settings: appearance, approvals, notifications, conversation, about. UI spec: 6.14 Settings.
+///
+/// Each group is a view of its own, not a property of this one. A property is built inside the closures of the scroll
+/// view and the stack, and all the groups together need more than the 1 MB of stack that the main thread of a phone has.
 struct SettingsScreen: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.cx) private var cx
-    @Environment(\.openURL) private var openURL
-    @State private var asksForFullAccess = false
-    @State private var hasCopied = false
-    @State private var hasFaceID = true
 
     var body: some View {
-        @Bindable var settings = model.settings
         ScrollView {
             VStack(spacing: 0) {
-                GroupedCard {
-                    MenuRow(symbol: "circle.lefthalf.filled", title: "Appearance", selection: $settings.value.appearance, choices: [(.system, "System"), (.dark, "Dark"), (.light, "Light")])
-                    RowLine()
-                    MenuRow(symbol: "textformat.size", title: "Code size", selection: $settings.value.codeSize,
-                            choices: [(.followsSystem, "Follows iOS"), (.small, "Small"), (.medium, "Medium"), (.large, "Large")])
-                }
-                approvals
-                notifications
-                GroupTitle("Conversation")
-                GroupedCard {
-                    MenuRow(symbol: "list.bullet", title: "Steps", selection: $settings.value.steps, choices: [(.folded, "Folded"), (.open, "Open")])
-                    RowLine()
-                    SwitchRow(symbol: "sparkle", title: "Show reasoning", isOn: $settings.value.showReasoning)
-                    RowLine()
-                    open("bookmark", "Saved prompts", .prompts)
-                    RowLine()
-                    open("archivebox", "Archived sessions", .archived)
-                }
-                about
+                AppearanceGroup()
+                ApprovalsGroup()
+                NotificationsGroup()
+                ConversationGroup()
+                AboutGroup()
             }
             .padding(.vertical, Space.x12)
             .frame(maxWidth: 720)
@@ -42,36 +25,60 @@ struct SettingsScreen: View {
         .accessibilityIdentifier(AccessID.settingsList)
         .rootHeader("Settings")
         .dockBar()
+    }
+}
+
+// MARK: - Groups
+
+private struct AppearanceGroup: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        GroupedCard {
+            MenuRow(symbol: "circle.lefthalf.filled", title: "Appearance", selection: $settings.value.appearance, choices: [(.system, "System"), (.dark, "Dark"), (.light, "Light")])
+            RowLine()
+            MenuRow(symbol: "textformat.size", title: "Code size", selection: $settings.value.codeSize,
+                    choices: [(.followsSystem, "Follows iOS"), (.small, "Small"), (.medium, "Medium"), (.large, "Large")])
+        }
+    }
+}
+
+private struct ApprovalsGroup: View {
+    @Environment(AppModel.self) private var model
+    @State private var asksForFullAccess = false
+    @State private var hasFaceID = true
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        // Full access is asked about before it is set.
+        let access = Binding<AccessTier?>(get: { model.settings.value.newSessionAccess },
+                                          set: { if $0 == .full, model.settings.value.newSessionAccess != .full { asksForFullAccess = true } else { model.settings.value.newSessionAccess = $0 } })
+        VStack(spacing: 0) {
+            GroupTitle("Approvals")
+            GroupedCard {
+                MenuRow(symbol: "hand.raised", title: "New sessions start with", selection: access,
+                        choices: [(nil, "Agent's default")] + [AccessTier.ask, .auto, .full].map { ($0, NewSessionRules.name(of: $0)) })
+                RowLine()
+                SwitchRow(symbol: hasFaceID ? "faceid" : "lock", title: "\(hasFaceID ? "Face ID" : "Passcode") for \u{201C}always allow\u{201D}", isOn: $settings.value.confirmAlwaysWithDeviceAuth)
+            }
+            GroupFooter("Agent's default starts each agent the way it is set up on your computer. The other choices pick the agent's mode of that kind, or its next more careful one. New session shows the mode before you send.")
+        }
         .alert("Start new sessions with full access?", isPresented: $asksForFullAccess) {
             Button("Use full access", role: .destructive) { model.settings.value.newSessionAccess = .full }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Agents will run commands and change files without asking, where they have such a mode.")
         }
-        .task {
-            hasFaceID = DeviceAuthenticator.hasFaceID
-            if model.tips.isEmpty { await model.loadTips() }
-        }
+        .task { hasFaceID = DeviceAuthenticator.hasFaceID }
     }
+}
 
-    // MARK: - Groups
+private struct NotificationsGroup: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
 
-    @ViewBuilder private var approvals: some View {
-        @Bindable var settings = model.settings
-        // Full access is asked about before it is set.
-        let access = Binding<AccessTier?>(get: { model.settings.value.newSessionAccess },
-                                          set: { if $0 == .full, model.settings.value.newSessionAccess != .full { asksForFullAccess = true } else { model.settings.value.newSessionAccess = $0 } })
-        GroupTitle("Approvals")
-        GroupedCard {
-            MenuRow(symbol: "hand.raised", title: "New sessions start with", selection: access,
-                    choices: [(nil, "Agent's default")] + [AccessTier.ask, .auto, .full].map { ($0, NewSessionRules.name(of: $0)) })
-            RowLine()
-            SwitchRow(symbol: hasFaceID ? "faceid" : "lock", title: "\(hasFaceID ? "Face ID" : "Passcode") for \u{201C}always allow\u{201D}", isOn: $settings.value.confirmAlwaysWithDeviceAuth)
-        }
-        GroupFooter("Agent's default starts each agent the way it is set up on your computer. The other choices pick the agent's mode of that kind, or its next more careful one. New session shows the mode before you send.")
-    }
-
-    @ViewBuilder private var notifications: some View {
+    var body: some View {
         @Bindable var settings = model.settings
         GroupTitle("Notifications")
         GroupedCard {
@@ -97,8 +104,31 @@ struct SettingsScreen: View {
             if isOn, model.pushAuthorization == .notDetermined { Task { await model.enableNotifications() } }
         })
     }
+}
 
-    @ViewBuilder private var about: some View {
+private struct ConversationGroup: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        GroupTitle("Conversation")
+        GroupedCard {
+            MenuRow(symbol: "list.bullet", title: "Steps", selection: $settings.value.steps, choices: [(.folded, "Folded"), (.open, "Open")])
+            RowLine()
+            SwitchRow(symbol: "sparkle", title: "Show reasoning", isOn: $settings.value.showReasoning)
+            RowLine()
+            RouteRow(symbol: "bookmark", title: "Saved prompts", route: .prompts)
+            RowLine()
+            RouteRow(symbol: "archivebox", title: "Archived sessions", route: .archived)
+        }
+    }
+}
+
+private struct AboutGroup: View {
+    @Environment(AppModel.self) private var model
+    @State private var hasCopied = false
+
+    var body: some View {
         GroupTitle("About")
         GroupedCard {
             GroupedRow(symbol: "number", title: "Version", value: version, valueIsCode: true)
@@ -118,32 +148,51 @@ struct SettingsScreen: View {
                 hasCopied = false
             }
             RowLine()
-            link("heart", "Rate Clawdex", URL(string: Wording.appStorePage + "?action=write-review"))
+            LinkRow(symbol: "heart", title: "Rate Clawdex", page: URL(string: Wording.appStorePage + "?action=write-review"))
             if !model.tips.isEmpty {
                 RowLine()
-                open("heart", "Tip jar", .tipJar)
+                RouteRow(symbol: "heart", title: "Tip jar", route: .tipJar)
             }
             RowLine()
-            link("lock.shield", "Privacy policy", AppLink.privacy)
+            LinkRow(symbol: "lock.shield", title: "Privacy policy", page: AppLink.privacy)
             RowLine()
-            link("doc.text", "Terms of service", AppLink.terms)
+            LinkRow(symbol: "doc.text", title: "Terms of service", page: AppLink.terms)
             RowLine()
-            link("questionmark.circle", "Support", AppLink.support)
+            LinkRow(symbol: "questionmark.circle", title: "Support", page: AppLink.support)
             RowLine()
-            open("info.circle", "Licences", .licences)
+            RouteRow(symbol: "info.circle", title: "Licences", route: .licences)
         }
+        .task { if model.tips.isEmpty { await model.loadTips() } }
     }
 
     private var version: String {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         return model.env.appVersion + (build.map { " (\($0))" } ?? "")
     }
+}
 
-    private func open(_ symbol: String, _ title: String, _ route: Route) -> some View {
+// MARK: - Rows
+
+/// Opens a screen of this tab.
+private struct RouteRow: View {
+    let symbol: String
+    let title: String
+    let route: Route
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         Button { model.router.settingsPath = [route] } label: { GroupedRow(symbol: symbol, title: title, chevron: true) }.buttonStyle(.plain)
     }
+}
 
-    private func link(_ symbol: String, _ title: String, _ page: URL?) -> some View {
+/// Opens a page in the browser.
+private struct LinkRow: View {
+    let symbol: String
+    let title: String
+    let page: URL?
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
         Button { if let page { openURL(page) } } label: { GroupedRow(symbol: symbol, title: title) }.buttonStyle(.plain).accessibilityAddTraits(.isLink)
     }
 }
