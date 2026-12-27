@@ -279,6 +279,8 @@ Update the relevant docs when changing these areas:
   - `docs/agents.md`
 - What a notification contains:
   - `docs/push-notifications.md`, `docs/privacy-policy.md` and `site/privacy/index.html`
+- Which addresses a page of an agent may load from (`PageDocument` in `apps/ios`):
+  - `docs/privacy-policy.md` and `site/privacy/index.html`
 - Setup, env flow, bridge start, or verification:
   - `docs/setup-and-operations.md`
 - Runtime recovery steps:

@@ -130,3 +130,18 @@ fn a_page_in_the_output_is_stored_and_a_link_keeps_its_address() {
         ])
     );
 }
+
+#[test]
+fn a_file_address_becomes_the_path_that_it_means() {
+    let mut live = Live::new("codex");
+    let link = |uri: &str| json!({ "type": "content", "content": { "type": "resource_link", "name": "Sales", "uri": uri } });
+    let made = call(
+        &mut live,
+        json!({
+            "kind": "other", "status": "completed",
+            "content": [link("file:///work/My%20sales.pdf"), link("ftp://example.com/a.pdf")],
+        }),
+    );
+    let file = json!({ "kind": "file", "name": "Sales", "path": "/work/My sales.pdf" });
+    assert_eq!(made, json!([file]));
+}

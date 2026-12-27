@@ -69,5 +69,32 @@ import WebKit
         #expect(try await page.view.evaluateJavaScript("window.near") as? String == "read")
         #expect(try await page.view.evaluateJavaScript("window.far") as? String == "closed")
     }
+
+    /// A video call would get past the page's policy, and a fresh frame would bring the call back.
+    @Test func aPageCannotCall() async throws {
+        let page = LivePage(source: .html("<!doctype html><body><p>1</p></body>"), isDark: false) { _ in nil }
+        #expect(await page.load())
+        #expect(try await page.view.evaluateJavaScript("typeof RTCPeerConnection") as? String == "undefined")
+        let frame = "(() => { const f = document.createElement('iframe'); document.body.append(f); return typeof f.contentWindow?.RTCPeerConnection })()"
+        #expect(try await page.view.evaluateJavaScript(frame) as? String == "undefined")
+    }
+
+    /// A script presses a link: the person is asked, nothing opens by itself.
+    @Test func aLinkIsHandedOver() async throws {
+        let page = LivePage(source: .html("<!doctype html><body><a id=a href='https://example.com/x'>x</a></body>"), isDark: false) { _ in nil }
+        var asked: [URL] = []
+        page.onLink = { asked.append($0) }
+        #expect(await page.load())
+        _ = try? await page.view.evaluateJavaScript("document.getElementById('a').click(); 1")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(asked.allSatisfy { $0.absoluteString == "https://example.com/x" })
+        #expect(page.view.url?.host() != "example.com")
+    }
+
+    @Test func aPageThatNeverEndsDoesNotHoldUpTheNextOne() async {
+        let endless = PageShots.Key(source: .html("<!doctype html><script>while (true) {}</script>"), isDark: false)
+        #expect(await PageShots.picture(endless, limit: .seconds(3), file: { _ in nil }) == nil)
+        #expect(await drawn(.svg("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"9\" height=\"9\"/></svg>")) != nil)
+    }
 }
 #endif

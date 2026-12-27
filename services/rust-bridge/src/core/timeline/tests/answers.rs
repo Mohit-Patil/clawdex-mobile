@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::core::model::{
-    AnswerValue, Choice, ErrorCode, FieldOption, FieldType, FormField, Location, OptionDesc,
-    OptionValue, Part, PlanBody, PlanEntry, PlanEntryStatus, QueueItem, Request, RequestChanged,
-    RequestState, Resolution, ResolvedBy, ShownBlock, SlashCommand, SyncMode, TurnError, UserBody,
-    UserIntent, UserOrigin,
+    AnswerValue, Choice, ErrorCode, FieldOption, FieldType, FormField, Location, Made, MadeKind,
+    OptionDesc, OptionValue, Part, PlanBody, PlanEntry, PlanEntryStatus, QueueItem, Request,
+    RequestChanged, RequestState, Resolution, ResolvedBy, ShownBlock, SlashCommand, SyncMode,
+    TurnError, UserBody, UserIntent, UserOrigin,
 };
 use crate::id::instance;
 
@@ -625,6 +625,13 @@ fn whatever_agents_and_people_write_an_item_and_a_session_fit_into_a_frame() {
         line: Some(n),
     };
     tool.locations = (0..5_000).map(location).collect();
+    let picture = Made {
+        kind: MadeKind::Image,
+        name: long.clone(),
+        path: Some("/home/me/project/out/a.png".to_string()),
+        url: None,
+    };
+    tool.made = vec![picture; 5_000];
     let mut plan = answer("plan", &long);
     let entry = PlanEntry {
         text: "A step".to_string(),

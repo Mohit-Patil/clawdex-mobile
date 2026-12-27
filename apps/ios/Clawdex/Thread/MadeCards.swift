@@ -80,7 +80,7 @@ struct PageCard: View {
                 if isGuess { Color.clear.frame(height: 0) } else { card { CxRing().frame(width: 20, height: 20).frame(maxWidth: .infinity, minHeight: 200) } }
             }
         }
-        .task(id: key) { await PageShots.shared.load(key) { [store] in await store?.file($0) } }
+        .task(id: key) { await PageShots.shared.show(key) { [store] in await store?.file($0) } }
     }
 
     private var language: String? {
@@ -175,7 +175,8 @@ private struct FileLine: View {
             defer { isLoading = false }
             guard let data = await store.file(path) else { hasFailed = true; return }
             let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-            let copy = folder.appending(path: made.name)
+            // The name can be a title. The system needs the ending to know what the file is.
+            let copy = folder.appending(path: URL(filePath: path).lastPathComponent)
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try data.write(to: copy)
@@ -192,6 +193,8 @@ struct PageSheet: View {
     let url: URL?
     let store: ComputerStore?
     @State private var hasFailed = false
+    /// The address of a link in the page, until the person decided.
+    @State private var leaving: URL?
     /// Counts the reloads: a new number is a new page.
     @State private var round = 0
     @Environment(\.dismiss) private var dismiss
@@ -206,13 +209,17 @@ struct PageSheet: View {
                         Button("Try again") { reload() }.buttonStyle(CxButtonStyle(kind: .secondary, small: true))
                     }
                 } else {
-                    PageView(source: source, file: { [store] in await store?.file($0) }, onFailure: { hasFailed = true }).id(round).ignoresSafeArea(edges: .bottom)
+                    PageView(source: source, file: { [store] in await store?.file($0) }, onLink: { leaving = $0 }, onFailure: { hasFailed = true }).id(round).ignoresSafeArea(edges: .bottom)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(cx.bgSheet)
             .navigationTitle(Text(verbatim: title))
             .toolbarTitleDisplayMode(.inline)
+            .alert("Open this link?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), presenting: leaving) { url in
+                Button("Open") { openURL(url) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text(verbatim: String($0.absoluteString.prefix(300))) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } }
                 ToolbarItemGroup(placement: .topBarTrailing) {

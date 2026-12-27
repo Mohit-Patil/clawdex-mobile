@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 25, 2026
+Last updated: December 27, 2026
 
 ## Overview
 
@@ -16,6 +16,7 @@ Clawdex Mobile can process:
 - Git repository status, diffs, commit messages, and related metadata
 - File or image attachments you choose to send
 - Voice input audio used for speech-to-text features
+- Images, web pages, diagrams and documents that your agents make
 - The push token of your device, if you allow notifications
 
 ## How Information Is Used
@@ -33,6 +34,22 @@ The app uses this information to:
 
 Clawdex Mobile does not define a separate cloud retention layer for your project data. Data is generally stored by services and infrastructure you control, including your local bridge, repository, logs, caches, and any model providers or integrations that you configure.
 
+## Pages and Images From Your Agents
+
+The native iPhone app shows the web pages, diagrams and images that your agents make. They come from your computer through your bridge. A page can run its own scripts. It is drawn in the chat as soon as you see it there, before you tap it.
+
+Many pages use a public library, for example to draw a chart. The app lets a page load scripts, styles, fonts and images from these services only:
+
+- jsDelivr, cdnjs (Cloudflare), unpkg and esm.sh
+- D3, Plotly, Tailwind CSS, jQuery and Highcharts
+- Google Fonts
+
+When a page uses one of them, that service receives your IP address, technical details about your device and browser, and the address of the file the page asks for. The page chooses that address. The app itself sends no chats or files to these services. Their own privacy policies apply.
+
+A page can read files that lie next to it on your computer, such as the data for a chart. The app blocks connections from pages to other addresses, and keeps no cookies or other website data. These limits lower the risk, but no such protection is complete.
+
+Diagrams are drawn on your phone. An image from the web is loaded only when you tap it, and a link in a page is opened only after you agree. The website then receives your IP address.
+
 ## Push Notifications
 
 If you allow notifications, your bridge sends them through the push service of Expo, which passes them on through Apple (iOS) or Google (Android). A notification can contain:
@@ -47,7 +64,7 @@ This text leaves your private network. Whole conversations, diffs and command ou
 
 ## Sharing
 
-Clawdex Mobile does not include advertising SDKs. Data may be transmitted to third-party model or infrastructure providers only when you configure and use those services as part of your own setup. Notifications are sent as described above.
+Clawdex Mobile does not include advertising SDKs. Data may be transmitted to third-party model or infrastructure providers only when you configure and use those services as part of your own setup. Notifications, and what pages from your agents load, are described above.
 
 ## Security
 

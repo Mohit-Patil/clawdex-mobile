@@ -16,6 +16,8 @@ const LINE_BYTES: usize = 1_024;
 pub const BLOCK_TEXT_BYTES: usize = 4_096;
 /// Each list of an item or a turn.
 pub const LIST_BYTES: usize = 32_768;
+/// What a call made: about 50 pictures. Some calls write a whole folder of them.
+const MADE_BYTES: usize = 8_192;
 /// All options of a session: enough for 700 models.
 const OPTIONS_BYTES: usize = 81_920;
 const COMMANDS_BYTES: usize = 40_960;
@@ -48,6 +50,10 @@ pub fn item(item: &mut Item) {
         ItemBody::Tool { tool } => {
             shorten_if(&mut tool.command, INPUT_BYTES);
             fit(&mut tool.locations, LIST_BYTES);
+            for made in &mut tool.made {
+                shorten(&mut made.name, LINE_BYTES);
+            }
+            fit(&mut tool.made, MADE_BYTES);
             if let Some(review) = &mut tool.review {
                 shorten_if(&mut review.rationale, BLOCK_TEXT_BYTES);
             }

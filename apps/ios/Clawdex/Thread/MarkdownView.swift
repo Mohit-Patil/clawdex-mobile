@@ -290,6 +290,7 @@ private struct WebImage: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: alt.isEmpty ? "Image" : alt))
+            .task { await RowImages.shared.hold(url.absoluteString) }
         } else {
             Button { Task { await RowImages.shared.load(web: url) } } label: {
                 HStack(spacing: Space.x10) {
@@ -317,9 +318,20 @@ private struct WebImage: View {
     static let shared = RowImages()
     enum Entry { case loading, image(Image, aspect: Double), failed }
     private(set) var entries: [String: Entry] = [:]
+    @ObservationIgnored private var shelf = PictureShelf<String>(limit: 24)
 
-    func load(_ path: String, version: String = "", from store: ComputerStore) async {
-        await load(Self.key(path, version, store)) { await store.file(path) }
+    /// For as long as a row shows the image: it is loaded, and it stays.
+    func show(_ path: String, version: String, from store: ComputerStore) async {
+        let key = Self.key(path, version, store)
+        await hold(key) { await load(key) { await store.file(path) } }
+    }
+
+    /// Keeps an image for as long as the row's task runs.
+    func hold(_ key: String, _ first: () async -> Void = {}) async {
+        shelf.take(key)
+        defer { shelf.release(key) }
+        await first()
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
     }
 
     /// Without cookies, and nothing of it is kept.
@@ -332,7 +344,6 @@ private struct WebImage: View {
         case .loading?, .image?: return
         case .failed?, nil: break
         }
-        if entries.count > 60 { entries = entries.filter { if case .loading = $0.value { true } else { false } } }
         entries[key] = .loading
         guard let data = await bytes(), let image = await PlatformImage.decode(data, maxPixel: 1200) else {
             entries[key] = .failed
@@ -340,6 +351,7 @@ private struct WebImage: View {
         }
         let size = PlatformImage.pixelSize(of: data)
         entries[key] = .image(image, aspect: size.map { Double($0.width) / Double(max($0.height, 1)) } ?? 4 / 3)
+        for old in shelf.add(key) { entries[old] = nil }
     }
     static func key(_ path: String, _ version: String, _ store: ComputerStore) -> String { "\(store.id) \(version) \(path)" }
 }
@@ -381,7 +393,7 @@ struct ComputerImage: View {
             }
         }
         .accessibilityLabel(Text(verbatim: alt.isEmpty ? "Image" : alt))
-        .task(id: path) { if let path, let store { await RowImages.shared.load(path, version: version, from: store) } }
+        .task(id: [path, version]) { if let path, let store { await RowImages.shared.show(path, version: version, from: store) } }
     }
 
     private var side: CGFloat {

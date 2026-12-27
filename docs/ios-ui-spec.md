@@ -1101,7 +1101,7 @@ Pushed inside the New session sheet by "Other folder…". Title "Choose a folder
 
 A large sheet with the page of an agent, alive. Close at the left; Reload and, when the agent published it, "Open in browser" at the right. A swipe does not close it: a chart is moved with the same finger.
 
-The page was written by a model that can have been steered by something it read. So (`PageDocument`): a web view of its own that keeps nothing, no form, no frame, no other page; scripts, styles and fonts only from the page, from the files next to it (only the kinds that pages are made of, read through the computer) and from the public hosts of the common chart libraries. A tap on a link opens the browser. A Mermaid diagram is drawn by the copy of Mermaid in the app, without the network.
+The page was written by a model that can have been steered by something it read. So (`PageDocument`): a web view of its own that keeps nothing, no form, no frame, no other page; scripts, styles and fonts only from the page, from the files next to it (only the kinds that pages are made of, read through the computer) and from the public hosts of the common chart libraries. It cannot make a video call or use the microphone, because the policy of a page does not cover that. A link asks "Open this link?" with its address before the browser opens, because a script can press it too. A page that does not answer for 30 seconds has no preview, and the next one goes on. A Mermaid diagram is drawn by the copy of Mermaid in the app, without the network.
 
 ### 6.27 Notifications question (`AllowNotificationsSheet`)
 

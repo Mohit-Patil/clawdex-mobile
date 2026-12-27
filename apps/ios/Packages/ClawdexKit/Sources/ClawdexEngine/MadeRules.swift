@@ -100,6 +100,32 @@ public enum MadeRules {
     }
 }
 
+/// Which of the pictures that rows have drawn stay in memory: every one on screen, and the newest others up to `limit`.
+public struct PictureShelf<Key: Hashable> {
+    public let limit: Int
+    /// The oldest first.
+    private var order: [Key] = []
+    private var users: [Key: Int] = [:]
+    public init(limit: Int) { self.limit = limit }
+
+    /// A view shows the picture from now on, also while it is still loaded.
+    public mutating func take(_ key: Key) { users[key, default: 0] += 1 }
+    public mutating func release(_ key: Key) {
+        guard let count = users[key] else { return }
+        users[key] = count > 1 ? count - 1 : nil
+    }
+
+    /// A picture was loaded. Returns those that go for it.
+    public mutating func add(_ key: Key) -> [Key] {
+        order.removeAll { $0 == key }
+        order.append(key)
+        let isIdle = order.dropLast().filter { users[$0] == nil }
+        let gone = Array(isIdle.prefix(max(order.count - limit, 0)))
+        order.removeAll { gone.contains($0) }
+        return gone
+    }
+}
+
 /// The document that a web view loads, and what it may do. The text was written by a model and can have been steered by
 /// something it read, so the page runs without the app's data and without the network, but for the libraries that charts are
 /// commonly drawn with. It cannot send a form, open a frame or go to another page.
@@ -111,6 +137,10 @@ public enum PageDocument {
     static let policy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: \(scheme): \(libraries); style-src 'unsafe-inline' \(scheme): \(libraries); "
         + "font-src data: \(scheme): \(libraries); img-src data: blob: \(scheme): \(libraries); media-src data: blob: \(scheme):; connect-src data: blob: \(scheme): \(libraries); "
         + "worker-src blob:; form-action 'none'; base-uri 'none'"
+
+    /// Runs before the page's own scripts, in every frame. A video call is the one connection that the policy does not cover, and
+    /// it reaches any address.
+    public static let guardScript = "for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) delete window[name];"
 
     /// The page with its limits in front of everything else in it. They must stand behind the doctype: before it, the
     /// page would be drawn by the rules of old browsers.

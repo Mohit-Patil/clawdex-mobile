@@ -89,6 +89,7 @@ private func takePhotos(_ picked: [PhotosPickerItem], onPick: ([DraftAttachment]
 struct PhotoStrip: View {
     /// How many more a message can carry.
     let limit: Int
+    let onStart: () -> Void
     let onPick: ([DraftAttachment]) -> Void
     let onFailure: (String) -> Void
     @State private var picked: [PhotosPickerItem] = []
@@ -104,6 +105,7 @@ struct PhotoStrip: View {
                 .frame(height: 120)
             if !picked.isEmpty {
                 Button(picked.count == 1 ? "Add photo" : "Add \(picked.count) photos") {
+                    onStart()
                     isReading = true
                     Task {
                         // Handed over together: the sheet closes with the first ones.

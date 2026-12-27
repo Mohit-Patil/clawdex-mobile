@@ -62,7 +62,7 @@ struct AttachSheet: View {
             VStack(spacing: Space.x16) {
                 if let refusal { Text(refusal).font(CxFont.label).foregroundStyle(cx.failed).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Space.x20) }
                 #if canImport(PhotosUI) && canImport(UIKit)
-                if takesImages, room > 0 { PhotoStrip(limit: room, onPick: attach, onFailure: { refusal = $0 }) }
+                if takesImages, room > 0 { PhotoStrip(limit: room, onStart: { refusal = nil }, onPick: attach, onFailure: { refusal = $0 }) }
                 #endif
                 VStack(spacing: 0) {
                     if takesImages {
@@ -88,7 +88,11 @@ struct AttachSheet: View {
     }
 
     private func entry(_ title: String, _ symbol: String, isOff: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            // An old refusal would keep the sheet open after the next pick.
+            refusal = nil
+            action()
+        } label: {
             HStack(spacing: Space.x14) {
                 Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(cx.textPrimary).frame(width: 40, height: 40).background(cx.bgRaised, in: .circle)
                 Text(title).font(CxFont.body).foregroundStyle(cx.textPrimary)

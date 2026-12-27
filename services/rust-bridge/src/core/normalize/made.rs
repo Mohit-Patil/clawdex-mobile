@@ -3,8 +3,9 @@
 
 use super::{edits::with_slashes, list, string, Step};
 use crate::core::model::{ChangeKind, ItemBody, ItemStatus, Made, MadeKind};
+use reqwest::Url;
 use serde_json::Value;
-use std::path::Path;
+use std::path::PathBuf;
 
 impl Step<'_> {
     /// Adds what an update shows. What a call has made stays, also when a later update leaves it out.
@@ -68,8 +69,8 @@ impl Step<'_> {
                     };
                     return Some(made(kind, name, None, Some(uri.to_string())));
                 }
-                let path = Path::new(uri.strip_prefix("file://").unwrap_or(uri));
-                let path = path.is_absolute().then(|| with_slashes(path))?;
+                let path = file_of(uri)?;
+                let path = path.is_absolute().then(|| with_slashes(&path))?;
                 let kind = kind_of(&path).unwrap_or(MadeKind::File);
                 Some(made(kind, name, Some(path), None))
             }
@@ -114,6 +115,14 @@ impl Step<'_> {
         let page = is_known.then(|| made(MadeKind::Page, &name, path, url.map(str::to_string)));
         page.into_iter().collect()
     }
+}
+
+/// The path in a `file:` address, where a blank is `%20`, or a path as it is.
+fn file_of(uri: &str) -> Option<PathBuf> {
+    if uri.starts_with("file:") {
+        return Url::parse(uri).ok()?.to_file_path().ok();
+    }
+    Some(PathBuf::from(uri))
 }
 
 /// `name` can be a path or an address: its last part is the name.

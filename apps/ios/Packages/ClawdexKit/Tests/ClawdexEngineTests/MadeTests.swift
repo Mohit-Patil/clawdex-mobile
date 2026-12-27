@@ -80,4 +80,17 @@ struct MadeTests {
         #expect(try path("clawdex-page://page/notes.txt") == nil)
         #expect(try path("https://page/js/chart.js") == nil)
     }
+
+    @Test func picturesOnScreenStayAndTheOldestOthersGo() {
+        var shelf = PictureShelf<Int>(limit: 2)
+        shelf.take(1)
+        #expect(shelf.add(1).isEmpty && shelf.add(2).isEmpty)
+        #expect(shelf.add(3) == [2])
+        // Two views show it: it is free when both are gone.
+        shelf.take(1)
+        shelf.release(1)
+        #expect(shelf.add(4) == [3])
+        shelf.release(1)
+        #expect(shelf.add(5) == [1])
+    }
 }
