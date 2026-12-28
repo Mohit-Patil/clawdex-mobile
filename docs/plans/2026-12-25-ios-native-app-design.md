@@ -716,7 +716,7 @@ Rules for UI tests, each from a failure seen on a simulator: an accessibility id
 | `app` on `xcode-27` | Xcode 27.2, iPhone 18 Pro | build; hosted tests, the smoke list, the two probes | no |
 | end to end (new) | Linux | build the bridge, start it with the scripted agent, run `BridgeLiveTests` | when the wire module, `contracts/v2` or the bridge change |
 
-The workflow runs when `apps/ios` or `contracts/v2` change. Rules for the Mac jobs, each measured: restore the package cache before the simulator boots; compile while it boots; `-parallel-testing-enabled NO`; ad hoc signing, because without entitlements the Keychain fails in the simulator; pictures and the result bundle are uploaded also on failure.
+The workflow runs when `apps/ios` or `contracts/v2` change. A push to a working branch runs `core` alone; the Mac jobs run for a pull request, on `main` and by hand. Rules for the Mac jobs, each measured: restore the package cache before the simulator boots; compile while it boots; `-parallel-testing-enabled NO`; ad hoc signing, because without entitlements the Keychain fails in the simulator; pictures and the result bundle are uploaded also on failure.
 
 ## 12. The update from the Expo app
 

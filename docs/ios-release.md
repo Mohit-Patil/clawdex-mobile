@@ -34,7 +34,7 @@ An Admin key can do almost anything in your account. Keep it in GitHub's secrets
 
 It builds the release, checks it, signs it with a certificate that Apple keeps (you never handle one), checks the signed file and only then uploads it. It stops when the bundle id is wrong, the privacy manifest is missing, the file is signed for another team, or push is still set to `development`.
 
-Without `upload` it stops after the first checks. That needs no account, takes about a minute, and CI does it on every change of the app.
+Without `upload` it stops after the first checks. That needs no account, takes about a minute, and CI does it for every pull request that changes the app.
 
 The version is `MARKETING_VERSION` in `Clawdex.xcodeproj`. The build number is the time of the build in UTC, for example `20261225.728`, so it is always higher than the last one.
 

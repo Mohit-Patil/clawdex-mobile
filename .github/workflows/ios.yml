@@ -31,7 +31,9 @@ jobs:
       - run: apps/ios/Tools/check-sources.sh
       - run: swift test --package-path apps/ios/Packages/ClawdexKit
 
+  # Slow, and there are few free Macs: not for every push to a working branch. They run for a pull request, on main, and by hand.
   app:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     name: App on ${{ matrix.device }} (Xcode ${{ matrix.xcode }})
     runs-on: ${{ matrix.image }}
     timeout-minutes: 60
