@@ -3,6 +3,10 @@ name: iOS release
 # Sends a build to TestFlight. Giving it to the App Store stays a step in App Store Connect. See docs/ios-release.md.
 on:
   workflow_dispatch:
+  # For a version that is not on main yet: GitHub starts a workflow by hand only when main has it. These tags publish
+  # nothing on npm, that needs a tag that starts with "v".
+  push:
+    tags: ["ios-v*"]
 
 permissions:
   contents: read
@@ -28,6 +32,16 @@ jobs:
             echo "::error::The secrets ASC_KEY, ASC_KEY_ID and ASC_ISSUER_ID are not all set. See docs/ios-release.md."
             exit 1
           fi
+          version=$(sed -n 's/^.*MARKETING_VERSION = \(.*\);$/\1/p' apps/ios/Clawdex.xcodeproj/project.pbxproj | sort -u)
+          case "$GITHUB_REF" in
+            refs/tags/ios-v*)
+              # ios-v6.0.0, or ios-v6.0.0-2 for the second build of 6.0.0.
+              tag=${GITHUB_REF#refs/tags/ios-v}
+              if [ "${tag%%-*}" != "$version" ]; then
+                echo "::error::The tag is for version ${tag%%-*}, the app has version $version."
+                exit 1
+              fi ;;
+          esac
           export ASC_KEY_FILE=$RUNNER_TEMP/AuthKey.p8
           (umask 077 && printf '%s\n' "$ASC_KEY" > "$ASC_KEY_FILE")
           apps/ios/Tools/release.sh upload

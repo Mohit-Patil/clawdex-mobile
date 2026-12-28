@@ -731,7 +731,7 @@ The workflow runs when `apps/ios` or `contracts/v2` change. A push to a working 
 
 1. The same bundle id, team and App Store record as the Expo app, and the URL scheme `clawdex`. The same team is what keeps the old Keychain item readable.
 2. Version 6.0.0. The build number is the time of the build, so it is always above every earlier one.
-3. Order: the bridge with both contracts goes to npm first. Then TestFlight on a phone that has real pairings. Then the App Store as a phased release. Phones below iOS 26 keep 5.x. The steps are in `docs/ios-release.md`.
+3. Order: TestFlight on a phone that has real pairings, then App Review. After the approval the bridge with both contracts goes to npm, and only then the app is released, in phases. Phones below iOS 26 keep 5.x. The steps are in `docs/ios-release.md`.
 
 ### 12.2 What the import reads
 

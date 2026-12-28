@@ -18,7 +18,7 @@ A later version that needs no newer bridge can skip step 4.
 
 ### From your Mac
 
-Sign in to Xcode with your Apple account once (Xcode, Settings, Apple Accounts). The Mac should run a released macOS: Apple may refuse what a beta builds. Then:
+Sign in to Xcode with your Apple account once (Xcode, Settings, Apple Accounts). The Mac has to run a released macOS and Xcode: Apple may refuse what a beta builds. When it does not, use GitHub. Then:
 
 ```bash
 apps/ios/Tools/release.sh upload
@@ -26,7 +26,7 @@ apps/ios/Tools/release.sh upload
 
 ### From GitHub
 
-Run the workflow **iOS release** (Actions, iOS release, Run workflow). It needs three repository secrets:
+Run the workflow **iOS release** (Actions, iOS release, Run workflow). For a version that is not on `main` yet, push a tag to its commit instead: `ios-v6.0.0`, and `ios-v6.0.0-2` for a second build. The workflow needs three repository secrets:
 
 | Secret | Where it comes from |
 |---|---|
