@@ -2,21 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 6.0.0 - 2026-12-28
 
 ### Added
+- A native app for iPhone and iPad with iOS 26 and newer (`apps/ios`). It shows the images, pages, diagrams and files that agents make, takes over computers, drafts, saved prompts and pins from the earlier app, and keeps recent chats, pictures and files on the phone. iPhones below iOS 26 and Android keep the earlier app, which works with this bridge.
 - The bridge speaks the Agent Client Protocol (ACP) with every agent. New agents: Claude (experimental, not shown in the mobile app yet) and agents of your own in `~/.clawdex/agents.json`.
 - `clawdex agents list`, `clawdex agents doctor` and `clawdex agents install claude`: which agents work, and what to do when one does not.
 - `clawdex trust <folder>`: a folder that brings its own agent settings opens only after you agree, because such settings can start programs on your computer.
 - `/v2/rpc`, a new protocol for clients (`docs/bridge-protocol.md`). The released apps keep `/rpc`.
 - Notifications for questions, for plans that wait for review and for failed turns.
 - `clawdex dev-bridge`, a bridge with a scripted agent for work on the apps.
+- Sessions know whether they were started from Clawdex, so that the native app can show only those.
 
 ### Improved
 - One agent that fails no longer empties the chat list, and the bridge answers before the agents are ready.
 - Stop always ends a turn. Approvals disappear when the turn or the agent has ended.
 - Questions that came while the app was closed appear when you open it. Events that the app missed also survive a restart of the bridge.
 - Attachments of 20 MiB work.
+- Less data for the native app: the bridge sends only what changed, packs it, makes small previews of pictures, and sends a file again only when it is different. In a test, one answer with 20 commands took 25 KB, before 285 KB.
 - "Update bridge" in the app works on every installation from npm.
 
 ### Changed

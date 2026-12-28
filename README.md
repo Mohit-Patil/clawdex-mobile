@@ -28,7 +28,7 @@ Before you start:
 Install the mobile app:
 
 - Android APK: <https://www.getclawdex.com/android-beta/>
-- iOS: <https://apple.co/4rNAHRF>
+- iOS: <https://apple.co/4rNAHRF>. The native app of version 6 needs iOS 26 and a bridge of version 6; older iPhones keep the earlier app.
 
 Install the CLI and start the bridge:
 

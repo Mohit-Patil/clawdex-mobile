@@ -8,7 +8,7 @@ This repo is a monorepo for controlling the coding agents on a computer (Codex, 
   - `apps/mobile`: Expo React Native client
   - `services/rust-bridge`: the bridge. It is a client of the Agent Client Protocol (ACP) and also serves terminal, Git, files, preview, voice and push
   - `bin/clawdex.js` + `scripts/*`: operator CLI and setup/runtime automation
-- In development, not released: `apps/ios`, a native iOS app that uses `/v2/rpc`
+  - `apps/ios`: native app for iPhone and iPad with iOS 26 and newer, uses `/v2/rpc`. From 6.0 on it is what the App Store gets
 - Legacy/reference path:
   - `services/mac-bridge`: older TypeScript bridge with useful tests/reference code, but not the primary runtime
 
@@ -58,7 +58,7 @@ Use the existing docs as the source of truth instead of duplicating them in code
 - `contracts/*`
   - example frames and recorded agent sessions that the bridge and the apps test against
 - `apps/macos`: menu bar app for the Mac that runs the bridge
-- `apps/ios`: native iOS app, in development
+- `apps/ios`: native iOS app
 - `scripts/*`
   - secure setup/start helpers, agents and trust commands, Expo bootstrap, service stop/cleanup, version sync
 - `.github/workflows/*`
@@ -152,7 +152,7 @@ From repo root:
 - `scripts/start-bridge-secure.sh` sources `.env.secure` and runs the Rust bridge in dev or release mode.
 - `npm run bridge` is only a shorthand for local development and does not load `.env.secure`.
 - Do not restart the running bridge automatically as part of debugging or verification unless the user explicitly asks for a restart.
-- Work on the released iOS app is run from `apps/mobile`.
+- Work on the Expo app is run from `apps/mobile`, work on the native iOS app from Xcode with `apps/ios/Clawdex.xcodeproj`.
 - `node bin/clawdex.js dev-bridge` starts a bridge with a scripted agent, without an account, for work on the apps.
 
 ## Environment and Config
@@ -263,7 +263,7 @@ Use `docs/setup-and-operations.md` as the canonical smoke-test runbook. Minimum 
 
 ## Common Pitfalls
 
-- Two iOS apps exist. The released one is `apps/mobile` (Expo). `apps/ios` is in development.
+- Two iOS apps exist. `apps/ios` is the native one, for iOS 26 and newer. `apps/mobile` (Expo) makes the Android app and stays on iPhones below iOS 26.
 - Real devices must use LAN/Tailscale bridge URLs, not localhost.
 - `MainScreen.tsx` is very large; broad refactors there are risky.
 - Internal release bumps can fail in GitHub Actions if `services/rust-bridge/Cargo.lock` still references the previous `codex-rust-bridge` version. When package versions change, verify `cargo check --locked` passes in `services/rust-bridge` before triggering the release workflow.

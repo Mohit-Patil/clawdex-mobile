@@ -1,6 +1,6 @@
 {
   "name": "clawdex-mobile",
-  "version": "5.2.3",
+  "version": "6.0.0",
   "description": "Private-network mobile bridge and CLI for Codex, OpenCode, Claude Code, and Cursor",
   "keywords": [
     "codex",
