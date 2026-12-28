@@ -313,17 +313,18 @@ private struct WebImage: View {
     private func isFailed(_ entry: RowImages.Entry?) -> Bool { if case .failed? = entry { true } else { false } }
 }
 
-/// The images rows have drawn, by computer and path. Not in the rows: a cell that comes back into view draws its image at once.
+/// The images rows have drawn, by computer and path. The computer sends them no larger than a row needs, and the phone keeps them. Not in the rows: a cell that comes back into view draws its image at once.
 @Observable final class RowImages {
     static let shared = RowImages()
     enum Entry { case loading, image(Image, aspect: Double), failed }
     private(set) var entries: [String: Entry] = [:]
     @ObservationIgnored private var shelf = PictureShelf<String>(limit: 24)
+    private static let maxPixel = 1200
 
     /// For as long as a row shows the image: it is loaded, and it stays.
     func show(_ path: String, version: String, from store: ComputerStore) async {
         let key = Self.key(path, version, store)
-        await hold(key) { await load(key) { await store.file(path) } }
+        await hold(key) { await load(key) { await store.file(path, maxPixel: Self.maxPixel, version: version.isEmpty ? nil : version) } }
     }
 
     /// Keeps an image for as long as the row's task runs.
@@ -345,7 +346,7 @@ private struct WebImage: View {
         case .failed?, nil: break
         }
         entries[key] = .loading
-        guard let data = await bytes(), let image = await PlatformImage.decode(data, maxPixel: 1200) else {
+        guard let data = await bytes(), let image = await PlatformImage.decode(data, maxPixel: Self.maxPixel) else {
             entries[key] = .failed
             return
         }

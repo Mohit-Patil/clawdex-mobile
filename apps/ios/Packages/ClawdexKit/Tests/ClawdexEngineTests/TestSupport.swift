@@ -71,7 +71,7 @@ final class TestLinks: BridgeLinkFactory {
 @MainActor struct Bench {
     let clock = FakeClock()
     let links: TestLinks
-    let files = MemoryFileStore()
+    let files: MemoryFileStore
     let secrets = MemorySecretStore()
     let model: AppModel
     let store: ComputerStore
@@ -79,7 +79,8 @@ final class TestLinks: BridgeLinkFactory {
     var ref: SessionRef { SessionRef(computer: "c1", session: "codex:s1") }
 
     /// `endpoints`: how many addresses the computer has. `token`: whether the Keychain holds its pairing key.
-    init(endpoints: Int = 1, token: Bool = true) {
+    init(endpoints: Int = 1, token: Bool = true, files: MemoryFileStore = MemoryFileStore()) {
+        self.files = files
         let bridge = BridgeInfo(bridgeID: "b1", instanceID: "inst1", version: "6.0.0", name: "studio-mac")
         let hello = Hello(bridge: bridge, agents: [Agent(id: "codex", name: "Codex")], sessions: [summary], cursor: Cursor(["index": "7"]), isNewInstance: true)
         links = TestLinks(hello: hello)

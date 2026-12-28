@@ -30,6 +30,7 @@ final class WatchedFiles: FileStore {
         try await store.write(data, to: file)
     }
     func remove(_ file: StoredFile) async throws { try await store.remove(file) }
+    func touch(_ file: StoredFile) async throws { try await store.touch(file) }
     func list(_ area: StoredFile.Area, prefix: String) async throws -> [(path: String, bytes: Int, modified: Date)] { try await store.list(area, prefix: prefix) }
     /// Puts a file there without counting it.
     func put<Value: Codable & Sendable>(_ value: Value, at file: StoredFile) async throws { try await store.write(Storage.encoder().encode(Stored(value)), to: file) }
@@ -39,8 +40,8 @@ final class WatchedFiles: FileStore {
 }
 
 final class FakePaths: Reachability {
-    let stream = AsyncStream<Bool>.makeStream()
-    func changes() -> AsyncStream<Bool> { stream.stream }
+    let stream = AsyncStream<PhoneNetwork>.makeStream()
+    func changes() -> AsyncStream<PhoneNetwork> { stream.stream }
 }
 
 /// A model that has not started, with everything around it replaced.
@@ -167,12 +168,28 @@ final class FakePaths: Reachability {
         phone.model.useSamples()
         let sample = try #require(phone.model.computers.last)
         #expect(await until { sample.isOnline })
-        paths.stream.continuation.yield(false)
+        paths.stream.continuation.yield(PhoneNetwork(isUp: false))
         #expect(await until { store.machine.state == .waiting(retryAt: .distantFuture, cause: .phoneOffline) })
         #expect(!phone.model.phoneOnline && sample.machine.state == .online)
-        paths.stream.continuation.yield(true)
+        paths.stream.continuation.yield(PhoneNetwork(isUp: true))
         #expect(await until { store.machine.state == .online })
         #expect(phone.model.phoneOnline)
+    }
+
+    /// Low Data Mode: a computer hears it when it starts, and when a new one connects.
+    @Test func lowDataModeReachesTheComputers() async throws {
+        let paths = FakePaths(), phone = Phone(paths: paths), store = try await phone.startOnline()
+        store.jitter = { 0 }
+        func said() -> [Bool] { phone.links.links.flatMap(\.calls).compactMap { ($0 as? SetPresence)?.savesData } }
+        #expect(said().isEmpty)
+        paths.stream.continuation.yield(PhoneNetwork(isUp: true, savesData: true))
+        #expect(await until { said() == [true] })
+        phone.links.links[0].emit(.closed(.closedByBridge))
+        #expect(await until { phone.clock.asked.contains(1) })
+        await phone.clock.advance(1)
+        #expect(await until { store.isOnline && said() == [true, true] })
+        paths.stream.continuation.yield(PhoneNetwork(isUp: true))
+        #expect(await until { said() == [true, true, false] })
     }
 
     @Test func messagesOfALostListOfComputersAreDroppedAndSaid() async throws {

@@ -10,7 +10,10 @@ struct WireEventTests {
     /// The event of a notification file. The session it names is subscribed and stands right before the frame.
     private func event(_ name: String, _ revisions: inout WireRevisions) throws -> LinkEvent? {
         let frame = try Fixtures.object(name + ".notification"), params = try #require(frame.object("params"))
-        if let session = params.text("sessionId"), revisions.sessions.isEmpty { revisions.sessions[SessionID(session)] = params.int("prev") }
+        if let session = params.text("sessionId"), revisions.sessions.isEmpty { 
+            revisions.sessions[SessionID(session)] = params.int("prev")
+            revisions.keep(try #require(try Fixtures.result("session.open.response").object("session")), of: SessionID(session))
+        }
         return WireCodec.event(method: try #require(frame.text("method")), params: params, context: context, revisions: &revisions)
     }
 
@@ -51,6 +54,30 @@ struct WireEventTests {
         let odd = try Fixtures.json(#"{"sessionId":"\#(codex)","prev":1,"rev":2,"events":[{"type":"party"},{"type":"delta","itemId":"i","field":"smell","offset":0,"text":"x"},{"type":"delta","itemId":"i","field":"output","offset":7,"text":"y"}]}"#)
         #expect(WireCodec.event(method: "session.event", params: odd, context: context, revisions: &revisions)
             == .feed(codex, [.textDelta(item: "i", output: true, offset: 7, text: "y"), position(2)]))
+    }
+
+    /// Only the fields that changed come. The others are those of the last one, and a list that did not come is the one the phone has.
+    @Test func aPatchChangesOnlyItsFields() throws {
+        var revisions = WireRevisions()
+        guard case .feed(codex, let events)? = try event("session.event.patch", &revisions), case .session(let row, let head)? = events.first else { Issue.record("no patch"); return }
+        #expect(row.title == "Fix flaky upload test" && head.usage?.used == 48210 && head.omits == [.options, .commands] && events.last == position(2241))
+        func next(_ fields: String) throws -> [FeedEvent] {
+            let rev = try #require(revisions.sessions[codex])
+            let params = try Fixtures.json(#"{"sessionId":"\#(codex)","prev":\#(rev),"rev":\#(rev + 1),"events":[{"type":"patch","session":\#(fields)}]}"#)
+            guard case .feed(_, let events)? = WireCodec.event(method: "session.event", params: params, context: context, revisions: &revisions) else { return [] }
+            return events
+        }
+        // `null`: gone. What the patch before changed stays changed.
+        guard case .session(let renamed, let same)? = try next(#"{"title":"New","usage":null}"#).first, case .session(let last, _)? = try next(#"{"unread":false}"#).first else {
+            Issue.record("no patch")
+            return
+        }
+        #expect(renamed.title == "New" && same.usage == nil && last.title == "New" && !last.unread)
+        guard case .session(_, let commands)? = try next(#"{"commands":[]}"#).first else { Issue.record("no patch"); return }
+        #expect(commands.omits == [.options] && commands.commands.isEmpty)
+        // Without the detail before it a patch says nothing: the thread is read again.
+        revisions.details = [:]
+        #expect(try next(#"{"title":"Newer"}"#) == [.lost] && revisions.sessions[codex] == nil)
     }
 
     @Test func aGapIsLost() throws {
@@ -99,7 +126,7 @@ struct WireEventTests {
 
     @Test func everyNotificationFileIsRead() throws {
         let files = Fixtures.names.filter { $0.hasSuffix(".notification") }.map { String($0.dropLast(13)) }
-        #expect(files.count == 16)
+        #expect(files.count == 17)
         for file in files {
             var revisions = WireRevisions()
             #expect(try event(file, &revisions) != nil, "\(file)")

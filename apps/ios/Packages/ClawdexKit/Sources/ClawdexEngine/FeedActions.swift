@@ -115,6 +115,9 @@ extension SessionFeed {
 
     /// The whole text of a truncated message, a tool's whole output or input, or one file's patch.
     public func fullText(of item: ItemID, part: BodyPart) async -> BodyChunk? {
+        // A step that is over does not change, and an edit that comes again with other files has another name.
+        let name = self.item(item).flatMap { SessionFeed.bodyName($0, part, session: ref.session) }
+        if let name, let saved = await computer?.kept(name), let whole = try? Storage.decoder().decode(BodyChunk.self, from: saved) { return whole }
         guard let computer, var whole = try? await computer.call(LoadBody(session: ref.session, item: item, part: part)) else { return nil }
         var offset = 0
         while let next = whole.nextOffset, next > offset {
@@ -124,7 +127,19 @@ extension SessionFeed {
             whole.nextOffset = more.nextOffset
         }
         if part == .text { keep(whole.text, of: item) }
+        if let name, let data = try? Storage.encoder().encode(whole) { await computer.keep(data, as: name) }
         return whole
+    }
+
+    /// Under what name the phone keeps a text that was read. Nil for one that is not kept: the text of a message is in the saved chat.
+    private static func bodyName(_ item: Item, _ part: BodyPart, session: SessionID) -> String? {
+        guard case .tool(let tool) = item.content, item.status != .running, item.status != .pending else { return nil }
+        return switch part {
+        case .text: nil
+        case .output: "output \(session) \(item.id) \(tool.outputBytes)"
+        case .input: "input \(session) \(item.id)"
+        case .diff(let path): tool.files.first { $0.path == path }.map { "diff \(session) \(item.id) \($0.additions)/\($0.deletions) \(path)" }
+        }
     }
 
     /// A message that was read whole is shown whole from now on.

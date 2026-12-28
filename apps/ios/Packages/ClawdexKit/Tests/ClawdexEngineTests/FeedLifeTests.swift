@@ -1,6 +1,6 @@
 import ClawdexDemo
 import ClawdexDomain
-import ClawdexEngine
+@testable import ClawdexEngine
 import ClawdexText
 import Foundation
 import Synchronization
@@ -239,6 +239,74 @@ import Testing
         #expect(opens.count == 5 && opens.last?.have == Cursor(["rev": "1"]))
     }
 
+    /// A thread that nobody looks at costs nothing. Coming back brings what changed.
+    @Test func aThreadOffScreenIsLeftAfterAMoment() async throws {
+        let feed = try feed()
+        answer(opening("1", [text("i1", "One.")]))
+        await feed.appear()
+        await feed.disappear()
+        await settle()
+        await bench.clock.advance(SessionFeed.leavesAfter - 1)
+        await feed.appear()
+        #expect(opens.count == 1 && !link.received.contains("LeaveSession")) // a look at the list
+        await feed.disappear()
+        await settle()
+        await bench.clock.advance(SessionFeed.leavesAfter)
+        #expect(await until { link.received.last == "LeaveSession" })
+        #expect(feed.rows.count == 1 && !feed.isCurrent)
+        answer(opening("9", [text("i2", "Two.")], replaces: false))
+        await feed.reopen() // the link came back: nobody looks
+        #expect(opens.count == 1)
+        await feed.appear()
+        #expect(opens.map(\.have) == [nil, Cursor(["rev": "1"])] && feed.rows.count == 2 && feed.isCurrent)
+    }
+
+    @Test func aThreadUnderItsChangesStaysLive() async throws {
+        let feed = try feed()
+        let isReviewed = Mutex(true)
+        feed.isReviewed = { isReviewed.withLock { $0 } }
+        answer(opening("1", [text("i1", "One.")]))
+        await feed.appear()
+        await feed.disappear()
+        await settle()
+        for _ in 0..<3 { await bench.clock.advance(SessionFeed.leavesAfter) }
+        #expect(!link.received.contains("LeaveSession") && feed.isCurrent)
+        isReviewed.withLock { $0 = false }
+        await bench.clock.advance(SessionFeed.leavesAfter)
+        #expect(await until { link.received.last == "LeaveSession" })
+    }
+
+    /// The saved part of a long thread goes on from its place. The answer says how to get what was cut off.
+    @Test func aCutThreadGoesOn() async throws {
+        func saveCut() async throws {
+            var state = FeedState(summary: bench.summary)
+            state.items = [text("i8", "Eight."), text("i9", "Nine.")]
+            state.cursor = Cursor(["rev": "5"])
+            state.cut = "i8"
+            let snapshot = FeedSnapshot(bridgeID: "b1", instanceID: "inst1", savedAt: bench.clock.now, state: state)
+            try await bench.files.write(try Storage.encoder().encode(Stored(snapshot)), to: Storage.feed(bench.ref))
+        }
+        try await saveCut()
+        var known = opening("6", [text("i10", "Ten.")], replaces: false)
+        known.earlier = "page"
+        answer(known)
+        let feed = try feed()
+        await feed.appear()
+        #expect(opens.map(\.oldest) == ["i8"] && feed.state.items.map(\.id) == ["i8", "i9", "i10"] && feed.state.earlier == "page" && feed.state.cut == nil)
+
+        // The computer does not find the place: everything is read again.
+        let other = FeedLifeTests()
+        try await other.save([text("i8", "Eight.")])
+        let late = try other.feed()
+        late.state.cut = "i8"
+        other.link.on(OpenSession.self) { [part = opening("6", replaces: false), whole = opening("6", [text("i1", "One."), text("i8", "Eight.")])] in $0.have == nil ? whole : part }
+        late.state.cursor = Cursor(["rev": "5"])
+        late.load = .live
+        late.linkLost()
+        await late.appear()
+        #expect(other.opens.map(\.oldest) == ["i8", nil] && late.state.items.map(\.id) == ["i1", "i8"])
+    }
+
     @Test func savesAtMostEveryFiveSeconds() async throws {
         let feed = try feed()
         answer(opening("1", [text("i1", "One.")]))
@@ -253,11 +321,12 @@ import Testing
         feed.apply([.item(text("i3", "Three."))])
         await feed.saveSnapshot() // the app leaves the front
         #expect(try await saved()?.state.items.count == 3)
-        // A long thread is cut to the size of a file, and then opened whole again.
+        // A long thread is cut to the size of a file. It keeps its place, and says where it begins.
         feed.apply((0..<20).map { .item(text(ItemID("big\($0)"), String(repeating: "x", count: 30_000))) })
         await feed.saveSnapshot()
         let cut = try #require(try await saved())
-        #expect((1...8).contains(cut.state.items.count) && cut.state.items.last?.id == "big19" && cut.state.cursor == nil)
+        #expect((1...8).contains(cut.state.items.count) && cut.state.items.last?.id == "big19")
+        #expect(cut.state.cursor == Cursor(["rev": "1"]) && cut.state.cut == cut.state.items.first?.id && cut.state.earlier == nil)
     }
 
     @Test func aRunThatEndsOnScreenIsReportedAndSeen() async throws {

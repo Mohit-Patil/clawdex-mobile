@@ -262,13 +262,15 @@ States: `idle`, `connecting(attempt)`, `online`, `waiting(retryAt, cause)`, `blo
 - While online the link pings every 20 s (`BridgeSocket.ping()`) and gives up after 10 s without the pong: `lost(timedOut)`. The bridge pings too, but `URLSessionWebSocketTask` does not show that to the app. The system calls the handler of `sendPing` twice when a socket is cancelled with a ping outstanding (measured, 5 of 5); `URLSessionSocket.swift` resumes its caller once and is the only file that calls it.
 - A call without an answer after 30 s throws `timeout`. Git over the network, a clone, a commit (its hooks may run tests) and every call that may have to start an agent (a new session, a copy, the controls of a new session, a setting, a new name, a deletion, a sign-in, a sign-out, a restart) get 190 s, because the bridge allows a cold agent 90 s to start and then 90 s to answer; Git's other calls get 40 s, because the bridge gives Git 30 s and its words should arrive. An upload and a file have no limit in all, only the HTTP layer's for a connection that stands still (`WireLimits.seconds(for:)`). A repeat of `CreateSession` or `ForkSession` carries the same id, so nothing is made twice.
 
+The app's `hello` says what it can read (`accepts`): packed frames (`Unpacker`: one raw DEFLATE stream for the socket, unpacked by the zlib of the system) and patches, which hold only the fields of a session that changed. The wire module keeps the last detail of every open session (`WireRevisions.details`), so nothing outside it knows patches. A patch without a detail before it counts as a lost frame.
+
 ### 6.3 Handshake done, and the session feed (`ComputerStore`, `SessionFeed`)
 
 `SessionFeed.Load`: `idle`, `loading`, `live`, `saved(at)`, `failed(copy)`, `gone`.
 
 | Event | Guard | Effect |
 |---|---|---|
-| handshake done (`Hello`) | | In this order: `bridge` and `agents` replaced; the index merged (`IndexRules.merge`); `openRequests` replaced; cursor and `savedAt` stored; `index/<computer>.json` written. The address that answered gets its `lastConnectedAt` and moves to the front; `computer.bridgeID` is set. Machine `.opened`. `SetPresence(active: true)`. `OpenSession` again, with its cursor, for every feed that is on screen or kept subscribed. `onHello`. Then, holding nothing up: `LoadBridgeStatus`, `ListProjects`. |
+| handshake done (`Hello`) | | In this order: `bridge` and `agents` replaced; the index merged (`IndexRules.merge`); `openRequests` replaced; cursor and `savedAt` stored; `index/<computer>.json` written. The address that answered gets its `lastConnectedAt` and moves to the front; `computer.bridgeID` is set. Machine `.opened`. `SetPresence(active: true)`, in Low Data Mode with `savesData`. `OpenSession` again, with its cursor, for every feed that somebody looks at. `onHello`. Then, holding nothing up: `LoadBridgeStatus`, `ListProjects`, unless this bridge answered both in the last 10 minutes. |
 | | `hello.isNewInstance` (the bridge restarted) | Every feed's cursor and page cursor is void. The index is replaced, except the rows of agents whose sessions the bridge has not read yet (`Agent.isListed` is false). Those stay as unconfirmed (`ComputerStore.unconfirmed`) and are drawn as saved copies. |
 | | `bridge.bridgeID` differs from the stored one | The address now reaches another bridge: drop this computer's caches first. |
 | `onHello` (`AppModel.afterHandshake`) | | In this order: `computers.json` saved; a second paired computer with the same bridge id is merged into this one; entries that were `sending` wait again; after a bridge restart `Outbox.afterBridgeRestart`, and every session that has an unconfirmed entry and no feed on screen is opened once and left again; `settle` (6.4); the outbox is drained; the push registration is sent (`registerPush(with:)`, 8.1). |
@@ -279,7 +281,8 @@ States: `idle`, `connecting(attempt)`, `online`, `waiting(retryAt, cause)`, `blo
 | | no snapshot | `load = .loading` (skeleton). If online: `OpenSession(have: nil)`. If not online: `.failed` with the catalogue's sentence for a computer that cannot be reached, and Retry. |
 | `OpenSession` answers | a whole answer (`replaces`) whose history is ready | `FeedState.apply(opening)` replaces turns, items and the page cursor. The session's requests are replaced by the answer's (`ComputerStore.replaceRequests`). `load = .live`. Derive. |
 | | a whole answer whose history is still loading, or unavailable | What the phone saved stays on screen; `head.history` says why it may be old, and the thread shows it (UI spec 5.9). After "loading" a reset follows when the bridge has read the session. |
-| | a delta | Turns are stored by id, items by `FeedState.store` (below). `load = .live`. Derive. |
+| | a delta | Turns are stored by id, items by `FeedState.store` (below). `load = .live`. Derive. A list of options or commands that did not change is not in it (`SessionHead.omits`); the phone keeps its own. |
+| | a delta for a saved copy that was cut (`FeedState.cut`) | The answer also holds the page cursor for what was cut off (`OpenSession.oldest`). Without one the session is opened again as a whole. |
 | `OpenSession` throws | not found, and the session's agent is not listed yet | Not final. The feed keeps what it shows and opens again when the agent is listed. |
 | | `.notFound`, `.sessionGone` | `load = .gone`. Saved rows stay readable, the composer is replaced by one line (9.2). |
 | | `.folderUntrusted` | `load = .failed` with the catalogue's copy and "Trust folder": `AppModel.trustFolder`, then the feed opens again. |
@@ -290,8 +293,9 @@ States: `idle`, `connecting(attempt)`, `online`, `waiting(retryAt, cause)`, `blo
 | | a new id | Inserted by `seq`. Dropped when its `seq` is below the lowest the phone holds: it belongs to a page that is not loaded. |
 | an `.item` event for an item that has a `LiveText` | item status is no longer running | The row switches to the item's whole text (one full parse); the `LiveText` is released. |
 | link lost | | `load = .saved(at: now)`. Rows stay. Running rings stop (stale rule). `LiveText`s keep what arrived. |
-| `feed.disappear()` | this feed is not among the three most recently shown | `LeaveSession`, write `feeds/<computer>/<session>.json` (`FeedSnapshot.trimmed`: newest 200 items), drop the feed's rows from memory. |
-| | it is among the three | Stay subscribed, so coming back is instant. |
+| `feed.disappear()` | this feed is not among the three most recently shown | `LeaveSession`, write `feeds/<computer>/<session>.json` (`FeedSnapshot.trimmed`: newest 200 items, with the cursor), drop the feed's rows from memory. |
+| | it is among the three | Its rows stay in memory, so coming back is instant. |
+| 10 s after `feed.disappear()` | nobody looks at it, and its Changes are not open | `LeaveSession`: the computer stops sending its text. The row in the list still says how it stands. Coming back opens it with its cursor and brings what changed. |
 | `loadEarlier()` | `state.earlier != nil`, online, not already loading | `LoadEarlier(page)`; `FeedState.prepend`; derive. The row the person was reading keeps its place (2.2): `isLoadingEarlier` is true from the call until the rows are in `rows`. A page is not a cut: an item the phone already holds is kept. On `.cursorExpired` the page cursor is dropped and the session is opened again; nothing is shown. |
 | the thread is on screen (`SessionFeed.isOnScreen`) | `summary.unread`, online | `MarkSeen`: once when the thread comes on screen, then after each run that ends and each request that opens, at most every 2 s. The session's notifications are taken away (8.2). In the background nothing is sent: the links are closed. |
 | every structural change | | Save the snapshot at most every 5 s, and when the app leaves the front (`SessionFeed.saveSnapshot()`). |
@@ -468,9 +472,12 @@ JSON, UTF-8, keys sorted, written atomically (temporary file, then rename) by `D
 
 | File | Content | Cap | Written |
 |---|---|---|---|
-| `index/<computer>.json` | `IndexSnapshot`: bridge id, cursor, `savedAt`, `BridgeInfo`, agents, session rows | 500 rows | after a handshake and at most every 2 s on change |
+| `index/<computer>.json` | `IndexSnapshot`: bridge id, cursor, `savedAt`, `BridgeInfo`, agents, session rows, folders, the bridge's status | 500 rows | after a handshake and at most every 2 s on change |
 | `feeds/<computer>/<session>.json` | `FeedSnapshot`: bridge id, instance id, `savedAt`, `FeedState` cut to the newest 200 items | 256 KiB a file (older items are dropped until it fits); 40 files and 20 MiB together, least recently written first | at most every 5 s on change, and on leaving the front |
-| `images/<key>` | image bytes; key is `Storage.safe(bridge id + "/" + path)` | 100 MiB, least recently used first; an entry older than 24 h is fetched again | on download |
+| `kept/<computer>/<digest of the key>` | `KeptFiles`: one line of JSON (key, the bridge's tag, version, type), then the bytes. Previews and originals of files, photos this phone sent, pictures of drawn pages, texts and diffs of steps that are over, the controls of a new session | 100 MB for all of `kept`, least recently used first; 20 MB a file | on download, or when it was made |
+| `kept/web/<digest of the address>` | the libraries that pages load | in the same 100 MB; loaded again after 30 days | on download |
+
+A copy with the version that is wanted is shown without asking. Else the bridge is asked with the tag of the copy (`If-None-Match`), and an unchanged file is not sent again. Without an answer the copy is shown. Everything of a computer goes when the computer is removed; "Clear" in Settings removes the copies and the saved sessions of all.
 
 **Keychain** (`KeychainSecretStore` (new), generic passwords, `AfterFirstUnlockThisDeviceOnly`, not synchronised):
 

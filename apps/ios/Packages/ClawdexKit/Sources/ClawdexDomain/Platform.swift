@@ -37,6 +37,8 @@ public protocol FileStore: Sendable {
     func read(_ file: StoredFile) async throws -> Data?
     func write(_ data: Data, to file: StoredFile) async throws
     func remove(_ file: StoredFile) async throws
+    /// Makes the file's modification date now: it was used.
+    func touch(_ file: StoredFile) async throws
     /// Relative paths of the files under `prefix`, with their sizes and modification dates, for the size caps.
     func list(_ area: StoredFile.Area, prefix: String) async throws -> [(path: String, bytes: Int, modified: Date)]
 }
@@ -73,10 +75,22 @@ public protocol PushService: Sendable {
     func removeDelivered(requests: [RequestID], sessions: [SessionID]) async
 }
 
-/// Says whether the phone has any network path, and when that changes.
+/// The network the phone has now.
+public struct PhoneNetwork: Sendable, Equatable {
+    /// There is a path to somewhere.
+    public var isUp: Bool
+    /// Low Data Mode is on for it.
+    public var savesData: Bool
+    public init(isUp: Bool, savesData: Bool = false) {
+        self.isUp = isUp
+        self.savesData = savesData
+    }
+}
+
+/// Says what network the phone has, and when that changes.
 public protocol Reachability: Sendable {
-    /// True while the phone has a network path. Emits the current value first.
-    func changes() -> AsyncStream<Bool>
+    /// Emits the current value first.
+    func changes() -> AsyncStream<PhoneNetwork>
 }
 
 /// A finished recording: its bytes, its type and its length.

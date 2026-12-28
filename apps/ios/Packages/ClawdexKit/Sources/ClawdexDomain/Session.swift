@@ -153,9 +153,19 @@ public struct SessionHead: Sendable, Codable, Equatable {
     public var queue: [QueueItem]
     public var queueHold: QueueHold?
     public var history: HistoryState
+    /// Lists that the computer left out because they are as the phone has them. Empty in what the phone holds, and not stored.
+    public var omits: Lists = []
+    private enum CodingKeys: String, CodingKey { case options, commands, can, usage, queue, queueHold, history }
+
+    /// The long lists of the detail.
+    public struct Lists: OptionSet, Sendable, Equatable {
+        public var rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let options = Lists(rawValue: 1), commands = Lists(rawValue: 2)
+    }
 
     public init(options: [SessionOption] = [], commands: [SlashCommand] = [], can: SessionAbilities = SessionAbilities(), usage: ContextUsage? = nil,
-                queue: [QueueItem] = [], queueHold: QueueHold? = nil, history: HistoryState = .ready) {
+                queue: [QueueItem] = [], queueHold: QueueHold? = nil, history: HistoryState = .ready, omits: Lists = []) {
         self.options = options
         self.commands = commands
         self.can = can
@@ -163,6 +173,16 @@ public struct SessionHead: Sendable, Codable, Equatable {
         self.queue = queue
         self.queueHold = queueHold
         self.history = history
+        self.omits = omits
+    }
+
+    /// This detail with the lists it left out, taken from the one the phone holds.
+    public func filled(from held: SessionHead) -> SessionHead {
+        var whole = self
+        if omits.contains(.options) { whole.options = held.options }
+        if omits.contains(.commands) { whole.commands = held.commands }
+        whole.omits = []
+        return whole
     }
 
     public var controls: SessionControls { SessionControls(options: options, commands: commands) }

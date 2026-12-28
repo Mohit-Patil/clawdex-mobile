@@ -14,7 +14,9 @@ public struct OpenSession: BridgeCall {
     public typealias Reply = FeedOpening
     public var session: SessionID
     public var have: Cursor?
-    public init(session: SessionID, have: Cursor? = nil) { self.session = session; self.have = have }
+    /// The oldest item the phone holds, when it let go of older ones: the answer then says how to get them again.
+    public var oldest: ItemID?
+    public init(session: SessionID, have: Cursor? = nil, oldest: ItemID? = nil) { self.session = session; self.have = have; self.oldest = oldest }
 }
 
 /// A session as `OpenSession` answers it: the newest page, or only what changed since the cursor the phone sent.
@@ -33,8 +35,8 @@ public struct FeedOpening: Sendable, Equatable {
     /// Every open request of the session, oldest first. A request can be older than the items of the page; its card
     /// is shown all the same.
     public var requests: [Request]
-    /// Continues towards older items through `LoadEarlier.page`. Nil: there are none. Meaningless when `replaces` is
-    /// false: the phone keeps the one it holds.
+    /// Continues towards older items through `LoadEarlier.page`. Nil: there are none. When `replaces` is false it is set only
+    /// for `OpenSession.oldest`; else the phone keeps the one it holds.
     public var earlier: String?
     public init(cursor: Cursor = Cursor(), replaces: Bool = true, summary: SessionSummary, head: SessionHead = SessionHead(), turns: [Turn] = [],
                 items: [Item] = [], requests: [Request] = [], earlier: String? = nil) {
@@ -330,7 +332,7 @@ public struct LoadBody: BridgeCall {
 }
 
 /// A long text read on demand, whole or in part.
-public struct BodyChunk: Sendable, Equatable {
+public struct BodyChunk: Sendable, Codable, Equatable {
     public var text: String
     /// Where to continue; nil at the end.
     public var nextOffset: Int?
@@ -351,7 +353,9 @@ public struct BodyChunk: Sendable, Equatable {
 public struct SetPresence: BridgeCall {
     public typealias Reply = NoReply
     public var active: Bool
-    public init(active: Bool) { self.active = active }
+    /// The phone is in Low Data Mode: text that grows then arrives twice a second instead of twenty times. Nil: as before.
+    public var savesData: Bool?
+    public init(active: Bool, savesData: Bool? = nil) { self.active = active; self.savesData = savesData }
 }
 
 // MARK: Agents and the bridge
@@ -517,11 +521,11 @@ public struct BranchList: Sendable, Equatable {
 
 // MARK: Uploads, files, push, voice, preview
 
-/// Sends a file to the computer. `id` is the phone's (a UUID); the reply is the computer's own id of the upload, and only that
+/// Sends a file to the computer. `id` is the phone's (a UUID); the reply has the computer's own id of the upload, and only that
 /// one is valid in a message or in `Transcribe`. A repeat with the same `id` stores nothing new and answers the same. Throws `.tooLarge` above the bridge's limit
 /// and `.insecureAddress` when iOS refuses plain HTTP to this address.
 public struct UploadFile: BridgeCall {
-    public typealias Reply = UploadID
+    public typealias Reply = UploadedFile
     public var id: UploadID
     public var name: String
     public var mimeType: String
@@ -531,11 +535,32 @@ public struct UploadFile: BridgeCall {
     }
 }
 
+/// An upload as the computer has it.
+public struct UploadedFile: Sendable, Equatable {
+    public var id: UploadID
+    /// Where it lies there: the path that the message with it will name.
+    public var path: String?
+    public init(id: UploadID, path: String? = nil) { self.id = id; self.path = path }
+}
+
 /// Reads a file from the computer by its absolute path: an attachment, or an image an agent mentioned.
 public struct FetchFile: BridgeCall {
-    public typealias Reply = Data
+    public typealias Reply = FetchedFile
     public var path: String
-    public init(path: String) { self.path = path }
+    /// For a picture: its longer side needs no more pixels than this. A computer that cannot make it smaller sends it whole.
+    public var maxPixel: Int?
+    /// The tag of the copy the phone has.
+    public var tag: String?
+    public init(path: String, maxPixel: Int? = nil, tag: String? = nil) { self.path = path; self.maxPixel = maxPixel; self.tag = tag }
+}
+
+/// A file as the computer has it now.
+public struct FetchedFile: Sendable, Equatable {
+    /// Nil: it is still the one of the tag that was sent.
+    public var data: Data?
+    /// Names this state of the file.
+    public var tag: String?
+    public init(data: Data?, tag: String? = nil) { self.data = data; self.tag = tag }
 }
 
 /// Registers this device for notifications, or replaces its registration. A nil token removes it. The bridge drops

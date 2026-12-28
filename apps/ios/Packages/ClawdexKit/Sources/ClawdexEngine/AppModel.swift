@@ -76,6 +76,8 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     /// Paired computers in pairing order. At most 8.
     public package(set) var computers: [ComputerStore] = []
     public package(set) var phoneOnline = true
+    /// Low Data Mode is on: the computers send growing text less often.
+    package var phoneSavesData = false
     /// Sample sessions are shown: the "Sample" pill sits beside the title.
     public package(set) var isSample = false
     /// The old app's settings were found at launch but none of its pairings could be read: First run shows
@@ -257,6 +259,7 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     package func makeStore(_ computer: Computer) -> ComputerStore {
         let store = ComputerStore(computer)
         store.env = env
+        store.savesData = phoneSavesData
         store.onChange = { [weak self, weak store] in
             guard let self, let store else { return }
             self.refreshHome()
@@ -294,6 +297,10 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
         feed.waiting = { [weak self] in self?.outbox.waiting(for: ref) ?? [] }
         feed.runEnded = { [weak self] failed in self?.runEndedOnScreen(failed: failed) }
         feed.settings = { [weak self] in self?.settings.value ?? AppSettings() }
+        feed.isReviewed = { [weak self] in
+            guard let router = self?.router, router.tab == .sessions, case .changes(let reviewed, _, _)? = router.changes else { return false }
+            return reviewed == ref
+        }
     }
 
     /// Takes a new message into the outbox. Rules: `Outbox.refusal` is asked first and nothing is written when it refuses;

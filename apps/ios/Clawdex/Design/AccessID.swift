@@ -36,6 +36,7 @@ enum AccessID {
     static let settingsList = "settings.list"
     static let promptsList = "prompts.list"
     static let promptEditor = "prompts.editor"
+    static let clearStorage = "settings.clearStorage"
     static let tipJarList = "tipJar.list"
     /// A choice button of a request card: `request.choice.<option id>`.
     static func choice(_ optionID: String) -> String { "request.choice.\(optionID)" }

@@ -76,6 +76,7 @@ private final class URLSessionSocket: BridgeSocket {
     private let session: URLSession
     private let task: URLSessionWebSocketTask
     private let opening: Opening
+    private let unpacker = Mutex(Unpacker())
     private let pings = Mutex<(last: Int, waiting: [Int: CheckedContinuation<Void, any Error>])>((0, [:]))
 
     init(_ request: URLRequest) {
@@ -95,11 +96,14 @@ private final class URLSessionSocket: BridgeSocket {
     }
 
     func frames() -> AsyncThrowingStream<String, any Error> {
-        AsyncThrowingStream { [task] in
+        AsyncThrowingStream { [self] in
             do {
-                // The contract has text frames only.
-                guard case .string(let text) = try await task.receive() else { throw BridgeError(.invalid) }
-                return text
+                switch try await task.receive() {
+                case .string(let text): return text
+                // The hello said that this app reads them.
+                case .data(let packed): return try unpacker.withLock { try $0.text(of: packed) }
+                @unknown default: throw BridgeError(.invalid)
+                }
             } catch let error as BridgeError {
                 throw error
             } catch {

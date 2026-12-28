@@ -38,6 +38,7 @@ struct WireReplyTests {
             Row("bridge.status", LoadBridgeStatus()) { $0.latestVersion == "6.0.1" && $0.updateAvailable },
             Row("bridge.update", ChangeBridge(action: .update), done),
             Row("client.setState", SetPresence(active: true), done),
+            Row("client.setState.calm", SetPresence(active: true, savesData: true), done),
             Row("fs.list", ListFolder(path: "/home/dev")) {
                 $0 == FolderListing(path: "/home/dev", parent: "/home", entries: [FolderEntry(path: "/home/dev/app", name: "app", isRepository: true),
                                                                                   FolderEntry(path: "/home/dev/tools", name: "tools", isRepository: true)])
@@ -88,7 +89,8 @@ struct WireReplyTests {
             Row("session.leave", LeaveSession(session: codex), done),
             Row("session.open", OpenSession(session: codex)) { $0.replaces && $0.items.count == 5 && $0.earlier == "c_3" && $0.requests.isEmpty },
             Row("session.open.delta", OpenSession(session: codex)) { !$0.replaces && $0.items.count == 3 && $0.earlier == nil },
-            Row("session.open.unavailable", OpenSession(session: codex)) { $0.items.isEmpty && $0.head.history != .ready },
+            Row("session.open.short", OpenSession(session: codex)) { !$0.replaces && $0.earlier == "c_3" && $0.head.omits == [.options, .commands] },
+            Row("session.open.unavailable", OpenSession(session: codex)) { $0.items.isEmpty && $0.head.history != .ready && $0.head.omits.isEmpty },
             Row("session.release", ReleaseSession(session: codex), done),
             Row("session.rename", ChangeSession(session: codex, change: .rename("t")), done),
             Row("session.seen", MarkSeen(session: codex), done),
@@ -196,10 +198,12 @@ struct WireReplyTests {
         let answer = try #require(try Fixtures.object("http.upload").object("response")?.object("body"))
         let body = try JSONSerialization.data(withJSONObject: answer)
         let upload = UploadFile(id: "8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c", name: "screenshot.png", mimeType: "image/png", data: Data())
-        #expect(try WireCodec.reply(to: upload, result: body, context: context, revisions: &revisions) == "u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c")
+        #expect(try WireCodec.reply(to: upload, result: body, context: context, revisions: &revisions)
+            == UploadedFile(id: "u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c", path: answer.text("path")))
         #expect(throws: BridgeError.self) { try WireCodec.reply(to: upload, result: Data("<html>".utf8), context: context, revisions: &revisions) }
         let bytes = Data([0, 1, 255])
-        #expect(try WireCodec.reply(to: FetchFile(path: "/x"), result: bytes, context: context, revisions: &revisions) == bytes)
+        #expect(WireCodec.file(WireResponse(status: 200, headers: ["etag": "\"a\""], body: bytes)) == FetchedFile(data: bytes, tag: "\"a\""))
+        #expect(WireCodec.file(WireResponse(status: 304, headers: ["etag": "\"a\""])) == FetchedFile(data: nil, tag: "\"a\""))
     }
 
     @Test func aPreviewAddressIsOneThePhoneReaches() throws {

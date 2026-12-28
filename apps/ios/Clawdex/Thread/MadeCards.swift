@@ -80,7 +80,7 @@ struct PageCard: View {
                 if isGuess { Color.clear.frame(height: 0) } else { card { CxRing().frame(width: 20, height: 20).frame(maxWidth: .infinity, minHeight: 200) } }
             }
         }
-        .task(id: key) { await PageShots.shared.show(key) { [store] in await store?.file($0) } }
+        .task(id: key) { await PageShots.shared.show(key, from: store) }
     }
 
     private var language: String? {
@@ -209,7 +209,7 @@ struct PageSheet: View {
                         Button("Try again") { reload() }.buttonStyle(CxButtonStyle(kind: .secondary, small: true))
                     }
                 } else {
-                    PageView(source: source, file: { [store] in await store?.file($0) }, onLink: { leaving = $0 }, onFailure: { hasFailed = true }).id(round).ignoresSafeArea(edges: .bottom)
+                    PageView(source: source, supply: PageSupply(store), onLink: { leaving = $0 }, onFailure: { hasFailed = true }).id(round).ignoresSafeArea(edges: .bottom)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

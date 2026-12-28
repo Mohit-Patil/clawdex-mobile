@@ -52,7 +52,10 @@ struct WireLinkTests {
         let bed = try Bed()
         let (link, hello, socket) = try await bed.open()
         #expect(bed.sockets.connects == [ScriptedSockets.Connect(url: URL(string: "ws://100.101.102.103:8787/v2/rpc")!, token: "tok")])
-        #expect(try Fixtures.json(socket.sent[0]) as NSDictionary == Fixtures.object("hello.request") as NSDictionary)
+        var hello0 = try Fixtures.json(socket.sent[0]), params = try #require(hello0.object("params"))
+        #expect(params.removeValue(forKey: "accepts") as? [String] == ["deflate", "patch"])
+        hello0["params"] = params
+        #expect(try hello0 as NSDictionary == Fixtures.object("hello.request") as NSDictionary)
         #expect(hello.bridge.instanceID == "in_01KDA7M2Q4" && hello.replacesIndex && hello.isNewInstance && !hello.sessions.isEmpty)
         await link.close()
     }
@@ -126,6 +129,23 @@ struct WireLinkTests {
         #expect(try await !projects.isEmpty)
         socket.receive(try answer("bridge.status.response", to: 2))
         #expect(try await !status.version.isEmpty)
+        await link.close()
+    }
+
+    /// Out of the thread and back in: the answer to leaving comes after the thread was opened again.
+    @Test func aLateGoodbyeDoesNotEndTheNewOpen() async throws {
+        let (link, _, socket) = try await Bed().open()
+        async let left = link.call(LeaveSession(session: codex))
+        _ = await socket.sent(at: 1)
+        async let opened = link.call(OpenSession(session: codex))
+        _ = await socket.sent(at: 2)
+        socket.receive(try answer("session.leave.response", to: 2))
+        socket.receive(try answer("session.open.response", to: 3))
+        _ = try await (left, opened)
+        socket.receive(try text(Fixtures.object("session.event.notification")))
+        var events = link.events().makeAsyncIterator()
+        guard case .feed(codex, let feed)? = await events.next() else { Issue.record("no event"); return }
+        #expect(feed.last != .lost && feed.count == 4)
         await link.close()
     }
 
@@ -242,10 +262,13 @@ struct WireLinkTests {
         }
         let file = UploadFile(id: "8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c", name: "screenshot.png", mimeType: "image/png", data: Data([1, 2]))
         try respond("http.upload")
-        #expect(try await link.call(file) == "u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c")
+        #expect(try await link.call(file).id == "u_8c1f0a2b-3d4e-4f5a-9b6c-7d8e9f0a1b2c")
         #expect(bed.http.requests.first?.headers["X-Upload-Id"] == file.id.rawValue && bed.http.requests.first?.body == file.data)
         try respond("http.upload.too_large")
         #expect(await failure { try await link.call(file) } == BridgeError(.tooLarge, message: "Attachments can be at most 25 MiB."))
+        bed.http.onRequest { WireResponse(status: $0.headers["If-None-Match"] == "\"a\"" ? 304 : 200, headers: ["etag": "\"a\""], body: Data([1])) }
+        #expect(try await link.call(FetchFile(path: "/x")) == FetchedFile(data: Data([1]), tag: "\"a\""))
+        #expect(try await link.call(FetchFile(path: "/x", tag: "\"a\"")) == FetchedFile(data: nil, tag: "\"a\""))
         try respond("http.file.outside_root")
         #expect(await failure { try await link.call(FetchFile(path: "/etc/passwd")) }?.code == .pathOutsideRoot)
         try respond("http.unauthorized")

@@ -81,7 +81,7 @@ extension AppModel {
         var changed = false
         for entry in outbox.entries where entry.computer == store.id && (entry.state == .queuedOnBridge || entry.state == .unconfirmed) {
             let next: OutboxEntry.State?
-            if let feed = store.feeds[entry.session], feed.load == .live, feed.state.head.history != .loading {
+            if let feed = store.feeds[entry.session], feed.isCurrent, feed.state.head.history != .loading {
                 next = Outbox.afterSessionState(entry, started: SentMessages.ids(feed.state.turns, feed.state.items),
                                                 queued: Set(feed.state.head.queue.compactMap(\.clientMessageID)))
             } else if entry.state == .queuedOnBridge, let row = store.session(entry.session), row.queued == 0 {
@@ -104,7 +104,7 @@ extension AppModel {
     /// Opens a session whose thread is not in use, only to learn what became of its unconfirmed messages.
     private func askWhatBecame(of session: SessionID, on store: ComputerStore) async {
         let ref = SessionRef(computer: store.id, session: session), link = store.linkNumber
-        func isInUse() -> Bool { (store.feeds[session]?.lifeWork.shown ?? 0) > 0 } // such a feed opens by itself, and settles then
+        func isInUse() -> Bool { store.feeds[session]?.isInUse ?? false } // such a feed opens by itself, and settles then
         guard !isInUse(), drainWork.asking.insert(ref).inserted else { return }
         defer { drainWork.asking.remove(ref) }
         for _ in 0..<5 {
@@ -191,8 +191,10 @@ extension AppModel {
             }
             let upload = try await store.call(UploadFile(id: UploadID(file.id), name: file.name, mimeType: file.mimeType, data: data))
             edit(entry.id) { entry in
-                if let index = entry.attachments.firstIndex(where: { $0.id == file.id }) { entry.attachments[index].upload = upload }
+                if let index = entry.attachments.firstIndex(where: { $0.id == file.id }) { entry.attachments[index].upload = upload.id }
             }
+            // The message names this path: its picture is on the phone already.
+            if let path = upload.path { await store.keepOwn(data, at: path) }
         }
         return outbox.entries.first { $0.id == entry.id }
     }

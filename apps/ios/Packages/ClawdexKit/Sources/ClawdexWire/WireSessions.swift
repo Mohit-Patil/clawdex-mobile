@@ -21,7 +21,8 @@ extension WireCodec {
             origin: json.word("origin") ?? .bridge, lock: json.word("lock") ?? .none, elsewhereAt: json.date("elsewhereAt", context))
     }
 
-    /// What only an open session has: options, commands, queue, abilities, usage, the state of its history.
+    /// What only an open session has: options, commands, queue, abilities, usage, the state of its history. A list that is
+    /// not there did not change (`SessionHead.omits`).
     static func head(_ json: [String: Any], context: WireContext) -> SessionHead {
         let can = json.object("can") ?? [:], queue = json.object("queue") ?? [:], history = json.object("history") ?? [:]
         let hold = queue.object("held").map { held in
@@ -41,13 +42,16 @@ extension WireCodec {
         case "loading": .loading
         default: .unavailable(message: history.text("message") ?? "")
         }
+        var omits: SessionHead.Lists = []
+        if json["options"] == nil { omits.insert(.options) }
+        if json["commands"] == nil { omits.insert(.commands) }
         return SessionHead(
             options: options(json), commands: commands(json),
             can: SessionAbilities(send: can.flag("send"), steer: can.flag("steer"), stop: can.flag("stop"), queue: can.flag("queue"),
                                   fork: can.flag("fork"), rename: can.flag("rename"), delete: can.flag("delete"), images: can.flag("images"),
                                   release: can.flag("release"), setOptions: can.flag("setOptions")),
             usage: json.object("usage").map { ContextUsage(used: $0.int("used") ?? 0, size: $0.int("size") ?? 0) },
-            queue: queue.objects("items").compactMap { queueItem($0, context: context) }, queueHold: hold, history: state)
+            queue: queue.objects("items").compactMap { queueItem($0, context: context) }, queueHold: hold, history: state, omits: omits)
     }
 
     static func turn(_ json: [String: Any], context: WireContext) -> Turn? {

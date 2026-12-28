@@ -60,7 +60,7 @@ import Testing
 
     @Test func uploadsComeFirstAndOnce() async throws {
         let bench = Bench(), link = online(bench)
-        link.on(UploadFile.self) { UploadID("up-\($0.id)") }
+        link.on(UploadFile.self) { UploadedFile(id: UploadID("up-\($0.id)"), path: "/up/\($0.id).png") }
         link.fail("SendMessage", with: BridgeError(.sessionActiveElsewhere))
         for id in ["a1", "a2"] { try await bench.files.write(Data("abc".utf8), to: Storage.outboxFile(id)) }
         var entry = bench.entry("m1")
@@ -69,6 +69,8 @@ import Testing
         await settle()
         #expect(link.received == ["UploadFile", "UploadFile", "SendMessage"])
         #expect(sent(link)[0].message.attachments.map(\.upload) == ["up-a1", "up-a2", nil])
+        // The thread shows what this phone sent, and does not read it back.
+        #expect(await bench.store.file("/up/a1.png", maxPixel: 1200) == Data("abc".utf8) && !link.received.contains("FetchFile"))
         // The bridge has lost the files: Retry uploads them again.
         link.fail("SendMessage", with: BridgeError(.uploadNotFound))
         bench.model.outbox.retry("m1", force: true)

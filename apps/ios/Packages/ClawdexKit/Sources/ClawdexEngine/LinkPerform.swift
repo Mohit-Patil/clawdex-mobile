@@ -13,6 +13,8 @@ struct LinkWork {
     var indexTimer: Task<Void, Never>?
     /// The last write or removal of this computer's saved files; the next one waits for it, so they keep their order.
     var filing: Task<Void, Never>?
+    /// When the status and the folders were last read.
+    var listsReadAt: Date?
     /// The computer was removed: nothing of it is saved any more.
     var isRemoved = false
     /// Sessions that no longer exist on the computer, deleted here or elsewhere (`AppModel.forgetMessages`). Set by `AppModel.makeStore`.
@@ -30,7 +32,7 @@ extension ComputerStore {
     /// send `.opened`; send `SetPresence(active: true)`; tell every feed that the requests changed
     /// (`SessionFeed.requestsChanged`) and to open again (`SessionFeed.reopen`, dropping its cursors when the hello
     /// is a new bridge instance); call `onHello`; then, without holding anything up, `LoadBridgeStatus` and
-    /// `ListProjects`.
+    /// `ListProjects`, unless this bridge answered them in the last `listsAreFresh` seconds.
     /// `.close`: close the live link; its waiting calls fail with `.offline`. `.schedule(after)`: send `.retryDue` after
     /// that many seconds. `.cancelSchedule`: drop that timer. Afterwards `link` follows `machine.state` through
     /// `trouble`, and `onChange()` is called when what is shown changed. A link that was online and is not any more tells
@@ -87,7 +89,8 @@ extension ComputerStore {
             for feed in feeds.values where feed.summary.cwd == changes.cwd { feed.rederive() }
             return
         case .bridge(let status):
-            return self.status = status
+            self.status = status
+            return saveIndexSoon()
         case .closed(let failure):
             return handle(.lost(failure))
         }
@@ -121,6 +124,7 @@ extension ComputerStore {
         for feed in feeds.values { feed.load = .gone } // a feed that is gone saves nothing
         removeFiles()
         await linkWork.filing?.value
+        await env?.kept.clear(id)
     }
 
     // MARK: - The link
@@ -189,7 +193,7 @@ extension ComputerStore {
                 self.apply(event)
             }
         }
-        Task { _ = try? await link.call(SetPresence(active: true)) }
+        Task { [presence] in _ = try? await link.call(presence) }
         for feed in feeds.values {
             feed.requestsChanged()
             Task { await feed.reopen(dropCursors: hello.isNewInstance) }
@@ -198,15 +202,25 @@ extension ComputerStore {
         linkWork.isGreeting = false
         linkWork.wasAway = false
         onChange()
+        let now = env?.now() ?? Date()
+        if !hello.isNewInstance, let read = linkWork.listsReadAt, now.timeIntervalSince(read) < ComputerStore.listsAreFresh { return }
         Task { [weak self] in
-            let status = try? await link.call(LoadBridgeStatus())
-            if let self, let status, self.linkWork.attempt == mine { self.status = status }
+            guard let status = try? await link.call(LoadBridgeStatus()), let self, self.linkWork.attempt == mine else { return }
+            self.status = status
+            self.saveIndexSoon()
         }
         Task { [weak self] in
-            let projects = try? await link.call(ListProjects())
-            if let self, let projects, self.linkWork.attempt == mine { self.projects = projects }
+            guard let projects = try? await link.call(ListProjects()), let self, self.linkWork.attempt == mine else { return }
+            self.projects = projects
+            self.linkWork.listsReadAt = now
+            self.saveIndexSoon()
         }
     }
+
+    /// A phone that is taken out of the pocket again and again does not read them each time.
+    private static let listsAreFresh = 600.0
+    /// Says that somebody looks at the app, and in Low Data Mode that text may come less often.
+    var presence: SetPresence { SetPresence(active: true, savesData: savesData ? true : nil) }
 
     private func apply(_ hello: Hello) {
         if let known = computer.bridgeID, known != hello.bridge.bridgeID { dropCaches() }
@@ -234,6 +248,8 @@ extension ComputerStore {
         git = [:]
         previews = []
         controlsCache = [:]
+        linkWork.listsReadAt = nil
+        if let kept = env?.kept { Task { [id] in await kept.clear(id) } }
         for feed in feeds.values { feed.load = .gone }
         feeds = [:]
         removeFiles()
@@ -299,7 +315,7 @@ extension ComputerStore {
         guard linkWork.indexIsDirty, !linkWork.isRemoved, let bridge, let savedAt else { return }
         linkWork.indexIsDirty = false
         let snapshot = IndexSnapshot(bridgeID: bridge.bridgeID, cursor: indexCursor, savedAt: savedAt, bridge: bridge, agents: agents,
-                                     sessions: Array(sessions.prefix(ComputerStore.savedRows)))
+                                     sessions: Array(sessions.prefix(ComputerStore.savedRows)), projects: projects, status: status)
         guard let data = try? Storage.encoder().encode(Stored(snapshot)) else { return }
         let file = Storage.index(id)
         afterFiling { try? await $0.write(data, to: file) }

@@ -134,6 +134,8 @@ private struct Player {
         var sent = try json(Data(try #require(sent).utf8))
         let id = try #require(sent["id"] as? Int)
         sent["id"] = frame["id"]
+        // The recorded client is one that takes every frame plain and whole.
+        if var params = sent["params"] as? JSON, params.removeValue(forKey: "accepts") != nil { sent["params"] = params }
         #expect(sent as NSDictionary == frame as NSDictionary, "\(name)")
         return id
     }
@@ -143,9 +145,9 @@ private struct Player {
         let headers = try #require(request["headers"] as? [String: String]), body = try #require(response["body"] as? JSON)
         let status = try #require(response["status"] as? Int), data = try JSONSerialization.data(withJSONObject: body)
         http.answer.withLock { $0 = WireResponse(status: status, body: data) }
-        let id = try await link.call(UploadFile(id: UploadID(headers["X-Upload-Id"] ?? ""), name: headers["X-File-Name"] ?? "", mimeType: headers["Content-Type"] ?? "",
+        let file = try await link.call(UploadFile(id: UploadID(headers["X-Upload-Id"] ?? ""), name: headers["X-File-Name"] ?? "", mimeType: headers["Content-Type"] ?? "",
                                                 data: Data(count: request["bodyBytes"] as? Int ?? 0)))
-        #expect(id.rawValue == body["uploadId"] as? String)
+        #expect(file.id.rawValue == body["uploadId"] as? String && file.path == body["path"] as? String)
         let sent = try #require(http.last.withLock { $0 })
         #expect(sent.method == request["method"] as? String && sent.url.path == request["path"] as? String && sent.body?.count == request["bodyBytes"] as? Int)
     }

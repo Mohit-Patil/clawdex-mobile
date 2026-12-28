@@ -95,7 +95,7 @@ private final class Owner: DeviceAuth {
         feed.state.turns = [Turn(id: "t1", state: .failed, clientMessageID: "m1"), Turn(id: "t2", state: .failed)]
         feed.state.items = [Item(id: "u1", turnID: "t1", text: "Fix", isTruncated: true, content: .user(UserMessage(clientMessageID: "m1", attachments: [mention, image])))]
         link.on(LoadBody.self) { _ in BodyChunk(text: "Fix it all", totalBytes: 10) }
-        link.on(FetchFile.self) { _ in Data([1]) }
+        link.on(FetchFile.self) { _ in FetchedFile(data: Data([1])) }
         #expect(await feed.tryAgain("t1") == nil)
         let entry = try #require(bench.model.outbox.entries.first)
         #expect(entry.text == "Fix it all" && entry.id != "m1" && entry.attachments.map(\.kind) == [.mention, .image])

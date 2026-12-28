@@ -8,12 +8,12 @@ extension WireCodec {
     /// lower than the one held is left out, every other row is recorded.
     static func reply<C: BridgeCall>(to call: C, result: Any?, context: WireContext, revisions: inout WireRevisions) throws -> C.Reply {
         if C.Reply.self == NoReply.self, let done = NoReply() as? C.Reply {
-            if let leave = call as? LeaveSession { revisions.sessions[leave.session] = nil }
+            if let leave = call as? LeaveSession { revisions.forget(leave.session) }
             return done
         }
         let value: Any?
         if let body = result as? Data {
-            if call is UploadFile { value = uploadID(body) } else { value = body }
+            value = call is UploadFile ? uploaded(body) : nil
         } else {
             value = answer(to: call, result as? [String: Any] ?? [:], context: context, revisions: &revisions)
         }
@@ -74,8 +74,14 @@ extension WireCodec {
 
     private static let unreadable = BridgeError(.other, message: "The bridge's answer could not be read.")
 
-    private static func uploadID(_ body: Data) -> UploadID? {
-        (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?.id("uploadId")
+    private static func uploaded(_ body: Data) -> UploadedFile? {
+        let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        return json?.id("uploadId").map { UploadedFile(id: $0, path: json?.text("path")) }
+    }
+
+    /// The answer to `FetchFile`. 304: the copy with the tag that was sent is still the file.
+    static func file(_ answer: WireResponse) -> FetchedFile {
+        FetchedFile(data: answer.status == 304 ? nil : answer.body, tag: answer.headers["etag"])
     }
 
     private static func requests(_ json: [String: Any], context: WireContext) -> [Request] {
@@ -145,6 +151,7 @@ extension WireCodec {
     private static func opening(_ json: [String: Any], context: WireContext, revisions: inout WireRevisions) -> FeedOpening? {
         guard let session = json.object("session"), let summary = summary(session, context: context), let rev = json.int("rev") else { return nil }
         revisions.sessions[summary.id] = rev
+        revisions.keep(session, of: summary.id)
         return FeedOpening(cursor: cursor(rev, context: context), replaces: json.text("mode") != "delta", summary: summary,
                            head: head(session, context: context), turns: json.objects("turns").compactMap { turn($0, context: context) },
                            items: json.objects("items").compactMap { item($0, context: context) }, requests: requests(json, context: context),

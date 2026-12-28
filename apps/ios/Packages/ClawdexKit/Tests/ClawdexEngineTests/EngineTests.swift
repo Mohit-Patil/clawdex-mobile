@@ -625,7 +625,8 @@ struct FeedStateTests {
         let saved = FeedSnapshot.trimmed(state)
         #expect(saved.items.count == FeedSnapshot.maxItems && saved.items.first?.id == "i50")
         #expect(saved.turns.map(\.id) == ["new"])
-        #expect(saved.cursor == nil && saved.earlier == nil) // the next open replaces the state instead of patching a part of it
+        // The next open goes on from the place, and says where the part begins.
+        #expect(saved.cursor == state.cursor && saved.cut == "i50" && saved.earlier == nil)
         var short = state
         short.items = Array(state.items.prefix(3))
         #expect(FeedSnapshot.trimmed(short) == short)

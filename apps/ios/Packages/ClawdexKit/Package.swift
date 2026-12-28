@@ -7,8 +7,9 @@ import PackageDescription
 // Import rules (enforced by the dependency lists below; do not widen them):
 //   ClawdexDomain  imports nothing of ours.           The app's own model, the link protocol, platform protocols, design tokens.
 //   ClawdexText    imports swift-markdown only.       Markdown blocks, streaming Markdown, lexer, diffs, ANSI, command labels.
-//   ClawdexWire    imports ClawdexDomain.             The ONLY module that knows a wire name. Codec, socket, pairing payload, legacy update.
+//   ClawdexWire    imports ClawdexDomain, CZlib.      The ONLY module that knows a wire name. Codec, socket, pairing payload, legacy update.
 //   ClawdexEngine  imports ClawdexDomain, ClawdexText. State machines, reducers, stores, persistence, import. Never imports ClawdexWire.
+//   CZlib          is the system's zlib, for frames that the bridge packed.
 //   ClawdexDemo    imports ClawdexDomain, ClawdexText, ClawdexEngine. Scenes for screenshots and UI work; the scripted link for samples and tests.
 //   ClawdexKit     re-exports all five and holds the one type that needs both Wire and Demo (LiveLinks). The app imports only this.
 let package = Package(
@@ -19,7 +20,8 @@ let package = Package(
     targets: [
         .target(name: "ClawdexDomain"),
         .target(name: "ClawdexText", dependencies: [.product(name: "Markdown", package: "swift-markdown")]),
-        .target(name: "ClawdexWire", dependencies: ["ClawdexDomain"]),
+        .systemLibrary(name: "CZlib"),
+        .target(name: "ClawdexWire", dependencies: ["ClawdexDomain", "CZlib"]),
         .target(name: "ClawdexEngine", dependencies: ["ClawdexDomain", "ClawdexText"]),
         .target(name: "ClawdexDemo", dependencies: ["ClawdexDomain", "ClawdexText", "ClawdexEngine"]),
         .target(name: "ClawdexKit", dependencies: ["ClawdexDomain", "ClawdexText", "ClawdexWire", "ClawdexEngine", "ClawdexDemo"]),
@@ -35,7 +37,7 @@ let package = Package(
     swiftLanguageModes: [.v6]
 )
 
-for target in package.targets {
+for target in package.targets where target.type != .system {
     target.swiftSettings = [
         // Same set as SWIFT_APPROACHABLE_CONCURRENCY and MEMBER_IMPORT_VISIBILITY in the app target.
         .enableUpcomingFeature("NonisolatedNonsendingByDefault"),

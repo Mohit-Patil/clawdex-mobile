@@ -351,6 +351,9 @@ public struct FeedState: Sendable, Codable, Equatable {
     public var earlier: String?
     /// The position of this state on the bridge, sent back in the next `OpenSession`.
     public var cursor: Cursor?
+    /// Set in a saved copy that lost its older items to the size of a file: the oldest one that is left. The next answer that
+    /// holds only changes says how to get the others again (`OpenSession.oldest`).
+    public var cut: ItemID?
     /// Items whose text or output the phone holds only in part. Opening one reads it with `LoadBody`.
     public var incomplete: Set<ItemID> = []
 
@@ -368,19 +371,24 @@ public struct FeedState: Sendable, Codable, Equatable {
     /// - a whole answer (`replaces`) whose history is `.ready` replaces turns, items, `earlier` and `incomplete`;
     /// - a whole answer whose history is still loading or unavailable changes nothing else: what the phone saved stays
     ///   on screen, `head.history` says why it may be old, and after a loading one a `.reset` follows;
-    /// - an answer that holds only changes stores its turns by id and its items by `store`; `earlier` is kept.
+    /// - an answer that holds only changes stores its turns by id and its items by `store`; `earlier` is kept, or taken from the
+    ///   answer when the phone's part was cut.
+    /// A list that the computer left out stays as the phone has it (`SessionHead.omits`).
     /// The session's open requests are not kept here: the store replaces its own with `opening.requests`.
     public mutating func apply(_ opening: FeedOpening) {
         summary = opening.summary
-        head = opening.head
+        head = opening.head.filled(from: head)
         cursor = opening.cursor
         if opening.replaces {
             guard opening.head.history == .ready else { return }
             turns = opening.turns
             items = opening.items
             earlier = opening.earlier
+            cut = nil
             incomplete = []
         } else {
+            if cut != nil { earlier = opening.earlier }
+            cut = nil
             for turn in opening.turns { upsert(turn, into: &turns) }
             for item in opening.items { store(item) }
         }
@@ -431,7 +439,7 @@ public struct FeedState: Sendable, Codable, Equatable {
         switch event {
         case .session(let newSummary, let newHead):
             summary = newSummary
-            head = newHead
+            head = newHead.filled(from: head)
             return .structure
         case .turn(let turn):
             upsert(turn, into: &turns)

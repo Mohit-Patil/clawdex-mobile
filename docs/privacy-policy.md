@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 27, 2026
+Last updated: December 28, 2026
 
 ## Overview
 
@@ -34,6 +34,8 @@ The app uses this information to:
 
 Clawdex Mobile does not define a separate cloud retention layer for your project data. Data is generally stored by services and infrastructure you control, including your local bridge, repository, logs, caches, and any model providers or integrations that you configure.
 
+The native iPhone app keeps copies on your phone, so that chats open at once and nothing is sent twice: recent chats, the lists of your sessions and folders, pictures, documents and diffs you looked at, photos you sent, pictures of the pages your agents made, and the chart libraries those pages use. Pictures, files and libraries take at most 100 MB; the oldest are removed first. These copies are not part of your phone's backup. Remove a computer in the app and its copies are deleted, or delete all of them under Settings > Storage. Drafts, messages that wait to be sent, saved prompts and settings are kept until you delete them, and are part of the backup.
+
 ## Pages and Images From Your Agents
 
 The native iPhone app shows the web pages, diagrams and images that your agents make. They come from your computer through your bridge. A page can run its own scripts. It is drawn in the chat as soon as you see it there, before you tap it.
@@ -46,7 +48,7 @@ Many pages use a public library, for example to draw a chart. The app lets a pag
 
 When a page uses one of them, that service receives your IP address, technical details about your device and browser, and the address of the file the page asks for. The page chooses that address. The app itself sends no chats or files to these services. Their own privacy policies apply.
 
-A page can read files that lie next to it on your computer, such as the data for a chart. The app blocks connections from pages to other addresses, and keeps no cookies or other website data. These limits lower the risk, but no such protection is complete.
+A page can read files that lie next to it on your computer, such as the data for a chart. The app blocks connections from pages to other addresses, and keeps no cookies and nothing that a page wants to store. Scripts from these services are kept on your phone and asked for again after 30 days. These limits lower the risk, but no such protection is complete.
 
 Diagrams are drawn on your phone. An image from the web is loaded only when you tap it, and a link in a page is opened only after you agree. The website then receives your IP address.
 

@@ -33,8 +33,16 @@ public enum Storage {
     public static func feed(_ ref: SessionRef) -> StoredFile {
         StoredFile(.cache, "feeds/\(safe(ref.computer.rawValue))/\(safe(ref.session.rawValue)).json")
     }
-    /// Image bytes by source. 100 MiB together, least recently used dropped.
-    public static func image(_ key: String) -> StoredFile { StoredFile(.cache, "images/\(safe(key))") }
+    /// A copy of `KeptFiles`: one line of JSON (`KeptFiles.Facts`), then the bytes. The name is a digest (FNV-1a, twice), because a
+    /// path can be longer than a file name may be; the line holds the key itself.
+    static func kept(_ key: String, of computer: ComputerID) -> StoredFile {
+        func digest(_ start: UInt64) -> String {
+            let hash = key.utf8.reduce(start) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+            return String(hash, radix: 16).leftPadded(to: 16)
+        }
+        return StoredFile(.cache, keptFolder(computer) + digest(0xcbf2_9ce4_8422_2325) + digest(0x9e37_79b9_7f4a_7c15))
+    }
+    static func keptFolder(_ computer: ComputerID? = nil) -> String { "kept/" + (computer.map { safe($0.rawValue) + "/" } ?? "") }
 
     /// A file name made from an id. Rule: letters, digits, `-` and `_` stay; everything else becomes `%XX` (UTF-8, upper case hex).
     public static func safe(_ id: String) -> String {
@@ -105,17 +113,23 @@ public struct FeedSnapshot: Sendable, Codable, Equatable {
         self.state = state
     }
 
-    /// The state cut to what is saved. Rule: the newest `maxItems` items and the turns they belong to; when items were
-    /// cut, `earlier` and `cursor` become nil, so the next open replaces the state instead of patching a part of it.
-    public static func trimmed(_ state: FeedState) -> FeedState {
-        guard state.items.count > maxItems else { return state }
-        var copy = state
-        copy.items = Array(state.items.suffix(maxItems))
+    /// The state cut to what is saved: the newest `maxItems` items.
+    public static func trimmed(_ state: FeedState) -> FeedState { state.newest(maxItems) }
+}
+
+extension FeedState {
+    /// The newest `count` items with their turns. Rule: the cursor stays, so the next open asks only for what changed, and `cut`
+    /// says where the part begins. Without an item there is no such place, and the cursor goes too.
+    func newest(_ count: Int) -> FeedState {
+        guard count < items.count else { return self }
+        var copy = self
+        copy.items = Array(items.suffix(count))
         let kept = Set(copy.items.compactMap(\.turnID))
-        copy.turns = state.turns.filter { kept.contains($0.id) }
+        copy.turns = turns.filter { kept.contains($0.id) }
         copy.earlier = nil
-        copy.cursor = nil
-        copy.incomplete = copy.incomplete.intersection(Set(copy.items.map(\.id)))
+        copy.cut = copy.items.first?.id
+        if copy.cut == nil { copy.cursor = nil }
+        copy.incomplete.formIntersection(copy.items.map(\.id))
         return copy
     }
 }
@@ -131,13 +145,18 @@ public struct IndexSnapshot: Sendable, Codable, Equatable {
     public var agents: [Agent]
     /// At most 500 rows, newest activity first.
     public var sessions: [SessionSummary]
-    public init(bridgeID: String, cursor: Cursor?, savedAt: Date, bridge: BridgeInfo, agents: [Agent], sessions: [SessionSummary]) {
+    public var projects: [Project]?
+    public var status: BridgeStatus?
+    public init(bridgeID: String, cursor: Cursor?, savedAt: Date, bridge: BridgeInfo, agents: [Agent], sessions: [SessionSummary],
+                projects: [Project]? = nil, status: BridgeStatus? = nil) {
         self.bridgeID = bridgeID
         self.cursor = cursor
         self.savedAt = savedAt
         self.bridge = bridge
         self.agents = agents
         self.sessions = sessions
+        self.projects = projects
+        self.status = status
     }
 }
 
@@ -169,6 +188,10 @@ public actor DiskFileStore: FileStore {
     public func remove(_ file: StoredFile) async throws {
         let target = url(file)
         if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+    }
+
+    public func touch(_ file: StoredFile) async throws {
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url(file).path)
     }
 
     public func list(_ area: StoredFile.Area, prefix: String) async throws -> [(path: String, bytes: Int, modified: Date)] {

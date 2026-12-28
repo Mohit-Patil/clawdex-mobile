@@ -8,6 +8,8 @@ public struct AppEnvironment: Sendable {
     public var links: any BridgeLinkFactory
     public var secrets: any SecretStore
     public var files: any FileStore
+    /// Copies of the computers' files, in `files`.
+    public let kept: KeptFiles
     public var legacy: (any LegacyDataSource)?
     public var push: (any PushService)?
     public var relay: (any PushRelay)?
@@ -51,6 +53,7 @@ public struct AppEnvironment: Sendable {
         self.links = links
         self.secrets = secrets
         self.files = files
+        kept = KeptFiles(files)
         self.legacy = legacy
         self.push = push
         self.relay = relay
@@ -78,14 +81,31 @@ public final class MemorySecretStore: SecretStore {
 
 /// Files in memory, for tests and the demo.
 public final class MemoryFileStore: FileStore {
-    private let values = Mutex<[StoredFile: Data]>([:])
+    private struct Files {
+        var data: [StoredFile: Data] = [:]
+        /// Seconds since 1970 that count the writes.
+        var dates: [StoredFile: Double] = [:]
+        var writes = 0.0
+        mutating func stamp(_ file: StoredFile) {
+            writes += 1
+            dates[file] = writes
+        }
+    }
+    private let values = Mutex(Files())
     public init() {}
-    public func read(_ file: StoredFile) async throws -> Data? { values.withLock { $0[file] } }
-    public func write(_ data: Data, to file: StoredFile) async throws { values.withLock { $0[file] = data } }
-    public func remove(_ file: StoredFile) async throws { values.withLock { $0[file] = nil } }
+    public func read(_ file: StoredFile) async throws -> Data? { values.withLock { $0.data[file] } }
+    public func write(_ data: Data, to file: StoredFile) async throws {
+        values.withLock {
+            $0.data[file] = data
+            $0.stamp(file)
+        }
+    }
+    public func remove(_ file: StoredFile) async throws { values.withLock { $0.data[file] = nil } }
+    public func touch(_ file: StoredFile) async throws { values.withLock { $0.stamp(file) } }
     public func list(_ area: StoredFile.Area, prefix: String) async throws -> [(path: String, bytes: Int, modified: Date)] {
         values.withLock { all in
-            all.filter { $0.key.area == area && $0.key.path.hasPrefix(prefix) }.map { ($0.key.path, $0.value.count, Date(timeIntervalSince1970: 0)) }
+            all.data.filter { $0.key.area == area && $0.key.path.hasPrefix(prefix) }
+                .map { ($0.key.path, $0.value.count, Date(timeIntervalSince1970: all.dates[$0.key] ?? 0)) }
         }
     }
 }

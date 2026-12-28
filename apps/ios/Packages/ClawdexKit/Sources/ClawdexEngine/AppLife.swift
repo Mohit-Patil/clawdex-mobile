@@ -89,7 +89,7 @@ extension AppModel {
     private func prove(_ store: ComputerStore) async -> Bool {
         let link = store.linkNumber
         let answered = await within(Backoff.returnAnswerSeconds) {
-            do { _ = try await store.call(SetPresence(active: true)) } catch let error as BridgeError {
+            do { _ = try await store.call(store.presence) } catch let error as BridgeError {
                 return ![.offline, .timeout].contains(error.code)
             } catch { return false }
             return true

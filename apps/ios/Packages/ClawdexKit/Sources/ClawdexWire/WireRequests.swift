@@ -8,6 +8,8 @@ extension WireCodec {
         var params: [String: Any] = [
             "protocol": ["min": WireLimits.protocolRange.lowerBound, "max": WireLimits.protocolRange.upperBound],
             "client": ["name": client.name, "version": client.version, "platform": "ios", "deviceId": client.deviceID],
+            // Packed frames (`Unpacker`), and of a session's detail only what changed (`WireRevisions.details`).
+            "accepts": ["deflate", "patch"],
         ]
         if let instance = resume?.fields[CursorField.instance] {
             var place: [String: Any] = ["instanceId": instance]
@@ -28,7 +30,11 @@ extension WireCodec {
             return .http(try http("POST", WireURL.uploadPath, context: context, headers: [
                 "Content-Type": upload.mimeType.isEmpty ? "application/octet-stream" : upload.mimeType, "X-Upload-Id": upload.id.rawValue, "X-File-Name": name,
             ], body: upload.data))
-        case let file as FetchFile: return .http(try http("GET", WireURL.filePath, query: ["path": file.path], context: context))
+        case let file as FetchFile:
+            var query = ["path": file.path], headers: [String: String] = [:]
+            query["maxPixel"] = file.maxPixel.map(String.init)
+            headers["If-None-Match"] = file.tag
+            return .http(try http("GET", WireURL.filePath, query: query, context: context, headers: headers))
         default:
             let (method, params) = try frame(call, context: context)
             return .frame(method: method, params: data(params))
@@ -40,7 +46,9 @@ extension WireCodec {
         case let call as OpenSession:
             var params: [String: Any] = ["sessionId": call.session.rawValue, "limit": 60]
             if let have = call.have?.fields, have[CursorField.instance] == context.instanceID, let rev = have[CursorField.rev].flatMap({ Int($0) }) {
-                params["have"] = ["rev": rev]
+                var place: [String: Any] = ["rev": rev]
+                place["firstItemId"] = call.oldest?.rawValue
+                params["have"] = place
             }
             return ("session.open", params)
         case let call as LeaveSession: return ("session.leave", ["sessionId": call.session.rawValue])
@@ -103,7 +111,10 @@ extension WireCodec {
             case .diff(let path): (params["part"], params["path"]) = ("diff", path)
             }
             return ("item.read", params)
-        case let call as SetPresence: return ("client.setState", ["foreground": call.active])
+        case let call as SetPresence:
+            var params: [String: Any] = ["foreground": call.active]
+            params["calm"] = call.savesData
+            return ("client.setState", params)
         case let call as ChangeAgent:
             let agent = call.agent.rawValue
             return switch call.action {

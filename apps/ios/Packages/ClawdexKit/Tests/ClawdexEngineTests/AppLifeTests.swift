@@ -34,7 +34,7 @@ import Testing
         #expect(try await phone.files.stored(Storage.drafts) == ["new": "half a sentence"])
         #expect(try await phone.files.read(Storage.index("c1")) != nil && store.machine.state == .idle)
         // The network coming back while the app is away connects nothing.
-        phone.model.phoneChanged(true)
+        phone.model.phoneChanged(PhoneNetwork(isUp: true))
         #expect(store.machine.state == .idle)
     }
 
@@ -79,7 +79,7 @@ import Testing
         model.pins.toggle(ref)
         try await phone.files.write(Data([1]), to: Storage.outboxFile("a1"))
         link.fail("SendMessage", with: BridgeError(.sessionActiveElsewhere))
-        link.on(UploadFile.self) { _ in "u1" }
+        link.on(UploadFile.self) { _ in UploadedFile(id: "u1") }
         model.outbox.add(OutboxEntry(id: "m1", computer: "c1", session: "codex:s1", text: "hi", attachments: [OutboxAttachment(id: "a1", kind: .file, name: "a.txt", bytes: 1)], createdAt: phone.clock.now))
         #expect(await until { model.draining.isEmpty })
         await store.saveNow()

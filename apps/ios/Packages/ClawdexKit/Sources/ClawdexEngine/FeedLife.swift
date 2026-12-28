@@ -9,6 +9,9 @@ struct FeedLifeWork {
     var isOpening = false
     /// The computer answered the open on this link, so its events follow the state. False again when the link is gone.
     var isSubscribed = false
+    /// When the live text was given up because nobody looks at the thread any more. Nil: it was not, or it is back.
+    var leftAt: Date?
+    var leaveTimer: Task<Void, Never>?
     /// The computer answered on this link, also with a refusal: nothing is asked again by itself.
     var isAnswered = false
     /// The open answered "not found" before the agent's list was read.
@@ -40,6 +43,8 @@ extension SessionFeed {
     /// nothing is saved and else in `.saved`.
     public func appear() async {
         isOnScreen = true
+        lifeWork.leaveTimer?.cancel()
+        lifeWork.leaveTimer = nil
         guard !rowsAreScripted, let computer else { return }
         lifeWork.shown = 1 + (computer.feeds.values.map(\.lifeWork.shown).max() ?? 0)
         if !lifeWork.isSubscribed {
@@ -73,7 +78,7 @@ extension SessionFeed {
     /// A run that ends while the thread is on screen is reported (`runEnded`) and seen (`markSeen()`).
     package func apply(_ events: [FeedEvent]) {
         if lifeWork.isOpening { return lifeWork.early += events }
-        guard lifeWork.isSubscribed || load == .live else { return }
+        guard lifeWork.isSubscribed || (load == .live && lifeWork.leftAt == nil) else { return }
         let wasUnread = summary.unread
         var derives = false, changed = false, ended: TurnState?, reopens: Bool?
         for event in events {
@@ -106,6 +111,7 @@ extension SessionFeed {
                 state.items = []
                 state.earlier = nil
                 state.cursor = nil
+                state.cut = nil
                 state.incomplete = []
                 live = [:]
             }
@@ -126,22 +132,23 @@ extension SessionFeed {
         lifeWork.isAnswered = false
         lifeWork.early = []
         switch load {
-        case .live where !isOnlyHere: load = .saved(at: now)
+        case .live where !isOnlyHere: load = .saved(at: lifeWork.leftAt ?? now)
         case .saved(let at, _?): load = .saved(at: at)
         case .loading: load = .failed(offlineCopy)
         default: break
         }
     }
 
-    /// Opens the session again when its thread is on screen or it is kept subscribed (the store calls this): after a
-    /// handshake, without the session's cursors when `dropCursors` (the bridge restarted), and after an agent's list
+    /// Opens the session again when somebody looks at it (the store calls this); every other one opens when its thread
+    /// shows. After a handshake, without the session's cursors when `dropCursors` (the bridge restarted), and after an agent's list
     /// was read when an earlier open answered "not found".
     package func reopen(dropCursors: Bool = false) async {
         if dropCursors {
             state.cursor = nil
             state.earlier = nil
+            state.cut = nil
         }
-        guard !rowsAreScripted, lifeWork.shown > 0, load != .gone, !isOnlyHere, let computer else { return }
+        guard !rowsAreScripted, isOnScreen || isReviewed(), load != .gone, !isOnlyHere, let computer else { return }
         if !dropCursors {
             guard !lifeWork.isOpening, !lifeWork.isSubscribed else { return }
             guard !lifeWork.isAnswered || (lifeWork.waitsForList && IndexRules.isGone(summary, agents: computer.agents)) else { return }
@@ -150,11 +157,12 @@ extension SessionFeed {
         await open()
     }
 
-    /// The thread left the screen (`isOnScreen` turns false). The subscription is kept for the three most recent
-    /// sessions.
+    /// The thread left the screen (`isOnScreen` turns false). After `leavesAfter` seconds the computer stops sending its text;
+    /// its row in the list still says how it stands. The three most recent sessions stay in memory.
     public func disappear() async {
         isOnScreen = false
         guard !rowsAreScripted, let computer else { return }
+        leaveSoon()
         let recent = computer.feeds.values.filter { $0.lifeWork.shown > 0 }.sorted { $0.lifeWork.shown > $1.lifeWork.shown }
         for feed in recent.dropFirst(SessionFeed.keptFeeds) where !feed.isOnScreen { await feed.drop() }
     }
@@ -169,8 +177,10 @@ extension SessionFeed {
 
     // MARK: - Opening
 
-    /// How many of the threads shown last stay subscribed.
+    /// How many of the threads shown last stay in memory.
     private static let keptFeeds = 3
+    /// So a look at the list and back costs nothing.
+    package static let leavesAfter = 10.0
     private var now: Date { computer?.env?.now() ?? Date() }
     private var isOnlyHere: Bool { computer?.pending.contains { $0.id == ref.session } ?? false }
     private var holdsContent: Bool { !state.items.isEmpty || !state.turns.isEmpty || state.cursor != nil }
@@ -190,7 +200,11 @@ extension SessionFeed {
         lifeWork.waitsForList = false
         let attempt = lifeWork.attempt
         do {
-            let opening = try await computer.call(OpenSession(session: ref.session, have: state.cursor))
+            var opening = try await computer.call(OpenSession(session: ref.session, have: state.cursor, oldest: state.cut))
+            if state.cut != nil, !opening.replaces, opening.earlier == nil {
+                // The computer no longer knows the place where the saved part begins.
+                opening = try await computer.call(OpenSession(session: ref.session))
+            }
             guard attempt == lifeWork.attempt else { return }
             opened(opening, on: computer)
         } catch {
@@ -202,6 +216,7 @@ extension SessionFeed {
     private func opened(_ opening: FeedOpening, on computer: ComputerStore) {
         let early = endOpening()
         lifeWork.isSubscribed = true
+        lifeWork.leftAt = nil
         lifeWork.isDirty = true
         state.apply(opening)
         live = [:]
@@ -237,8 +252,35 @@ extension SessionFeed {
             }
             // A link that is gone is not this session's problem: the connection's own banner says so.
             let problem = error.code == .offline ? nil : copy
-            if case .saved(let at, _) = load { load = .saved(at: at, problem: problem) } else { load = .saved(at: now, problem: problem) }
+            if case .saved(let at, _) = load { load = .saved(at: at, problem: problem) } else { load = .saved(at: lifeWork.leftAt ?? now, problem: problem) }
         }
+    }
+
+    /// In step with the computer. A thread that nobody looks at keeps `.live` for its rows and is not.
+    var isCurrent: Bool { load == .live && lifeWork.leftAt == nil }
+    /// Its thread opens it, or did.
+    var isInUse: Bool { isOnScreen || lifeWork.isSubscribed || lifeWork.isOpening }
+
+    private func leaveSoon() {
+        guard lifeWork.leaveTimer == nil, let env = computer?.env else { return }
+        lifeWork.leaveTimer = Task { [weak self] in
+            // Changes follows the folder of its session, so the session under it stays live; nobody tells when it closes.
+            repeat { await env.sleep(SessionFeed.leavesAfter) } while !Task.isCancelled && self?.staysLive == true
+            guard let self, !Task.isCancelled else { return }
+            self.lifeWork.leaveTimer = nil
+            await self.leave()
+        }
+    }
+
+    private var staysLive: Bool { isReviewed() || lifeWork.isOpening }
+
+    /// The computer stops sending the session's text. The phone keeps its rows and its place, so coming back brings only what changed.
+    private func leave() async {
+        guard lifeWork.isSubscribed else { return }
+        lifeWork.isSubscribed = false
+        lifeWork.isAnswered = false
+        lifeWork.leftAt = now
+        _ = try? await computer?.call(LeaveSession(session: ref.session))
     }
 
     private func endOpening() -> [FeedEvent] {
@@ -345,6 +387,7 @@ extension SessionFeed {
         if saved.data.instanceID != computer.bridge?.instanceID {
             state.cursor = nil
             state.earlier = nil
+            state.cut = nil
         }
         load = .saved(at: saved.data.savedAt)
         rederive()
@@ -387,26 +430,14 @@ extension SessionFeed {
             if case .tool(let tool) = item.content { bytes += tool.outputTail.utf8.count + (tool.input?.utf8.count ?? 0) }
             return bytes <= maxFileBytes
         }.count
-        snapshot.state = newest(fitting, of: snapshot.state)
+        snapshot.state = snapshot.state.newest(fitting)
         while !snapshot.state.items.isEmpty || !snapshot.state.turns.isEmpty {
             guard let data = try? Storage.encoder().encode(Stored(snapshot)) else { return nil }
             if data.count <= maxFileBytes { return data }
-            snapshot.state = newest(snapshot.state.items.count / 2, of: snapshot.state)
+            guard !snapshot.state.items.isEmpty else { return nil }
+            snapshot.state = snapshot.state.newest(snapshot.state.items.count / 2)
         }
         return nil
-    }
-
-    /// Cut like `FeedSnapshot.trimmed`: without a cursor, so the next open replaces the part.
-    private static func newest(_ count: Int, of state: FeedState) -> FeedState {
-        guard count < state.items.count else { return state }
-        var copy = state
-        copy.items = Array(state.items.suffix(count))
-        let kept = Set(copy.items.compactMap(\.turnID))
-        copy.turns = state.turns.filter { kept.contains($0.id) }
-        copy.earlier = nil
-        copy.cursor = nil
-        copy.incomplete.formIntersection(copy.items.map(\.id))
-        return copy
     }
 
     /// Unsubscribes, writes what is held and lets go of it. The next `appear()` reads it back.
@@ -414,6 +445,7 @@ extension SessionFeed {
         let wasSubscribed = lifeWork.isSubscribed || lifeWork.isOpening
         let write = lifeWork.isDirty ? snapshotWrite() : nil
         lifeWork.saveTimer?.cancel()
+        lifeWork.leaveTimer?.cancel()
         let last = Task { () -> Void in await write?() }
         let attempt = lifeWork.attempt + 1, hasFile = lifeWork.hasFile
         lifeWork = FeedLifeWork()

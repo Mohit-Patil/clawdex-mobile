@@ -35,6 +35,7 @@ struct WireRequestTests {
             Row("bridge.status", LoadBridgeStatus()),
             Row("bridge.update", ChangeBridge(action: .update)),
             Row("client.setState", SetPresence(active: true)),
+            Row("client.setState.calm", SetPresence(active: true, savesData: true)),
             Row("fs.list", ListFolder(path: "/home/dev")),
             Row("fs.search", SearchFiles(cwd: cwd, query: "upl", limit: 20)),
             Row("git.branches", ListBranches(cwd: cwd)),
@@ -82,6 +83,7 @@ struct WireRequestTests {
             // The example asks for few items to stay short.
             Row("session.open", OpenSession(session: codex), differs: ["limit"]),
             Row("session.open.delta", OpenSession(session: codex, have: Cursor([CursorField.instance: context.instanceID, CursorField.rev: "2207"]))),
+            Row("session.open.short", OpenSession(session: codex, have: Cursor([CursorField.instance: context.instanceID, CursorField.rev: "2207"]), oldest: "msg_0b7d1e")),
             Row("session.open.unavailable", OpenSession(session: "codex:0199a301-22aa-7c10-8e44-5b0c1d2e3f40")),
             Row("session.release", ReleaseSession(session: codex)),
             Row("session.rename", ChangeSession(session: codex, change: .rename("Upload test fix"))),
@@ -125,13 +127,14 @@ struct WireRequestTests {
 
     @Test func helloParamsEqualTheFrames() throws {
         let client = WireClient(version: "6.0.0", deviceID: "d_3f9a52c17e04")
-        func check(_ name: String, _ resume: Cursor?, without: Set<String> = []) throws {
+        /// `accepts` is only in the example of a client that says it.
+        func check(_ name: String, _ resume: Cursor?, without: Set<String> = [], more: Set<String> = ["accepts"]) throws {
             let sent = try Fixtures.json(String(decoding: WireCodec.helloParams(client: client, resume: resume), as: UTF8.self))
-            #expect(try text(sent) == text(try Fixtures.params(name), without: without), "\(name)")
+            #expect(try text(sent, without: more) == text(try Fixtures.params(name), without: without), "\(name)")
         }
         try check("hello.request", nil)
         try check("hello.starting.request", nil, without: ["resume"])
-        try check("hello.resume.request", Cursor([CursorField.instance: "in_01KDA7M2Q4", CursorField.rev: "1841"]))
+        try check("hello.resume.request", Cursor([CursorField.instance: "in_01KDA7M2Q4", CursorField.rev: "1841"]), more: [])
     }
 
     @Test func aCursorOfAnotherBridgeProcessIsNotSent() throws {
@@ -180,6 +183,11 @@ struct WireRequestTests {
         let file = try #require(try request(FetchFile(path: "/home/dev/app/docs/chart.png")))
         #expect(file.method == "GET" && file.headers == ["Authorization": "Bearer tok"] && file.body == nil && file.url.path == "/v2/files")
         #expect(file.url.query?.removingPercentEncoding == example.split(separator: "?").last.flatMap { String($0).removingPercentEncoding })
+        let preview = try #require(try Fixtures.object("http.file.preview").object("request")?.text("path"))
+        let small = try #require(try request(FetchFile(path: "/home/dev/app/docs/chart.png", maxPixel: 1200, tag: "\"a\"")))
+        #expect(small.headers["If-None-Match"] == "\"a\"")
+        func query(_ address: String) -> Set<String> { Set((URLComponents(string: address)?.queryItems ?? []).map(\.description)) }
+        #expect(query(small.url.absoluteString) == query(preview) && query(preview).count == 2)
         // Letters that mean something in a query belong to the path.
         #expect(try request(FetchFile(path: "/a&b=c d#1.png"))?.url.absoluteString.hasSuffix("/v2/files?path=/a%26b%3Dc%20d%231.png") == true)
     }

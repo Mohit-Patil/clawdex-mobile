@@ -55,6 +55,22 @@ import Testing
         #expect((link.calls.first as? SetPresence)?.active == true && store.status != nil && !store.projects.isEmpty)
     }
 
+    /// Folders and status are saved, and a phone that comes back every few seconds does not read them each time.
+    @Test func theListsAreReadAgainWhenTheyAreOld() async throws {
+        let bench = Bench()
+        await connect(bench)
+        await bench.clock.advance(2)
+        let saved = try #require(try await savedIndex(bench))
+        #expect(saved.projects == bench.store.projects && saved.status == bench.store.status && saved.status != nil)
+        await reconnect(bench, with: hello(bench))
+        #expect(bench.store.link == .online && bench.links.links[1].received == ["SetPresence"])
+        await bench.clock.advance(600)
+        await reconnect(bench, with: hello(bench))
+        #expect(bench.links.links[2].received.contains("ListProjects"))
+        await reconnect(bench, with: hello(bench, isNew: true)) // the bridge was started again, maybe another version
+        #expect(bench.links.links[3].received.contains("LoadBridgeStatus"))
+    }
+
     @Test func reconnectsWithBackoff() async {
         let bench = Bench()
         await connect(bench)

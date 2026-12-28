@@ -132,19 +132,24 @@ public struct PictureShelf<Key: Hashable> {
 public enum PageDocument {
     /// The scheme of files that lie next to a page on the computer.
     public static let scheme = "clawdex-page"
-    static let libraries = ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com", "esm.sh", "d3js.org", "cdn.plot.ly", "cdn.tailwindcss.com", "code.jquery.com",
-                            "code.highcharts.com", "fonts.googleapis.com", "fonts.gstatic.com"].map { "https://\($0)" }.joined(separator: " ")
+    static let hosts = ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com", "esm.sh", "d3js.org", "cdn.plot.ly", "cdn.tailwindcss.com", "code.jquery.com",
+                        "code.highcharts.com", "fonts.googleapis.com", "fonts.gstatic.com"]
+    static let libraries = hosts.map { "https://\($0)" }.joined(separator: " ")
     static let policy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: \(scheme): \(libraries); style-src 'unsafe-inline' \(scheme): \(libraries); "
         + "font-src data: \(scheme): \(libraries); img-src data: blob: \(scheme): \(libraries); media-src data: blob: \(scheme):; connect-src data: blob: \(scheme): \(libraries); "
         + "worker-src blob:; form-action 'none'; base-uri 'none'"
 
     /// Runs before the page's own scripts, in every frame. A video call is the one connection that the policy does not cover, and
-    /// it reaches any address.
+    /// it reaches any address. It also notes what a tag asked for and did not get.
     public static let guardScript = "for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) delete window[name];"
+        + "addEventListener('error', e => { if (e.target !== window) window.clawdexMissed = true }, true);"
+    /// The body of a function that says whether nothing is missing.
+    public static let isComplete = "return !window.clawdexMissed"
 
     /// The page with its limits in front of everything else in it. They must stand behind the doctype: before it, the
     /// page would be drawn by the rules of old browsers.
     public static func html(_ source: String) -> String {
+        let source = askingTheApp(source)
         var head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">"
         if source.range(of: "name=[\"']?viewport", options: [.regularExpression, .caseInsensitive]) == nil {
             head += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -154,6 +159,31 @@ public enum PageDocument {
         }
         return "<!doctype html>" + head + source
     }
+
+    /// The page with the scripts of `hosts` asked of the app, which keeps them: a web view forgets them with every page. The host
+    /// stays in the address. A script whose bytes are checked and a module, whose parts have addresses of their own, are loaded
+    /// from the web as before.
+    private static func askingTheApp(_ source: String) -> String {
+        var page = "", rest = source[...]
+        while let tag = rest.range(of: "<script\\b[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+            var words = String(rest[tag])
+            if !["integrity", "crossorigin", "module"].contains(where: words.lowercased().contains) {
+                for host in hosts { words = words.replacingOccurrences(of: "https://\(host)/", with: "\(scheme)://\(host)/") }
+            }
+            page += rest[..<tag.lowerBound] + words
+            rest = rest[tag.upperBound...]
+        }
+        return page + rest
+    }
+
+    /// The web address of a library that a page asks the app for.
+    public static func library(_ address: URL) -> URL? {
+        guard address.scheme == scheme, var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "https"
+        return parts.url.flatMap { isLibrary($0) ? $0 : nil }
+    }
+
+    public static func isLibrary(_ address: URL) -> Bool { address.scheme == "https" && address.host().map(hosts.contains) ?? false }
 
     /// A drawing in the middle of an empty page. A script in it does not run.
     public static func svg(_ source: String) -> String {
@@ -186,7 +216,7 @@ public enum PageDocument {
                      "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "woff": "font/woff", "woff2": "font/woff2",
                      "ttf": "font/ttf", "mp4": "video/mp4", "mp3": "audio/mpeg"]
         let parts = address.path.split(separator: "/")
-        guard address.scheme == scheme, !parts.isEmpty, !parts.contains(where: { $0.hasPrefix(".") || $0.contains("\\") }), let slash = page.lastIndex(of: "/"),
+        guard address.scheme == scheme, address.host() == "page", !parts.isEmpty, !parts.contains(where: { $0.hasPrefix(".") || $0.contains("\\") }), let slash = page.lastIndex(of: "/"),
               let type = types[address.pathExtension.lowercased()] else { return nil }
         return (page[...slash] + parts.joined(separator: "/"), type)
     }

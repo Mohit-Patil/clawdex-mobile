@@ -5,8 +5,38 @@ import UIKit
 import WebKit
 #endif
 
+/// What a page can ask for: the files next to it on the computer, and the libraries that charts are drawn with.
+struct PageSupply {
+    var file: (String) async -> Data?
+    var library: (URL) async -> (data: Data, type: String)? = { _ in nil }
+
+    init(file: @escaping (String) async -> Data?, library: @escaping (URL) async -> (data: Data, type: String)? = { _ in nil }) {
+        self.file = file
+        self.library = library
+    }
+
+    /// From the computer and the web, or from the copies this phone keeps.
+    init(_ store: ComputerStore?) {
+        file = { await store?.file($0) }
+        library = { await store?.library($0) { await PageSupply.fetch($0) } }
+    }
+
+    /// Without cookies. A library that moved to a place which pages may not load from is none.
+    @concurrent nonisolated private static func fetch(_ address: URL) async -> (data: Data, type: String)? {
+        #if canImport(WebKit)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, answer) = try? await session.data(from: address), let http = answer as? HTTPURLResponse, http.statusCode == 200,
+              let from = http.url, PageDocument.isLibrary(from) else { return nil }
+        return (data, http.value(forHTTPHeaderField: "Content-Type") ?? "text/javascript")
+        #else
+        nil
+        #endif
+    }
+}
+
 /// The still pictures of pages and diagrams that the thread shows. A live web view in every row would make scrolling
-/// stutter, so a page is drawn once, out of sight, and the row shows its picture. A tap opens the page itself.
+/// stutter, so a page is drawn once, out of sight, and the row shows its picture, which the phone keeps. A tap opens the page itself.
 @Observable final class PageShots {
     static let shared = PageShots()
     enum Entry { case loading, image(Image, aspect: Double), failed }
@@ -17,14 +47,14 @@ import WebKit
     @ObservationIgnored private var shelf = PictureShelf<Key>(limit: 12)
 
     /// For as long as a row shows the picture: it is loaded, and it stays.
-    func show(_ key: Key, file: @escaping (String) async -> Data?) async {
+    func show(_ key: Key, from store: ComputerStore?) async {
         shelf.take(key)
         defer { shelf.release(key) }
-        await load(key, file: file)
+        await load(key, supply: PageSupply(store), store: store)
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
     }
 
-    func load(_ key: Key, file: @escaping (String) async -> Data?) async {
+    func load(_ key: Key, supply: PageSupply, store: ComputerStore? = nil) async {
         switch entries[key] {
         case .loading?, .image?: return
         case .failed?, nil: break
@@ -35,7 +65,11 @@ import WebKit
         let work = Task {
             await before?.value
             #if canImport(WebKit) && canImport(UIKit)
-            guard let picture = await Self.picture(key, file: file) else {
+            let name = Self.name(key)
+            var picture: UIImage?
+            if let name, let data = await store?.kept(name) { picture = await UIImage(data: data)?.byPreparingForDisplay() }
+            if picture == nil { picture = await Self.picture(key, supply: supply) { if let name { await store?.keep($0, as: name) } } }
+            guard let picture else {
                 entries[key] = .failed
                 return
             }
@@ -50,12 +84,28 @@ import WebKit
     }
 
     #if canImport(WebKit) && canImport(UIKit)
+    /// The width a page is drawn at.
+    private static var width: Double? {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return window.map { min($0.bounds.width - 32, 640) }
+    }
+
+    /// Under what name the phone keeps the picture. Nil when nothing tells two states of the file apart.
+    private static func name(_ key: Key) -> String? {
+        let look = "page \(Int(width ?? 0)) \(key.isDark ? "dark" : "light")"
+        return switch key.source {
+        case .file(_, let path, let version): version.isEmpty ? nil : "\(look) \(version) \(path)"
+        case .diagram(let text): "\(look) mermaid \(text)"
+        case .svg(let text): "\(look) svg \(text)"
+        case .html(let text): "\(look) html \(text)"
+        }
+    }
+
     /// Nil when there is nothing to draw, or after `limit`: a page whose script never ends answers nothing at all, and the next
-    /// pages wait for this one.
-    static func picture(_ key: Key, limit: Duration = .seconds(30), file: @escaping (String) async -> Data?) async -> UIImage? {
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return nil }
-        let width = min(window.bounds.width - 32, 640)
-        let page = LivePage(source: key.source, isDark: key.isDark, file: file)
+    /// pages wait for this one. `keep` gets a picture on which nothing is missing.
+    static func picture(_ key: Key, limit: Duration = .seconds(30), supply: PageSupply, keep: @escaping (Data) async -> Void = { _ in }) async -> UIImage? {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first, let width else { return nil }
+        let page = LivePage(source: key.source, isDark: key.isDark, supply: supply)
         let view = page.view
         view.frame = CGRect(x: 0, y: 0, width: width, height: width * 0.75)
         view.isUserInteractionEnabled = false
@@ -68,10 +118,13 @@ import WebKit
         // Behind everything else: a web view without a window draws nothing.
         window.insertSubview(view, at: 0)
         defer { view.removeFromSuperview() }
-        return await firstAnswer(within: limit) { await draw(page, width: width) }
+        guard let (picture, isWhole) = await firstAnswer(within: limit, { await draw(page, width: width) }) else { return nil }
+        // A drawing has a clear background, which JPEG has not.
+        if isWhole, let data = page.isStill ? picture.pngData() : picture.jpegData(compressionQuality: 0.85) { await keep(data) }
+        return picture
     }
 
-    private static func draw(_ page: LivePage, width: Double) async -> UIImage? {
+    private static func draw(_ page: LivePage, width: Double) async -> (UIImage, isWhole: Bool)? {
         let view = page.view
         guard await page.load() else { return nil }
         if page.isStill, let height = await page.contentHeight(), height > 0 {
@@ -83,7 +136,7 @@ import WebKit
             try? await Task.sleep(for: .milliseconds(1200))
         }
         guard let picture = try? await view.takeSnapshot(configuration: nil), picture.size.height > 0 else { return nil }
-        return picture
+        return (picture, await page.isComplete())
     }
     #endif
 }
@@ -113,14 +166,14 @@ func firstAnswer<Value: Sendable>(within limit: Duration, _ work: @escaping () a
 /// A page that can be used: touched, scrolled, zoomed. It opens no address itself: `onLink` gets it.
 struct PageView: View {
     let source: PageSource
-    let file: (String) async -> Data?
+    let supply: PageSupply
     var onLink: (URL) -> Void = { _ in }
     var onFailure: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         #if canImport(WebKit) && canImport(UIKit)
-        PageHost(source: source, isDark: scheme == .dark, file: file, onLink: onLink, onFailure: onFailure).id(scheme)
+        PageHost(source: source, isDark: scheme == .dark, supply: supply, onLink: onLink, onFailure: onFailure).id(scheme)
         #else
         Color.clear
         #endif
@@ -131,11 +184,11 @@ struct PageView: View {
 private struct PageHost: UIViewRepresentable {
     let source: PageSource
     let isDark: Bool
-    let file: (String) async -> Data?
+    let supply: PageSupply
     let onLink: (URL) -> Void
     let onFailure: () -> Void
 
-    func makeCoordinator() -> LivePage { LivePage(source: source, isDark: isDark, file: file) }
+    func makeCoordinator() -> LivePage { LivePage(source: source, isDark: isDark, supply: supply) }
     func makeUIView(context: Context) -> WKWebView {
         let page = context.coordinator, onFailure = onFailure
         page.onLink = onLink
@@ -155,20 +208,24 @@ final class LivePage: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onEnd: () -> Void = {}
     private let source: PageSource
     private let isDark: Bool
-    private let file: (String) async -> Data?
+    private let supply: PageSupply
     private var loaded: CheckedContinuation<Bool, Never>?
     private var hasStarted = false
 
-    init(source: PageSource, isDark: Bool, file: @escaping (String) async -> Data?) {
+    init(source: PageSource, isDark: Bool, supply: PageSupply) {
         self.source = source
         self.isDark = isDark
-        self.file = file
+        self.supply = supply
         let setup = WKWebViewConfiguration()
         setup.websiteDataStore = .nonPersistent()
         setup.allowsInlineMediaPlayback = true
         setup.preferences.javaScriptCanOpenWindowsAutomatically = false
         setup.userContentController.addUserScript(WKUserScript(source: PageDocument.guardScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        if case .file(_, let path, _) = source { setup.setURLSchemeHandler(Neighbours(page: path, file: file), forURLScheme: PageDocument.scheme) }
+        switch source {
+        case .file(_, let path, _): setup.setURLSchemeHandler(PageFiles(page: path, supply: supply), forURLScheme: PageDocument.scheme)
+        case .html: setup.setURLSchemeHandler(PageFiles(page: nil, supply: supply), forURLScheme: PageDocument.scheme)
+        case .diagram, .svg: break
+        }
         view = WKWebView(frame: .zero, configuration: setup)
         super.init()
         view.navigationDelegate = self
@@ -199,7 +256,7 @@ final class LivePage: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .svg(let text): html = PageDocument.svg(text)
         case .html(let text): html = PageDocument.html(text)
         case .file(_, let path, _):
-            guard let data = await file(path), !data.isEmpty else { return false }
+            guard let data = await supply.file(path), !data.isEmpty else { return false }
             let text = String(decoding: data, as: UTF8.self)
             html = MadeRules.isSVG(path) ? PageDocument.svg(text) : PageDocument.html(text)
         }
@@ -219,6 +276,11 @@ final class LivePage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func contentHeight() async -> Double? {
         let height = try? await view.callAsyncJavaScript("return document.body.getBoundingClientRect().height", arguments: [:], in: nil, contentWorld: .defaultClient)
         return (height as? NSNumber)?.doubleValue
+    }
+
+    /// Everything that the page asked for by a tag was there.
+    func isComplete() async -> Bool {
+        (try? await view.callAsyncJavaScript(PageDocument.isComplete, arguments: [:], in: nil, contentWorld: .page)) as? Bool ?? false
     }
 
     /// Returns once the page was drawn at its present size, at the latest after a second.
@@ -282,34 +344,38 @@ final class LivePage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
-/// Reads the files that lie next to a page from the computer.
-private final class Neighbours: NSObject, WKURLSchemeHandler {
-    let page: String
-    let file: (String) async -> Data?
+/// Answers what a page asks the app for.
+private final class PageFiles: NSObject, WKURLSchemeHandler {
+    /// The path of the page. Nil: it is not a file, so nothing lies next to it.
+    let page: String?
+    let supply: PageSupply
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    init(page: String, file: @escaping (String) async -> Data?) {
+    init(page: String?, supply: PageSupply) {
         self.page = page
-        self.file = file
+        self.supply = supply
+    }
+
+    private func answer(_ address: URL) async -> (data: Data, type: String)? {
+        if let library = PageDocument.library(address) { return await supply.library(library) }
+        guard let page, let found = PageDocument.neighbour(address, of: page), let data = await supply.file(found.path) else { return nil }
+        return (data, found.type)
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-        guard let url = task.request.url, let found = PageDocument.neighbour(url, of: page) else {
-            task.didFailWithError(URLError(.fileDoesNotExist))
-            return
-        }
+        guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
         let id = ObjectIdentifier(task)
         running[id] = Task {
-            let data = await file(found.path)
+            let found = await self.answer(url)
             // WebKit raises an exception for an answer to a task that it stopped.
             guard !Task.isCancelled else { return }
             running[id] = nil
-            guard let data, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": found.type, "Access-Control-Allow-Origin": "*"]) else {
+            guard let found, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": found.type, "Access-Control-Allow-Origin": "*"]) else {
                 task.didFailWithError(URLError(.fileDoesNotExist))
                 return
             }
             task.didReceive(response)
-            task.didReceive(data)
+            task.didReceive(found.data)
             task.didFinish()
         }
     }

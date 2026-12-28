@@ -82,6 +82,8 @@ import Observation
     package var runEnded: @MainActor (_ failed: Bool) -> Void = { _ in }
     /// The messages of this session that wait in the phone's outbox, oldest first. Set by `AppModel.wire`.
     package var waiting: @MainActor () -> [OutboxEntry] = { [] }
+    /// Changes of this session is open over its thread. Set by `AppModel.wire`.
+    package var isReviewed: @MainActor () -> Bool = { false }
     /// The settings rows depend on (steps open, thoughts shown). Set by `AppModel.wire`.
     package var settings: @MainActor () -> AppSettings = { AppSettings() }
     /// The state of this feed's extension files. Each struct is declared in its file (`FeedLife.swift`,

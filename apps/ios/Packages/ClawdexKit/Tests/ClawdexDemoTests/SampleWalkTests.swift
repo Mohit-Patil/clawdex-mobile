@@ -44,6 +44,7 @@ import Testing
         await feed.disappear() // back to home: the row says how it ended
         #expect(await until { slot(model, ref) == .done })
         #expect(model.outbox.entries.isEmpty)
+        await feed.appear() // what came while nobody looked
         let new = feed.rows.filter { !before.contains($0.id) }.map(\.content)
         #expect(new.contains { if case .user(let row) = $0 { row.text == "Where is the checksum verified?" && row.delivery == .sent } else { false } })
         #expect(new.contains { if case .fold(let fold) = $0 { fold.state == .finished && fold.steps == 2 } else { false } })

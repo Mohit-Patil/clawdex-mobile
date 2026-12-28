@@ -22,14 +22,14 @@ import Observation
     /// Sessions that exist only on this phone so far: their first message waits in the outbox (`Outbox.placeholder`).
     /// `AppModel` rebuilds this list from the outbox; a handshake never touches it. Home and threads show them like others.
     public package(set) var pending: [SessionSummary] = []
-    /// Folders that have sessions, newest first. Loaded after every handshake.
+    /// Folders that have sessions, newest first. Saved, and read again after a handshake.
     public package(set) var projects: [Project] = []
     /// Every open request on this computer, also for sessions that are not on screen, and sign-ins.
     /// A request that is not open is never replaced by one that is.
     public package(set) var openRequests: [Request] = []
     /// When the index was last in step with the computer.
     public package(set) var savedAt: Date?
-    /// Version and update state, from the bridge. Nil until the first answer.
+    /// Version and update state, from the bridge. Saved. Nil until the first answer.
     public package(set) var status: BridgeStatus?
     /// True while the index has older rows on the computer.
     public package(set) var hasMoreSessions = false
@@ -42,6 +42,8 @@ import Observation
     /// The agents' settings for new sessions, by `controlsKey`. Shown at once, then refreshed.
     package var controlsCache: [String: SessionControls] = [:]
     package var feeds: [SessionID: SessionFeed] = [:]
+    /// The phone is in Low Data Mode. Set by `AppModel`.
+    package var savesData = false
     package var liveLink: (any BridgeLink)?
     /// The services this store connects and saves with. Set by `AppModel.makeStore`; nil in demo scenes, which connect nothing.
     package var env: AppEnvironment?
@@ -148,7 +150,7 @@ import Observation
             let id = UploadID(self.env?.newID() ?? UUID().uuidString.lowercased())
             do {
                 let upload = try await self.call(UploadFile(id: id, name: "voice.m4a", mimeType: audio.mimeType, data: audio.data))
-                return try await self.call(Transcribe(audio: upload))
+                return try await self.call(Transcribe(audio: upload.id))
             } catch let error as BridgeError where error.code == .transcriptionUnavailable {
                 self.bridge?.features.remove(.voice) // the microphone hides until the next handshake offers it again
                 throw error
@@ -229,6 +231,8 @@ import Observation
         sessions = stored.data.sessions
         savedAt = stored.data.savedAt
         indexCursor = stored.data.cursor
+        projects = stored.data.projects ?? []
+        status = stored.data.status
         onChange()
     }
 
@@ -253,11 +257,17 @@ import Observation
     /// The agent's settings for a session that does not exist yet, as last read. Nil until `loadControls` answered once.
     public func controls(agent: AgentID, cwd: String) -> SessionControls? { controlsCache[ComputerStore.controlsKey(agent, cwd)] }
 
-    /// Reads the agent's settings for a new session in `cwd` and keeps them. Returns what to show when it failed: for
+    /// Shows the saved settings for a new session in `cwd` first, then reads the agent's and keeps them. Returns what to show when it failed: for
     /// a folder that has to be trusted first, the files that ask for it and the action "Trust folder".
     @discardableResult public func loadControls(agent: AgentID, cwd: String) async -> FailureCopy? {
+        let key = ComputerStore.controlsKey(agent, cwd), file = "controls \(key)"
+        if controlsCache[key] == nil, let saved = await kept(file), let controls = try? Storage.decoder().decode(SessionControls.self, from: saved), controlsCache[key] == nil {
+            controlsCache[key] = controls
+        }
         do {
-            controlsCache[ComputerStore.controlsKey(agent, cwd)] = try await call(LoadControls(agent: agent, cwd: cwd))
+            let fresh = try await call(LoadControls(agent: agent, cwd: cwd))
+            if controlsCache[key] != fresh, let data = try? Storage.encoder().encode(fresh) { Task { await keep(data, as: file) } }
+            controlsCache[key] = fresh
             return nil
         } catch {
             return Wording.failure(error as? BridgeError ?? BridgeError(.other), agent: self.agent(agent)?.name ?? "The agent", computer: computer.name)
@@ -275,11 +285,6 @@ import Observation
         feeds[session]?.requestsChanged()
     }
 
-    /// A file's bytes by its path on the computer, from the image cache or the computer.
-    public func file(_ path: String) async -> Data? {
-        if let sample = sampleFiles[path] { return sample }
-        return try? await call(FetchFile(path: path))
-    }
     /// Files of a demo, which has no computer.
     @ObservationIgnored public var sampleFiles: [String: Data] = [:]
 

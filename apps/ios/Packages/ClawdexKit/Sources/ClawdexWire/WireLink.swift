@@ -210,6 +210,8 @@ private final class WireLink: BridgeLink {
         var waiting: [Int: Waiting] = [:]
         var tasks: [Task<Void, Never>] = []
         var isOver = false
+        /// How often each session was opened on this link.
+        var opens: [SessionID: Int] = [:]
     }
 
     private let socket: any BridgeSocket
@@ -256,12 +258,22 @@ private final class WireLink: BridgeLink {
         guard !isOver else { throw BridgeError(.offline, retryable: true) }
         switch try WireCodec.outgoing(call, context: context) {
         case .frame(let method, let params):
-            return try await ask(method, params, within: WireLimits.seconds(for: call)) { result, revisions in
-                try WireCodec.reply(to: call, result: result, context: context, revisions: &revisions)
+            let session = (call as? OpenSession)?.session ?? (call as? LeaveSession)?.session
+            let opens = session.map { session in
+                state.withLock { state in
+                    if call is OpenSession { state.opens[session, default: 0] += 1 }
+                    return state.opens[session]
+                }
+            }
+            return try await ask(method, params, within: WireLimits.seconds(for: call)) { [self] result, revisions in
+                // The session was opened again in the meantime: the answer to leaving it must not end that.
+                if call is LeaveSession, let session, state.withLock({ $0.opens[session] }) != opens, let done = NoReply() as? C.Reply { return done }
+                return try WireCodec.reply(to: call, result: result, context: context, revisions: &revisions)
             }
         case .http(let request):
             let response = try await http.send(request)
             guard response.status < 400 else { throw refusal(response, context) }
+            if call is FetchFile, let file = WireCodec.file(response) as? C.Reply { return file }
             var none = WireRevisions()
             return try WireCodec.reply(to: call, result: response.body, context: context, revisions: &none)
         }

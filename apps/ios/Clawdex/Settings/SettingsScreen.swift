@@ -16,6 +16,7 @@ struct SettingsScreen: View {
                 NotificationsGroup()
                 SessionListGroup()
                 ConversationGroup()
+                StorageGroup()
                 AboutGroup()
             }
             .padding(.vertical, Space.x12)
@@ -135,6 +136,41 @@ private struct ConversationGroup: View {
             RowLine()
             RouteRow(symbol: "bookmark", title: "Saved prompts", route: .prompts)
         }
+    }
+}
+
+private struct StorageGroup: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.cx) private var cx
+    /// Nil until it was counted.
+    @State private var bytes: Int?
+    @State private var asks = false
+
+    var body: some View {
+        GroupTitle("Storage")
+        GroupedCard {
+            ControlRow(symbol: "internaldrive", title: "Saved on this \(model.env.deviceName)") {
+                HStack(spacing: Space.x10) {
+                    Text(verbatim: bytes.map { $0.formatted(.byteCount(style: .file, spellsOutZero: false)) } ?? "").font(CxFont.row).foregroundStyle(cx.textMuted).monospacedDigit()
+                    Button("Clear") { asks = true }.buttonStyle(CxButtonStyle(kind: .secondary, small: true)).disabled((bytes ?? 0) == 0)
+                        .accessibilityIdentifier(AccessID.clearStorage)
+                }
+                .fixedSize()
+            }
+        }
+        .task { bytes = await model.savedBytes() }
+        .confirmationDialog("Clear saved chats and files?", isPresented: $asks, titleVisibility: .visible) {
+            Button("Clear", role: .destructive) {
+                Task {
+                    await model.clearSaved()
+                    bytes = await model.savedBytes()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Nothing is deleted on your computers. What you open again is loaded again.")
+        }
+        GroupFooter("Copies of recent chats, pictures and files, so they open at once and are not sent twice. Pictures and files take at most 100 MB; the oldest go first.")
     }
 }
 

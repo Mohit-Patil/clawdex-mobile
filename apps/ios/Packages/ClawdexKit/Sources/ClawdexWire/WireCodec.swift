@@ -42,6 +42,28 @@ enum CursorField {
 struct WireRevisions: Sendable, Equatable {
     /// The last `rev` of every session the link is subscribed to.
     var sessions: [SessionID: Int] = [:]
+    /// The detail of every session the link is subscribed to, as JSON without its options and commands: a `patch` holds only
+    /// the fields that changed.
+    var details: [SessionID: Data] = [:]
     /// The `listRev` of every row of the index the link has handed out.
     var rows: [SessionID: Int] = [:]
+}
+
+extension WireRevisions {
+    /// Remembers a session's detail for the next patch.
+    mutating func keep(_ detail: [String: Any], of id: SessionID) {
+        details[id] = try? JSONSerialization.data(withJSONObject: detail.filter { !["options", "commands"].contains($0.key) })
+    }
+
+    /// The detail held with the fields of `patch` in it. A list that is neither in the patch nor in the result did not change.
+    func detail(_ id: SessionID, with patch: [String: Any]) -> [String: Any]? {
+        guard let held = details[id], let detail = try? JSONSerialization.jsonObject(with: held) as? [String: Any] else { return nil }
+        return detail.merging(patch) { $1 }
+    }
+
+    /// The link is no longer subscribed.
+    mutating func forget(_ id: SessionID) {
+        sessions[id] = nil
+        details[id] = nil
+    }
 }

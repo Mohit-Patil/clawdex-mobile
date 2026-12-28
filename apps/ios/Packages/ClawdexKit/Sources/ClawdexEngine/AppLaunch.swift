@@ -167,16 +167,22 @@ extension AppModel {
 
     private func listen() {
         if let paths = env.reachability?.changes() {
-            Task { [weak self] in for await isOnline in paths { self?.phoneChanged(isOnline) } }
+            Task { [weak self] in for await network in paths { self?.phoneChanged(network) } }
         }
         if let taps = env.push?.taps() {
             Task { [weak self] in for await tap in taps { Task { await self?.open(tap) } } }
         }
     }
 
-    func phoneChanged(_ isOnline: Bool) {
-        phoneOnline = isOnline
+    func phoneChanged(_ network: PhoneNetwork) {
+        phoneOnline = network.isUp
+        let saving = network.savesData != phoneSavesData
+        phoneSavesData = network.savesData
+        for store in computers { store.savesData = network.savesData }
         guard !lifeWork.isAway else { return } // the return connects
-        for store in computers where !store.computer.isSample { store.handle(isOnline ? .retryNow : .phoneOffline) }
+        for store in computers where !store.computer.isSample {
+            store.handle(network.isUp ? .retryNow : .phoneOffline)
+            if saving, store.isOnline { Task { _ = try? await store.call(SetPresence(active: true, savesData: network.savesData)) } }
+        }
     }
 }

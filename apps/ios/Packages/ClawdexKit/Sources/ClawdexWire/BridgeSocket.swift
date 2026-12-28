@@ -1,9 +1,9 @@
 import ClawdexDomain
 import Foundation
 
-/// A WebSocket that carries text frames. The real one wraps `URLSessionWebSocketTask`; tests use a scripted one.
+/// A WebSocket that carries text. The real one wraps `URLSessionWebSocketTask`; tests use a scripted one.
 public protocol BridgeSocket: Sendable {
-    /// Text frames in arrival order. Ends when the socket closes; throws `BridgeError` when it breaks.
+    /// The text of every frame in arrival order; what the bridge packed is unpacked already. Ends when the socket closes; throws `BridgeError` when it breaks.
     /// On Linux a frame over about 16 KB can arrive in pieces: the link joins pieces until they parse as one JSON value.
     func frames() -> AsyncThrowingStream<String, any Error>
     func send(_ text: String) async throws

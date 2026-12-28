@@ -159,7 +159,7 @@ final class SampleWorld: Sendable {
             var list = ChangesScenes.branches
             list.current = try changes(in: call.cwd).branch
             return list
-        case let call as UploadFile: return call.id
+        case let call as UploadFile: return UploadedFile(id: call.id)
         case is FindPreviews: return [PreviewSuggestion(targetURL: "http://127.0.0.1:5173", name: "Vite")]
         default: throw SampleWorld.refusal
         }

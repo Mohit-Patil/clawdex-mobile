@@ -153,12 +153,15 @@ private func ended(_ event: FeedEvent) -> Bool {
         let phone = try await Phone(), id = UploadID(UUID().uuidString.lowercased())
         let data = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) })
         let upload = try await phone.link.call(UploadFile(id: id, name: "übersicht.bin", mimeType: "application/octet-stream", data: data))
-        let session = try await phone.run("text", [ClawdexDomain.Attachment(id: "a", kind: .file, name: "übersicht.bin", upload: upload)])
+        let session = try await phone.run("text", [ClawdexDomain.Attachment(id: "a", kind: .file, name: "übersicht.bin", upload: upload.id)])
         let message = try await phone.link.call(OpenSession(session: session)).items.first { if case .user = $0.content { true } else { false } }
         guard case .user(let sent)? = message?.content else { Issue.record("no message"); return }
         let path = try #require(sent.attachments.first?.path)
         #expect(sent.attachments.first?.name == "übersicht.bin")
-        #expect(try await phone.link.call(FetchFile(path: path)) == data)
+        let file = try await phone.link.call(FetchFile(path: path))
+        #expect(upload.path == path && file.data == data && file.tag != nil)
+        // The phone has it: the bytes are not sent again.
+        #expect(try await phone.link.call(FetchFile(path: path, tag: file.tag)) == FetchedFile(data: nil, tag: file.tag))
         await phone.link.close()
     }
 

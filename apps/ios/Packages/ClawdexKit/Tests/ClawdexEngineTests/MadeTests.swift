@@ -72,6 +72,21 @@ struct MadeTests {
         #expect(!PageDocument.svg("<svg onload=\"x()\"/>").contains("onload"))
     }
 
+    /// The app keeps the libraries it is asked for. What a page checks or loads in parts comes from the web as before.
+    @Test func aPageAsksTheAppForItsLibraries() throws {
+        let page = PageDocument.html("""
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script><SCRIPT defer src='https://d3js.org/d3.v7.min.js'></SCRIPT>
+        <script integrity="sha384-x" crossorigin="anonymous" src="https://unpkg.com/a.js"></script><script type="module" src="https://esm.sh/b"></script>
+        <script src="https://example.com/c.js"></script><script>const far = "https://cdn.plot.ly/d.js"</script>
+        """)
+        #expect(page.contains(#"<script src="clawdex-page://cdn.jsdelivr.net/npm/chart.js@4"></script><SCRIPT defer src='clawdex-page://d3js.org/d3.v7.min.js'></SCRIPT>"#))
+        for left in ["https://unpkg.com/a.js", "https://esm.sh/b", "https://example.com/c.js", "https://cdn.plot.ly/d.js"] { #expect(page.contains("\"\(left)\""), "\(left)") }
+        func library(_ address: String) throws -> String? { PageDocument.library(try #require(URL(string: address)))?.absoluteString }
+        #expect(try library("clawdex-page://cdn.jsdelivr.net/npm/chart.js@4?a=1") == "https://cdn.jsdelivr.net/npm/chart.js@4?a=1")
+        for other in ["clawdex-page://page/chart.js", "clawdex-page://example.com/c.js", "https://cdn.jsdelivr.net/a.js"] { #expect(try library(other) == nil, "\(other)") }
+        #expect(PageDocument.neighbour(try #require(URL(string: "clawdex-page://d3js.org/d3.v7.min.js")), of: "/x/a.html") == nil)
+    }
+
     @Test func aPageReadsOnlyWhatPagesAreMadeOfInItsOwnFolder() throws {
         func path(_ address: String) throws -> String? { PageDocument.neighbour(try #require(URL(string: address)), of: "/x/app/index.html")?.path }
         #expect(try path("clawdex-page://page/js/chart.js") == "/x/app/js/chart.js")
