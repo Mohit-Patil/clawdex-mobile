@@ -4,9 +4,15 @@ The native app lives in `apps/ios`. This page takes it to TestFlight and from th
 
 ## Order
 
-1. **The bridge goes first.** The native app speaks a protocol that bridges before 6.0 do not know. Publish the npm package, then the app. The new bridge still serves every older app.
-2. TestFlight on your own phone, over the installed app. Go through the checklist below.
-3. App Store, as a phased release. Phones below iOS 26 keep the old app.
+The native app speaks a protocol that bridges before 6.0 do not know. So nobody may get the app before the bridge is on npm. The new bridge still serves every older app.
+
+1. TestFlight on your own phone, over the installed app. Go through the checklist below.
+2. The privacy page on the website has the text for this version (workflow **Pages**). The app links to it, and Apple reads it.
+3. Submit to the App Store with **Manually release this version**. The review bridge has to be a 6.0 bridge.
+4. Apple has approved the app: publish the npm package and check that `npm view clawdex-mobile version` shows it. A push to `main` publishes it, so merge only now.
+5. Release the app in App Store Connect, as a phased release. Phones below iOS 26 keep the old app.
+
+A later version that needs no newer bridge can skip step 4.
 
 ## Send a build to TestFlight
 
