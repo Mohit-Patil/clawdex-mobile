@@ -72,7 +72,9 @@ async fn hello_is_answered_as_in_each_of_the_examples() {
 
 #[tokio::test(start_paused = true)]
 async fn a_session_is_opened_as_in_each_of_the_examples() {
-    for name in calls("session.open") {
+    // What is left out in the short form is for an app that accepts it: `v2::short`.
+    let names = calls("session.open").into_iter();
+    for name in names.filter(|name| name != "session.open.short") {
         let (request, response) = (format!("{name}.request"), format!("{name}.response"));
         let core = FakeCore::new(&["hello.request", "hello.response", &request, &response]);
         let mut client = greeted(&core).await;
@@ -624,4 +626,86 @@ async fn everybody_hears_of_the_bridge_and_of_requests() {
         frames("request.changed.notification").remove(0),
     ];
     assert_eq!(written(&mut client).await, expected);
+}
+
+/// Text that grows by one letter each time, from this counter on.
+fn letters(core: &FakeCore, rev: Rev, text: &str) {
+    let opened = result::<Opened>("session.open");
+    let item = opened.items.last().unwrap();
+    for (at, letter) in text.char_indices() {
+        let events = SessionEvents {
+            session_id: session(),
+            prev: rev + at as u64 - 1,
+            rev: rev + at as u64,
+            events: vec![SessionEvent::Delta {
+                item_id: item.id.clone(),
+                field: DeltaField::Text,
+                offset: item.text_bytes + at as u64,
+                text: letter.to_string(),
+            }],
+        };
+        core.publish(Change::Session {
+            events,
+            content: Vec::new(),
+        });
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_saves_data_gets_text_in_larger_pieces() {
+    let core = FakeCore::new(&[
+        "hello.request",
+        "hello.response",
+        "session.open.request",
+        "session.open.response",
+    ]);
+    let mut client = Client::new(edge(&core, "hello"));
+    answers(&mut client, &frames("hello.resume.request")[0]).await;
+    answers(&mut client, &frames("client.setState.calm.request")[0]).await;
+    answers(&mut client, &frames("session.open.request")[0]).await;
+    let rev = result::<Opened>("session.open").rev;
+
+    letters(&core, rev + 1, "Hello");
+    while timeout(std::time::Duration::from_millis(400), client.work())
+        .await
+        .is_ok()
+    {}
+    let early = client.take_frames();
+    assert!(early.is_empty(), "{early:?}");
+    let events = written_events(&mut client).await;
+    assert_eq!(events.len(), 1);
+    let event = &events[0]["params"];
+    assert_eq!(event["prev"], rev);
+    assert_eq!(event["rev"], rev + 5);
+    assert_eq!(event["events"][0]["text"], "Hello");
+
+    // Everything else is told at once, after the text that waited.
+    letters(&core, rev + 6, "abc");
+    rename(&core, &session(), rev + 9, "Now");
+    let events: Vec<Value> = {
+        while timeout(std::time::Duration::from_millis(1), client.work())
+            .await
+            .is_ok()
+        {}
+        let frames = client.take_frames().into_iter();
+        frames
+            .map(|frame| serde_json::from_str(&frame).unwrap())
+            .collect()
+    };
+    let events: Vec<_> = events
+        .iter()
+        .filter(|frame| frame["method"] == "session.event")
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["params"]["events"][0]["text"], "abc");
+    let patch = &events[1]["params"]["events"][0];
+    assert_eq!(patch["type"], "patch");
+    assert_eq!(patch["session"]["title"], "Now");
+    assert_eq!(patch["session"].get("options"), None);
+
+    // The network is good again.
+    letters(&core, rev + 10, "x");
+    let state = json!({"foreground": true, "calm": false});
+    let written = answers(&mut client, &call(9, "client.setState", state)).await;
+    assert_eq!(written.len(), 2);
 }

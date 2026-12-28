@@ -14,7 +14,7 @@ use crate::{
     core::{
         api::{Guard, Whole},
         error::{CoreError, Result},
-        model::{AgentState, ErrorCode, History, HistoryState, Ms, Opened, Rev},
+        model::{AgentState, ErrorCode, Have, History, HistoryState, Ms, Opened, Rev, SyncMode},
         normalize::{merge_replay, AgentUpdate, Ctx, Normalizer},
         timeline::Timeline,
     },
@@ -111,7 +111,7 @@ impl Past {
 
 /// The calls.
 impl Actor {
-    pub fn open(&mut self, have: Option<Rev>, limit: usize, respond: Respond<(Opened, Guard)>) {
+    pub fn open(&mut self, have: Have, limit: usize, respond: Respond<(Opened, Guard)>) {
         self.look_elsewhere();
         let subscribe = move |actor: &mut Actor| {
             actor.past.subscribers += 1;
@@ -120,7 +120,11 @@ impl Actor {
                 // An error means that the session is gone.
                 let _ = calls.send(Box::new(|actor| actor.past.subscribers -= 1));
             };
-            Ok((actor.timeline.open(have, limit), Guard::new(leave)))
+            let mut opened = actor.timeline.open(have.rev, limit);
+            if let (SyncMode::Delta, Some(first)) = (opened.mode, &have.first_item_id) {
+                opened.before = actor.timeline.before_item(first);
+            }
+            Ok((opened, Guard::new(leave)))
         };
         self.with_history(Some(OPEN), respond, subscribe);
     }

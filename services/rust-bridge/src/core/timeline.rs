@@ -60,6 +60,9 @@ pub struct Timeline {
     session: SessionDetail,
     /// The session at the last commit.
     committed: SessionDetail,
+    /// The counter at the last change of `session.options` and of `session.commands`.
+    options_rev: Rev,
+    commands_rev: Rev,
     turns: Vec<Turn>,
     items: Vec<Item>,
     /// For the item at the same place: what it does not show.
@@ -159,6 +162,8 @@ impl Timeline {
             rev: start,
             since: start,
             committed: session.clone(),
+            options_rev: start,
+            commands_rev: start,
             session,
             turns: Vec::new(),
             items: Vec::new(),
@@ -383,9 +388,15 @@ impl Timeline {
         if self.touched.is_empty() && session.is_none() && self.reset.is_none() {
             return None;
         }
-        self.committed.clone_from(&self.session);
         let prev = self.rev;
         self.rev += 1;
+        if self.session.options != self.committed.options {
+            self.options_rev = self.rev;
+        }
+        if self.session.commands != self.committed.commands {
+            self.commands_rev = self.rev;
+        }
+        self.committed.clone_from(&self.session);
         let touched = mem::take(&mut self.touched);
         let changes = mem::take(&mut self.changes);
         for place in &touched {

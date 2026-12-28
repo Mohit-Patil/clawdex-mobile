@@ -239,8 +239,9 @@ async fn every_call_is_answered_as_in_its_example() {
         let method = request["method"].as_str().unwrap();
         methods.insert(method.to_string());
         // What an app gets for `hello` depends on the bridge: src/v2/tests has them. The stand-in
-        // for the agents always knows the options.
-        let is_elsewhere = method == "hello" || name == "agents.options.unknown";
+        // for the agents always knows the options, and this app does not accept `patch`.
+        let is_elsewhere =
+            method == "hello" || ["agents.options.unknown", "session.open.short"].contains(&name);
         if is_elsewhere || OF_THE_COMPUTER.contains(&method) {
             continue;
         }

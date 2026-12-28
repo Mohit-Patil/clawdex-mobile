@@ -15,7 +15,7 @@ use super::{
     api::{Answer, Guard, OptionChange, Outgoing, QueueChange, Reply, SessionApi, Whole},
     error::Result,
     model::{
-        HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueResult, Resolved,
+        Have, HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueResult, Resolved,
         ResolvingClient, Rev, SendResult, SessionDetail, StopResult,
     },
     registry::{no_session, Load, Loaded},
@@ -72,7 +72,7 @@ impl Session {
 }
 
 impl SessionApi for Session {
-    fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)> {
+    fn open(&self, have: Have, limit: usize) -> Reply<(Opened, Guard)> {
         self.ask(move |actor, respond| actor.open(have, limit, respond))
     }
 

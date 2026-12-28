@@ -271,6 +271,40 @@ fn who_comes_back_gets_what_changed_or_everything_when_that_is_too_much() {
 }
 
 #[test]
+fn an_answer_says_which_lists_are_as_the_client_knows_them() {
+    let mut timeline = session_of(3);
+    let first = timeline.rev();
+    let same = |timeline: &Timeline, have| {
+        let same = timeline.open(have, 60).unchanged;
+        (same.options, same.commands)
+    };
+    assert_eq!(same(&timeline, Some(first)), (true, true));
+    assert_eq!(same(&timeline, None), (false, false));
+    timeline.session_mut().commands.push(SlashCommand {
+        name: "review".to_string(),
+        description: String::new(),
+        hint: None,
+    });
+    timeline.commit();
+    assert_eq!(same(&timeline, Some(first)), (true, false));
+    assert_eq!(same(&timeline, Some(first + 1)), (true, true));
+    timeline.session_mut().options.clear();
+    timeline.commit();
+    let changed = !session_of(3).session().options.is_empty();
+    assert_eq!(same(&timeline, Some(first + 1)), (!changed, true));
+}
+
+#[test]
+fn a_client_that_let_go_of_old_items_can_get_them_again() {
+    let timeline = session_of(5);
+    let before = timeline.before_item("i3").unwrap();
+    let page = timeline.page_before(&before, 60).unwrap();
+    assert_eq!(ids(&page.items), ["i0", "i1", "i2"]);
+    assert_eq!(timeline.before_item("i0"), None);
+    assert_eq!(timeline.before_item("gone"), None);
+}
+
+#[test]
 fn every_answer_has_the_open_requests_whatever_its_items_are() {
     let mut timeline = session_of(5);
     timeline.put_item(approval("r_1"));

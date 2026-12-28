@@ -59,6 +59,10 @@ pub struct Phone {
     pub chats: BTreeMap<SessionId, Chat>,
     /// How many items it asks for when it opens a session.
     pub limit: Option<u64>,
+    /// It accepts `patch`.
+    pub is_short: bool,
+    /// It saves data.
+    pub is_calm: bool,
     /// Calls without an answer.
     calls: HashMap<i64, Sent>,
     last_call: i64,
@@ -83,6 +87,7 @@ enum Sent {
     Hello,
     Open(SessionId),
     Leave(SessionId),
+    State,
     /// `session.open` of a copy that is gone. The answer does not fit any more.
     OldOpen,
 }
@@ -107,7 +112,14 @@ impl Phone {
         if let Some(instance) = &self.instance {
             hello["resume"] = json!({"instanceId": instance, "listRev": self.list_rev});
         }
+        if self.is_short {
+            hello["accepts"] = json!(["patch", "a word of a later app"]);
+        }
         self.call("hello", hello, Sent::Hello);
+        if self.is_calm {
+            let state = json!({"foreground": true, "calm": true});
+            self.call("client.setState", state, Sent::State);
+        }
     }
 
     /// Puts a session on the screen. Without a connection it is opened as soon as there is one.
@@ -150,9 +162,12 @@ impl Phone {
         let result = frame.get_mut("result").map(Value::take);
         match (sent, result) {
             (Sent::Hello, Some(result)) => self.greeted(read(result)),
-            (Sent::Open(id), Some(result)) => self.opened(&id, read(result)),
+            (Sent::Open(id), Some(mut result)) => {
+                self.fill(&id, &mut result);
+                self.opened(&id, read(result));
+            }
             (Sent::Open(id), None) => self.not_found(&id),
-            (Sent::Leave(_), Some(_)) | (Sent::OldOpen, _) => {}
+            (Sent::Leave(_) | Sent::State, Some(_)) | (Sent::OldOpen, _) => {}
             (sent, _) => panic!("{sent:?} got {frame}"),
         }
     }
@@ -222,6 +237,22 @@ impl Phone {
             chat.missing = true;
         } else {
             self.chats.remove(id);
+        }
+    }
+
+    /// Step 8: the lists that the answer leaves out are as it holds them.
+    fn fill(&self, id: &SessionId, answer: &mut Value) {
+        let held = self.chats.get(id).and_then(|chat| chat.session.as_ref());
+        let (true, Some(held), true) = (self.is_short, held, answer["mode"] == "delta") else {
+            return;
+        };
+        for (name, value) in [
+            ("options", json!(held.options)),
+            ("commands", json!(held.commands)),
+        ] {
+            if answer["session"].get(name).is_none() {
+                answer["session"][name] = value;
+            }
         }
     }
 
@@ -325,6 +356,14 @@ impl Phone {
         for event in events.events {
             match event {
                 SessionEvent::Session { session } => chat.session = Some(*session),
+                SessionEvent::Patch { session } => {
+                    assert!(self.is_short, "it did not accept patches");
+                    let mut held = json!(chat.session);
+                    for (name, value) in session {
+                        held[name.as_str()] = value;
+                    }
+                    chat.session = Some(read(held));
+                }
                 SessionEvent::Turn { turn } => chat.turn(turn),
                 SessionEvent::Item { item } => chat.item(*item),
                 SessionEvent::Delta {

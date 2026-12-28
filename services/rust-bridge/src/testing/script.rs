@@ -13,7 +13,7 @@ use crate::core::{
         AgentId, AgentList, BridgeChanged, DeltaField, ErrorCode, ErrorObject, HelloResult,
         ItemBody, Opened, PartChunk, Request, RequestChanged, RequestState, Rev, SessionDetail,
         SessionEvent, SessionEvents, SessionId, SessionRow, SessionsPage, SyncMode, ToolOutput,
-        Workspace,
+        Unchanged, Workspace,
     },
 };
 use serde_json::Value;
@@ -340,6 +340,7 @@ pub fn opened(whole: &Whole, requests: Vec<Request>, have: Option<Rev>, limit: u
             items,
             requests,
             before: None,
+            unchanged: Unchanged::default(),
         };
     }
     let first = items.len().saturating_sub(limit);
@@ -360,6 +361,7 @@ pub fn opened(whole: &Whole, requests: Vec<Request>, have: Option<Rev>, limit: u
         items,
         requests,
         before: (oldest > 1).then(|| format!("c_{oldest}")),
+        unchanged: Unchanged::default(),
     }
 }
 
@@ -437,7 +439,7 @@ fn apply(session: &mut Whole, events: &SessionEvents) {
                     }
                 }
             }
-            SessionEvent::Reset { .. } | SessionEvent::Unlisted => {}
+            SessionEvent::Reset { .. } | SessionEvent::Patch { .. } | SessionEvent::Unlisted => {}
         }
     }
     session.rev = events.rev;

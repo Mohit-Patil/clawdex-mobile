@@ -95,6 +95,19 @@ fn rewrite(example: &Example) -> Result<Value, String> {
             frame.params = (method()?.params)(&frame.params).map_err(|error| error.to_string())?;
             write(frame)
         }
+        // The bridge leaves these lists out when it writes the answer (`v2::short`).
+        "response" if example.place == "session.open.short.response" => {
+            let mut whole = example.frame.clone();
+            let lists = ["options", "commands"];
+            for list in lists {
+                whole["result"]["session"][list] = json!([]);
+            }
+            let mut frame: ResponseFrame = read(&whole)?;
+            frame.result = (method()?.result)(&frame.result).map_err(|error| error.to_string())?;
+            let session = frame.result["session"].as_object_mut().unwrap();
+            session.retain(|name, _| !lists.contains(&name.as_str()));
+            write(frame)
+        }
         "response" => {
             let mut frame: ResponseFrame = read(&example.frame)?;
             frame.result = (method()?.result)(&frame.result).map_err(|error| error.to_string())?;

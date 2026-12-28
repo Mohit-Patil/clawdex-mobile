@@ -116,7 +116,7 @@ async fn answer(core: &FakeCore, call: &Value) -> Result<Value> {
                 message: params.message.map(|m| message(m.message_id, m.content)),
             };
             let new = core.create(new).await?;
-            let (opened, _) = core.session(&new.id).open(None, 60).await?;
+            let (opened, _) = core.session(&new.id).open(Have::default(), 60).await?;
             json(Created {
                 rev: opened.rev,
                 session: opened.session,
@@ -138,7 +138,7 @@ async fn answer(core: &FakeCore, call: &Value) -> Result<Value> {
         }
         "session.open" => {
             let params: OpenParams = read(params);
-            let have = params.have.and_then(|have| have.rev);
+            let have = params.have.unwrap_or_default();
             let limit = params.limit.unwrap_or(60) as usize;
             json(session(&params.session_id).open(have, limit).await?.0)
         }
@@ -273,7 +273,9 @@ fn reaches_the_core(call: &Value) -> bool {
 #[tokio::test]
 async fn every_call_with_an_example_gets_the_answer_of_the_example() {
     let mut methods = Vec::new();
-    for request in examples(|name| name.ends_with(".request")) {
+    // `v2::short` writes that answer. The core gives the whole one.
+    let is_whole = |name: &str| name.ends_with(".request") && name != "session.open.short.request";
+    for request in examples(is_whole) {
         let call = frames(&request).remove(0);
         if !reaches_the_core(&call) {
             continue;
@@ -367,7 +369,11 @@ async fn the_state_follows_what_is_played() {
         });
         items.next_back().unwrap()
     };
-    let held = |have| {
+    let held = |rev| {
+        let have = Have {
+            rev,
+            ..Have::default()
+        };
         let (opened, _) = core
             .session(&session())
             .open(have, 60)
@@ -403,7 +409,12 @@ async fn the_state_follows_what_is_played() {
 #[tokio::test]
 async fn a_long_session_opens_with_its_newest_items() {
     let core = FakeCore::new(&[]);
-    let opened = core.session(&session()).open(None, 2).await.unwrap().0;
+    let opened = core
+        .session(&session())
+        .open(Have::default(), 2)
+        .await
+        .unwrap()
+        .0;
 
     let ids: Vec<&str> = opened.items.iter().map(|item| &*item.id).collect();
     assert_eq!(ids, ["patch-7e19b4c0", "msg_0b7d1e"]);
@@ -459,8 +470,16 @@ async fn while_it_is_held_no_call_is_answered_but_its_effect_is_there() {
 #[tokio::test]
 async fn it_counts_who_looks_at_a_session() {
     let core = FakeCore::new(&[]);
-    let first = core.session(&session()).open(None, 60).await.unwrap();
-    let second = core.session(&session()).open(None, 60).await.unwrap();
+    let first = core
+        .session(&session())
+        .open(Have::default(), 60)
+        .await
+        .unwrap();
+    let second = core
+        .session(&session())
+        .open(Have::default(), 60)
+        .await
+        .unwrap();
     assert_eq!(core.watching(&session()), 2);
 
     drop(first);

@@ -17,6 +17,7 @@ pub(crate) mod http;
 mod legacy;
 pub(crate) mod pairing;
 pub(crate) mod preview;
+mod preview_image;
 mod program;
 pub mod push;
 pub mod terminal;

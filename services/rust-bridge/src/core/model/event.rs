@@ -5,6 +5,7 @@ use super::{
     BridgeView, GitStatus, Item, Request, Rev, SessionDetail, SessionId, SessionRow, Turn,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 words! { "camelCase";
     /// The text of an item that a delta extends: its `text` or the tail of its output.
@@ -34,6 +35,11 @@ pub struct SessionEvents {
 pub enum SessionEvent {
     Session {
         session: Box<SessionDetail>,
+    },
+    /// Only for a client that accepts `patch`, in the place of `Session`: the fields of the detail
+    /// that changed. `null` stands for a field that is gone.
+    Patch {
+        session: Map<String, Value>,
     },
     /// Inserts or replaces by id, as `Item` does.
     Turn {

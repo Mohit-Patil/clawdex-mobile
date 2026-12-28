@@ -19,7 +19,7 @@ use super::{
     error::Result,
     hub::ItemContent,
     model::{
-        AgentId, AgentOptions, AgentOptionsResult, AgentView, Answers, Delivery, ErrorCode,
+        AgentId, AgentOptions, AgentOptionsResult, AgentView, Answers, Delivery, ErrorCode, Have,
         HistoryPage, Item, Lock, Ms, Opened, OptionCategory, OptionValue, Part, PartChunk,
         QueueResult, Request, ResolveAction, Resolved, ResolvingClient, Rev, SeenResult,
         SendResult, SessionDetail, SessionId, SessionRow, SessionsChanged, SessionsPage,
@@ -100,7 +100,7 @@ pub trait SessionApi: Send + Sync {
     ///
     /// While the guard lives somebody looks at the session, and the bridge follows what other
     /// programs do in it.
-    fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)>;
+    fn open(&self, have: Have, limit: usize) -> Reply<(Opened, Guard)>;
 
     /// The session without its content. For a session that is in the list it never waits for the
     /// agent, so options and commands are empty until the bridge has seen them.

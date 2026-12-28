@@ -8,6 +8,7 @@
 use super::{
     frames::{size, Frames},
     list::List,
+    short::{self, Shown},
     Edge, PROTOCOL, REQUEST_BYTES,
 };
 use crate::{
@@ -16,7 +17,7 @@ use crate::{
         error::Result,
         hub::Change,
         model::{
-            BridgeChanged, BridgeInfo, ClientInfo, Created, FrameId, GitChanged, HelloResult,
+            BridgeChanged, BridgeInfo, ClientInfo, Created, FrameId, GitChanged, Have, HelloResult,
             Limits, OpenParams, Opened, Request, RequestChanged, RequestState, Resume, Rev,
             SessionEvent, SessionEvents, SessionId, SessionsSync, SyncMode,
         },
@@ -25,19 +26,22 @@ use crate::{
             KEEP_BYTES, OUTPUT_TAIL_BYTES, PAGE_ITEMS,
         },
     },
-    services::{files::FILE_BYTES, front::Seat, uploads::UPLOAD_BYTES},
+    services::{bug, files::FILE_BYTES, front::Seat, uploads::UPLOAD_BYTES},
 };
 use chrono::Utc;
 use futures_util::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
     mem,
     path::Path,
     sync::Arc,
+    time::Duration,
 };
 use tokio::{
     select,
     sync::broadcast::{error::RecvError, Receiver},
+    time::{sleep_until, Instant},
 };
 
 /// Rows in the first page of the list.
@@ -50,6 +54,8 @@ const REQUESTS: usize = 50;
 const REQUEST_ROOM: usize = 65_536;
 /// Items of a session, when the app does not say how many.
 const ITEMS: u64 = 60;
+/// How long text that grows waits for more, for a phone that saves data.
+const CALM: Duration = Duration::from_millis(500);
 
 pub struct Sync {
     edge: Arc<Edge>,
@@ -61,6 +67,12 @@ pub struct Sync {
     answers: FuturesUnordered<BoxFuture<'static, Answer>>,
     seat: Seat,
     lost: bool,
+    /// The app accepts `patch`.
+    short: bool,
+    /// The phone saves data.
+    calm: bool,
+    /// When the changes are written that wait in `Follow::held`.
+    due: Option<Instant>,
     /// Keeps the agents running.
     _connected: Guard,
 }
@@ -79,6 +91,10 @@ struct Follow {
     /// What happened to requests while there is a question. An answer holds the open requests, but
     /// it can be older than these.
     requests: Vec<Request>,
+    /// The detail that the app holds. `None`: the next one is written whole.
+    shown: Option<Shown>,
+    /// Text that waits for more. `told` counts it as written.
+    held: Option<SessionEvents>,
     /// The app closed the session and did not open it again.
     left: bool,
     guard: Option<Guard>,
@@ -88,7 +104,7 @@ struct Follow {
 struct Question {
     why: Why,
     /// What the app holds.
-    have: Option<Rev>,
+    have: Have,
     limit: usize,
 }
 
@@ -112,8 +128,24 @@ impl Sync {
             answers: FuturesUnordered::new(),
             seat: edge.front.enter(client),
             lost: false,
+            short: false,
+            calm: false,
+            due: None,
             _connected: edge.agents.client_connected(),
             edge,
+        }
+    }
+
+    /// The app reads details of which it gets only what changed.
+    pub fn set_short(&mut self) {
+        self.short = true;
+    }
+
+    /// Whether the phone saves data. What waits is written at once when it does not any more.
+    pub fn set_calm(&mut self, calm: bool) {
+        self.calm = calm;
+        if !calm {
+            self.due = self.due.map(|_| Instant::now());
         }
     }
 
@@ -170,7 +202,7 @@ impl Sync {
         let limit = params.limit.unwrap_or(ITEMS);
         let question = Question {
             why: Why::Open(id),
-            have: params.have.and_then(|have| have.rev),
+            have: params.have.unwrap_or_default(),
             limit: limit.clamp(1, PAGE_ITEMS as u64) as usize,
         };
         self.ask(params.session_id, question);
@@ -181,7 +213,7 @@ impl Sync {
         let session = new.id.clone();
         let question = Question {
             why: Why::Create(id, new),
-            have: None,
+            have: Have::default(),
             limit: ITEMS as usize,
         };
         self.ask(session, question);
@@ -201,6 +233,7 @@ impl Sync {
         if let Some(follow) = self.follows.get_mut(session) {
             follow.left = true;
             follow.told = None;
+            follow.held = None;
             follow.guard = None;
             if follow.questions.is_empty() {
                 self.follows.remove(session);
@@ -233,6 +266,9 @@ impl Sync {
                 self.answered(&session, result, frames);
             }
             () = self.list.due() => self.list.write(frames),
+            () = sleep_until(self.due.unwrap_or_else(Instant::now)), if self.due.is_some() => {
+                self.write_held(frames);
+            }
             change = self.changes.recv() => match change {
                 Ok(change) => self.change(&change, frames),
                 Err(RecvError::Lagged(_)) => self.catch_up(frames),
@@ -298,12 +334,27 @@ impl Sync {
                 return;
             }
         };
-        if events.prev == told && frames.notify("session.event", events) {
-            follow.told = Some(events.rev);
+        if events.prev == told && follow.write(events, self.short, self.calm, frames) {
+            if follow.held.is_some() && self.due.is_none() {
+                self.due = Some(Instant::now() + CALM);
+            }
         } else {
             // The app has it from an answer, or there is a hole, or it is too large for a frame.
             follow.missed = events.rev;
             self.go_on(&events.session_id);
+        }
+    }
+
+    fn write_held(&mut self, frames: &mut Frames) {
+        self.due = None;
+        let mut lost = Vec::new();
+        for (session, follow) in &mut self.follows {
+            if !follow.write_held(frames) {
+                lost.push(session.clone());
+            }
+        }
+        for session in lost {
+            self.go_on(&session);
         }
     }
 
@@ -353,14 +404,22 @@ impl Sync {
             self.requests.extend(open);
         }
         let requests = mem::take(&mut follow.requests);
+        // Before the answer, which holds it too.
+        follow.write_held(frames);
         match follow.questions.pop_front().map(|question| question.why) {
             Some(Why::Open(id)) => {
-                let opened = result.map(|(opened, guard)| follow.at(opened, guard));
-                frames.answer(id, opened);
+                let opened = result.map(|(opened, guard)| follow.at(opened, guard, self.short));
+                match opened {
+                    Ok(opened) if self.short => {
+                        let short = short::answer(&opened);
+                        frames.answer(id, short.map_err(|error| bug(&error)));
+                    }
+                    opened => frames.answer(id, opened),
+                }
             }
             Some(Why::Create(id, new)) => {
                 let created = result.map(|(opened, guard)| {
-                    let opened = follow.at(opened, guard);
+                    let opened = follow.at(opened, guard, self.short);
                     Created {
                         rev: opened.rev,
                         session: opened.session,
@@ -374,7 +433,7 @@ impl Sync {
                 });
                 frames.answer(id, created);
             }
-            Some(Why::Missed) => follow.tell_missed(session, result, frames),
+            Some(Why::Missed) => follow.tell_missed(session, result, self.short, frames),
             None => unreachable!("an answer to nothing"),
         }
         for request in requests {
@@ -393,7 +452,10 @@ impl Sync {
             if mem::take(&mut follow.missed) > told {
                 follow.questions.push_back(Question {
                     why: Why::Missed,
-                    have: Some(told),
+                    have: Have {
+                        rev: Some(told),
+                        first_item_id: None,
+                    },
                     // A state is not written, so it can be small.
                     limit: 1,
                 });
@@ -401,7 +463,7 @@ impl Sync {
         }
         if let Some(question) = follow.questions.front() {
             let handle = self.edge.core.session(session);
-            let reply = handle.open(question.have, question.limit);
+            let reply = handle.open(question.have.clone(), question.limit);
             let session = session.clone();
             let answer = async move { (session, reply.await) };
             self.answers.push(Box::pin(answer));
@@ -415,18 +477,72 @@ impl Sync {
 
 impl Follow {
     /// The app holds this state as soon as it reads the answer.
-    fn at(&mut self, opened: Opened, guard: Guard) -> Opened {
+    fn at(&mut self, opened: Opened, guard: Guard, short: bool) -> Opened {
         if !self.left {
             self.told = Some(opened.rev);
             self.guard = Some(guard);
+            self.shown = Shown::of(&opened.session).filter(|_| short);
         }
         opened
+    }
+
+    /// Writes changes that follow on what the app was told, or lets them wait for more. False when
+    /// the app could not read them.
+    fn write(
+        &mut self,
+        events: &SessionEvents,
+        short: bool,
+        calm: bool,
+        frames: &mut Frames,
+    ) -> bool {
+        let mut events = Cow::Borrowed(events);
+        if short {
+            short::shorten(events.to_mut(), &mut self.shown);
+        }
+        if calm && short::can_wait(&events) {
+            self.told = Some(events.rev);
+            let events = events.into_owned();
+            let is_enough = match &mut self.held {
+                Some(held) => short::join(held, events),
+                None => {
+                    self.held = Some(events);
+                    false
+                }
+            };
+            return !is_enough || self.write_held(frames);
+        }
+        if !self.write_held(frames) {
+            return false;
+        }
+        let rev = events.rev;
+        let is_written = frames.notify("session.event", events);
+        if is_written {
+            self.told = Some(rev);
+        } else {
+            self.shown = None;
+        }
+        is_written
+    }
+
+    /// False when the app could not read it. It is then told the difference.
+    fn write_held(&mut self, frames: &mut Frames) -> bool {
+        let Some(held) = self.held.take() else {
+            return true;
+        };
+        let is_written = frames.notify("session.event", &held);
+        if !is_written {
+            self.shown = None;
+            self.told = Some(held.prev);
+            self.missed = self.missed.max(held.rev);
+        }
+        is_written
     }
 
     fn tell_missed(
         &mut self,
         session: &SessionId,
         result: Result<(Opened, Guard)>,
+        short: bool,
         frames: &mut Frames,
     ) {
         let Some(prev) = self.told else {
@@ -449,11 +565,19 @@ impl Follow {
             frames.notify("session.event", change(prev, reset()));
             return;
         };
-        let opened = self.at(opened, guard);
+        let mut shown = self.shown.take();
+        let opened = self.at(opened, guard, short);
         let rev = opened.rev;
         let told = opened.mode == SyncMode::Delta
-            && (rev == prev || frames.notify("session.event", change(rev, difference(opened))));
+            && (rev == prev || {
+                let mut difference = change(rev, difference(opened));
+                if short {
+                    short::shorten(&mut difference, &mut shown);
+                }
+                frames.notify("session.event", difference)
+            });
         if !told {
+            self.shown = None;
             frames.notify("session.event", change(rev, reset()));
         }
     }

@@ -139,7 +139,7 @@ fn told(timeline: &mut Timeline) -> Vec<String> {
             ..
         } => format!("{item_id}@{offset}+{}", text.len()),
         SessionEvent::Reset { reason } => format!("reset: {reason}"),
-        SessionEvent::Unlisted => "?".to_string(),
+        SessionEvent::Patch { .. } | SessionEvent::Unlisted => "?".to_string(),
     };
     step(timeline).0.events.iter().map(name).collect()
 }

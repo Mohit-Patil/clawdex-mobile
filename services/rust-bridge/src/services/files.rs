@@ -5,6 +5,7 @@ use super::{
     blocking,
     content::Content,
     http::{invalid, percent_decode},
+    preview_image,
 };
 use crate::{
     core::{
@@ -22,11 +23,12 @@ use axum::{
     Json,
 };
 use chrono::DateTime;
+use flate2::{write::GzEncoder, Compression};
 use futures_util::stream;
 use serde_json::json;
 use std::{
     fs,
-    io::{self, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     ops::Range,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
@@ -37,6 +39,9 @@ use tokio::io::AsyncReadExt;
 pub const FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 const CHUNK_BYTES: u64 = 64 * 1024;
+
+/// Text of these sizes is packed. Less is not worth it, and more is read as it is sent.
+const PACKED: Range<u64> = 1024..8 * 1024 * 1024;
 
 const BINARY: HeaderName = HeaderName::from_static("x-clawdex-binary");
 const WIDTH: HeaderName = HeaderName::from_static("x-image-width");
@@ -65,12 +70,28 @@ pub async fn serve(
     let query = request.uri.query().unwrap_or_default().to_string();
     let found = blocking(move || {
         let path = path_param(&query)?;
-        Found::open(&rules.check(&path, Purpose::ReadFile, &in_session)?)
+        let max_pixel = max_pixel(&query)?;
+        let path = rules.check(&path, Purpose::ReadFile, &in_session)?;
+        let found = Found::open(&path, max_pixel)?;
+        Ok(found.answer(&request.method, &request.headers))
     });
-    match found.await {
-        Ok(found) => found.answer(&request.method, &request.headers),
-        Err(error) => error.into_response(),
-    }
+    found.await.unwrap_or_else(IntoResponse::into_response)
+}
+
+/// The most pixels that the longer side of a picture may have.
+fn max_pixel(query: &str) -> Result<Option<u32>> {
+    let asked = query
+        .split('&')
+        .find_map(|param| param.strip_prefix("maxPixel="));
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
+    let asked = asked
+        .parse()
+        .ok()
+        .filter(|asked| (1..=8_192).contains(asked));
+    let asked = asked.ok_or_else(|| invalid("maxPixel", "maxPixel is a number from 1 to 8192."))?;
+    Ok(Some(asked))
 }
 
 fn path_param(query: &str) -> Result<PathBuf> {
@@ -90,10 +111,12 @@ struct Found {
     /// In nanoseconds since 1970.
     changed: u128,
     content: Content,
+    /// The picture is wanted no larger than this.
+    max_pixel: Option<u32>,
 }
 
 impl Found {
-    fn open(path: &Path) -> Result<Self> {
+    fn open(path: &Path, max_pixel: Option<u32>) -> Result<Self> {
         let read = || {
             let mut file = fs::File::open(path)?;
             let facts = file.metadata()?;
@@ -103,6 +126,7 @@ impl Found {
                 changed: changed.map_or(0, |time| time.as_nanos()),
                 content: Content::of(&mut file)?,
                 file,
+                max_pixel,
             })
         };
         let found = read().map_err(|error: io::Error| {
@@ -118,9 +142,20 @@ impl Found {
         Ok(found)
     }
 
-    fn answer(self, method: &Method, asked: &HeaderMap) -> Response {
+    /// The picture with fewer pixels, when that is asked for and makes it smaller.
+    fn scaled(&mut self) -> Option<Vec<u8>> {
+        let scaled = preview_image::scaled(&self.file, &self.content, self.bytes, self.max_pixel?)?;
+        self.content.mime = Some(scaled.mime);
+        self.content.size = Some(scaled.size);
+        Some(scaled.bytes)
+    }
+
+    fn answer(mut self, method: &Method, asked: &HeaderMap) -> Response {
         let bytes = self.bytes;
-        let etag = format!("\"{bytes:x}-{:x}\"", self.changed);
+        let etag = match self.max_pixel {
+            Some(pixel) => format!("\"{bytes:x}-{:x}-{pixel}\"", self.changed),
+            None => format!("\"{bytes:x}-{:x}\"", self.changed),
+        };
         let mut headers = vec![
             (header::ETAG, etag.clone()),
             (header::ACCEPT_RANGES, "bytes".to_string()),
@@ -137,6 +172,7 @@ impl Found {
         if has_current_copy(asked, &etag) {
             return (StatusCode::NOT_MODIFIED, AppendHeaders(headers)).into_response();
         }
+        let scaled = self.scaled();
 
         let mime = match self.content.mime {
             Some("text/plain") => "text/plain; charset=utf-8",
@@ -151,12 +187,31 @@ impl Found {
             headers.push((HEIGHT, height.to_string()));
         }
 
+        if let Some(scaled) = scaled {
+            headers.push((header::CONTENT_LENGTH, scaled.len().to_string()));
+            let body = if method == Method::HEAD {
+                Body::empty()
+            } else {
+                scaled.into()
+            };
+            return (AppendHeaders(headers), body).into_response();
+        }
+        if !self.content.binary {
+            headers.push((header::VARY, "Accept-Encoding".to_string()));
+        }
         if method == Method::HEAD {
             headers.push((header::CONTENT_LENGTH, bytes.to_string()));
             return AppendHeaders(headers).into_response();
         }
         match wanted_part(asked, &etag, bytes) {
             Ok(None) => {
+                if let Some(packed) = self.packed(asked) {
+                    // These are other bytes than those of the file, so the tag is a weak one.
+                    headers[0].1 = format!("W/{etag}");
+                    headers.push((header::CONTENT_ENCODING, "gzip".to_string()));
+                    headers.push((header::CONTENT_LENGTH, packed.len().to_string()));
+                    return (AppendHeaders(headers), Body::from(packed)).into_response();
+                }
                 headers.push((header::CONTENT_LENGTH, bytes.to_string()));
                 (AppendHeaders(headers), send(self.file, 0..bytes)).into_response()
             }
@@ -176,6 +231,37 @@ impl Found {
             }
         }
     }
+}
+
+impl Found {
+    /// The text packed with gzip, for a client that can read that.
+    fn packed(&self, asked: &HeaderMap) -> Option<Vec<u8>> {
+        if self.content.binary || !PACKED.contains(&self.bytes) || !reads_gzip(asked) {
+            return None;
+        }
+        let mut file = &self.file;
+        let packed = file.seek(SeekFrom::Start(0)).and_then(|_| {
+            let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+            io::copy(&mut file.take(PACKED.end), &mut packed)?;
+            packed.finish()
+        });
+        packed.ok()
+    }
+}
+
+fn reads_gzip(asked: &HeaderMap) -> bool {
+    let known = asked.get_all(header::ACCEPT_ENCODING).iter();
+    known
+        .filter_map(|words| words.to_str().ok())
+        .flat_map(|words| words.split(','))
+        .any(|word| match word.trim().split_once(';') {
+            Some((word, weight)) => {
+                let weight = weight.trim().strip_prefix("q=");
+                let weight = weight.and_then(|weight| weight.parse::<f32>().ok());
+                word.trim() == "gzip" && weight.is_some_and(|weight| weight > 0.0)
+            }
+            None => word.trim() == "gzip",
+        })
 }
 
 fn has_current_copy(asked: &HeaderMap, etag: &str) -> bool {

@@ -11,7 +11,7 @@ use crate::{
         error::{CoreError, Result},
         model::{
             ErrorCode, HistoryPage, Item, ItemBody, Opened, Part, PartChunk, Request, RequestState,
-            Rev, SessionDetail, SyncMode, Turn,
+            Rev, SessionDetail, SyncMode, Turn, Unchanged,
         },
     },
     id::instance,
@@ -30,6 +30,7 @@ impl Timeline {
         let taken = ENVELOPE_BYTES + json_len(&session) + json_len(&requests);
         let room = FRAME_BYTES.saturating_sub(taken);
         let delta = have.and_then(|have| self.changed_after(have, room));
+        let known = have.filter(|_| delta.is_some());
         let (mode, page) = match delta {
             Some(changed) => (SyncMode::Delta, changed),
             None => (SyncMode::Snapshot, self.page(self.items.len(), limit, room)),
@@ -42,7 +43,17 @@ impl Timeline {
             items: page.items,
             requests,
             before: page.before,
+            unchanged: Unchanged {
+                options: known.is_some_and(|have| have >= self.options_rev),
+                commands: known.is_some_and(|have| have >= self.commands_rev),
+            },
         }
+    }
+
+    /// Where the items before this one are. `None` when there are none, or when it is not here.
+    pub fn before_item(&self, item_id: &str) -> Option<String> {
+        let at = self.item_at.get(item_id).copied();
+        at.filter(|at| *at > 0).map(|at| self.cursor(at))
     }
 
     /// The session as an answer or a change shows it.

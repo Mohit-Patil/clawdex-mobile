@@ -1,0 +1,14 @@
+{
+  "name": "client.setState.calm.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "client.setState",
+    "params": {
+      "foreground": true,
+      "calm": true
+    }
+  }
+}

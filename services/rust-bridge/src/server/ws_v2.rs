@@ -1,6 +1,7 @@
 //! The socket of the new apps, `GET /v2/rpc` (docs/bridge-protocol.md, section 1): it carries the
 //! frames of `v2::Client`, and it ends connections that are of no use.
 
+use super::pack::Packer;
 use crate::v2::{Client, Edge, REQUEST_BYTES};
 use axum::{
     extract::{
@@ -92,6 +93,7 @@ async fn serve(socket: WebSocket, mut client: Client, mut ending: watch::Receive
         sink,
         waiting: VecDeque::new(),
         bytes: 0,
+        packer: None,
     };
     let start = Instant::now();
     let mut ping = interval_at(start + PING, PING);
@@ -133,8 +135,12 @@ async fn serve(socket: WebSocket, mut client: Client, mut ending: watch::Receive
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break None,
             },
         }
-        for frame in client.take_frames() {
-            out.push(frame);
+        if client.is_packed() && out.packer.is_none() {
+            out.packer = Some(Packer::new());
+        }
+        let frames = client.take_frames();
+        if !frames.into_iter().all(|frame| out.push(frame)) {
+            break None;
         }
         if out.bytes > WAITING_BYTES || client.is_lost() {
             // It gets the state when it connects again.
@@ -183,14 +189,28 @@ async fn goodbye(mut out: Out, mut stream: SplitStream<WebSocket>, end: Option<(
 struct Out {
     sink: SplitSink<WebSocket, Message>,
     waiting: VecDeque<Message>,
-    /// Text in `waiting`.
+    /// Bytes of the frames in `waiting`.
     bytes: usize,
+    /// For an app that accepts packed frames.
+    packer: Option<Packer>,
 }
 
 impl Out {
-    fn push(&mut self, frame: String) {
-        self.bytes += frame.len();
-        self.waiting.push_back(Message::text(frame));
+    /// False when it cannot be packed. The app could not read what comes after it.
+    fn push(&mut self, frame: String) -> bool {
+        let message = match &mut self.packer {
+            Some(packer) => match packer.pack(&frame) {
+                Ok(packed) => Message::binary(packed),
+                Err(why) => {
+                    eprintln!("bug: a frame was not packed: {why}");
+                    return false;
+                }
+            },
+            None => Message::text(frame),
+        };
+        self.bytes += size(&message);
+        self.waiting.push_back(message);
+        true
     }
 
     /// An app that reads slowly has to see it in time, so it goes in front.
@@ -206,13 +226,20 @@ impl Out {
             }
             ready!(self.sink.poll_ready_unpin(cx))?;
             if let Some(message) = self.waiting.pop_front() {
-                if let Message::Text(text) = &message {
-                    self.bytes -= text.len();
-                }
+                self.bytes -= size(&message);
                 self.sink.start_send_unpin(message)?;
             }
         })
         .await
+    }
+}
+
+/// Of a frame that carries something, not of a ping.
+fn size(message: &Message) -> usize {
+    match message {
+        Message::Text(text) => text.len(),
+        Message::Binary(bytes) => bytes.len(),
+        _ => 0,
     }
 }
 

@@ -51,7 +51,7 @@ fn write(timeline: &mut Timeline, event: SessionEvent) {
             timeline.session_mut().queue = session.queue;
             follow(timeline, &session.row);
         }
-        SessionEvent::Reset { .. } | SessionEvent::Unlisted => {}
+        SessionEvent::Reset { .. } | SessionEvent::Patch { .. } | SessionEvent::Unlisted => {}
     }
 }
 

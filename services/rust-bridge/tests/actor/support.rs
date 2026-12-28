@@ -131,7 +131,7 @@ impl Bridge {
     }
 
     pub async fn open(&self) -> (Opened, Guard) {
-        self.session().open(None, 100).await.unwrap()
+        self.session().open(Have::default(), 100).await.unwrap()
     }
 
     pub fn user(&self, id: &str, text: &str) {

@@ -4,8 +4,8 @@ use super::{Loaded, Registry};
 use crate::core::{
     api::{Guard, Outgoing, QueueChange, Reply, SessionApi, Whole},
     model::{
-        HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueResult, Rev, SendResult,
-        SessionDetail, SessionId, StopResult,
+        Have, HistoryPage, Lock, Opened, OptionValue, Part, PartChunk, QueueResult, Rev,
+        SendResult, SessionDetail, SessionId, StopResult,
     },
 };
 use std::sync::Arc;
@@ -26,7 +26,7 @@ impl Handle {
 }
 
 impl SessionApi for Handle {
-    fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)> {
+    fn open(&self, have: Have, limit: usize) -> Reply<(Opened, Guard)> {
         let registry = &self.registry;
         registry.call_now(&self.id, |session| session.open(have, limit))
     }

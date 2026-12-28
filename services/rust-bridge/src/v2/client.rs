@@ -11,8 +11,8 @@ use crate::{
         api::{NewSession, Reply},
         error::{CoreError, Result},
         model::{
-            ClientStateParams, Empty, ErrorCode, FrameId, HelloParams, HelloResult, OldSide,
-            ProtocolRange, SessionParams,
+            Accept, ClientStateParams, Empty, ErrorCode, FrameId, HelloParams, HelloResult,
+            OldSide, ProtocolRange, SessionParams,
         },
     },
     cut,
@@ -43,6 +43,7 @@ pub struct Client {
     frames: Frames,
     greeted: Option<Greeted>,
     host: Option<String>,
+    is_packed: bool,
 }
 
 /// What an app has since it said `hello`.
@@ -69,6 +70,7 @@ impl Client {
             frames: Frames::default(),
             greeted: None,
             host: None,
+            is_packed: false,
         }
     }
 
@@ -136,6 +138,11 @@ impl Client {
         self.frames.take()
     }
 
+    /// Whether the app accepts `deflate`. From the answer to that `hello` on every frame is packed.
+    pub fn is_packed(&self) -> bool {
+        self.is_packed
+    }
+
     pub fn is_greeted(&self) -> bool {
         self.greeted.is_some()
     }
@@ -179,6 +186,10 @@ impl Client {
             starting: None,
             replies: FuturesUnordered::new(),
         });
+        self.is_packed |= hello.accepts.contains(&Accept::Deflate);
+        if hello.accepts.contains(&Accept::Patch) {
+            greeted.sync.set_short();
+        }
         greeted.sync.hello(hello.resume.as_ref())
     }
 }
@@ -206,8 +217,11 @@ impl Greeted {
                 }
                 "client.setState" => {
                     let set = params(call.params);
-                    let set = set.map(|ClientStateParams { foreground }| {
+                    let set = set.map(|ClientStateParams { foreground, calm }| {
                         self.sync.seat().set_in_front(foreground);
+                        if let Some(calm) = calm {
+                            self.sync.set_calm(calm);
+                        }
                         Empty {}
                     });
                     frames.answer(id, set);

@@ -20,7 +20,11 @@
       "resume": {
         "instanceId": "in_01KDA7M2Q4",
         "listRev": 1841
-      }
+      },
+      "accepts": [
+        "deflate",
+        "patch"
+      ]
     }
   }
 }

@@ -216,7 +216,7 @@ async fn s17_a_session_that_nobody_looks_at_makes_room() {
         let session = bridge
             .registry
             .session(&SessionId(format!("codex:{own_id}")));
-        let open = tokio::spawn(session.open(None, 100));
+        let open = tokio::spawn(session.open(Have::default(), 100));
         settled().await;
         let mut was_read = false;
         // Whoever is watched is followed at the same time.

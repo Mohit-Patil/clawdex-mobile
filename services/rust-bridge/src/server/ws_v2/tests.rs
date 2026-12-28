@@ -2,6 +2,7 @@
 //! only moves when everybody waits.
 
 use super::*;
+use crate::server::pack::tests::Unpacker;
 use crate::{
     core::{hub::Change, model::*},
     testing::{edge, frames, result, FakeCore},
@@ -188,6 +189,33 @@ async fn an_app_gets_answers_and_changes_until_it_says_goodbye() {
     assert!(app.0.next().await.is_none());
     assert_eq!(took, Duration::ZERO);
     assert_eq!(server.edge.front.sockets(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_that_accepts_it_gets_packed_frames() {
+    let server = Server::start();
+    let mut app = server.connect(65_536).await;
+    let mut unpacker = Unpacker::new();
+    let mut bytes = 0;
+    let mut read = async |app: &mut App<DuplexStream>| loop {
+        match app.0.next().await.unwrap().unwrap() {
+            Frame::Binary(packed) => {
+                bytes += packed.len();
+                return serde_json::from_str::<Value>(&unpacker.unpack(&packed)).unwrap();
+            }
+            Frame::Ping(_) => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    app.send(&frames("hello.resume.request")[0]).await;
+    assert!(read(&mut app).await["result"].is_object());
+    app.send(&frames("session.open.request")[0]).await;
+    let opened = read(&mut app).await;
+    let rev = opened["result"]["rev"].as_u64().unwrap();
+    server.change(rev + 1, &"x".repeat(50_000));
+    let change = read(&mut app).await;
+    assert_eq!(change["params"]["prev"], rev);
+    assert!(bytes < 12_000, "{bytes}");
 }
 
 #[tokio::test(start_paused = true)]

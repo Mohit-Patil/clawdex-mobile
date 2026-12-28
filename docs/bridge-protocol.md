@@ -13,7 +13,7 @@ The legacy contract on `GET /rpc` is a different protocol. It is described in [`
 | Thing | Rule |
 |---|---|
 | Socket | `GET /v2/rpc`, WebSocket. `ws://` on a private network, `wss://` when the user put TLS in front. |
-| Frames | Text frames only. One JSON object per frame, UTF-8. No batches. A binary frame closes the socket with code 1003. |
+| Frames | One JSON object per frame, UTF-8. No batches. The client writes text frames only; a binary frame closes the socket with code 1003. The bridge writes text frames too, unless the client accepts packed ones (1.1). |
 | Size | The bridge never sends a frame above `limits.frameBytes` (262,144 bytes). The bridge accepts frames up to `limits.requestBytes` (1,048,576 bytes); a larger frame closes the socket with code 1009. File bytes never travel on the socket. |
 | Keep-alive | The bridge sends a WebSocket ping every 20 s and closes a socket that did not answer for 40 s. The bridge answers every ping of a client with a pong at once. A client that can see pings treats 45 s without any frame or ping as a dead socket and reconnects. A client that cannot see them (`URLSessionWebSocketTask` answers pings itself and hides them) sends its own ping every 20 s and treats 10 s without the pong as a dead socket. |
 | Files | `POST /v2/uploads` and `GET /v2/files` over HTTP on the same host and port (section 12). |
@@ -32,6 +32,14 @@ Close codes the bridge uses:
 | 4008 | This client fell too far behind: more than 4 MiB of frames were waiting, or it missed more changes than the bridge remembers. | Reconnect and resume. Nothing is lost, because resume is by state. |
 
 iOS note. `URLSessionWebSocketTask.maximumMessageSize` defaults to 1 MiB, which is above `frameBytes`. No frame of the bridge is larger than `frameBytes`, whatever a message, a queue or an output holds: long texts are cut and read in pages (6.5, 6.8, section 11). Plain `ws://` works under every App Transport Security policy that was tested. Plain `http://` to a Tailscale address (`100.64.0.0/10`) or a `*.ts.net` name needs the ATS exception keys described in the iOS design; with them, uploads and downloads work on the same hosts as the socket.
+
+### 1.1 Packed frames
+
+A client that names `deflate` in `accepts` of `hello` gets the answer to that call, and every frame after it, as a **binary** frame. All binary frames of one socket together are one raw DEFLATE stream (RFC 1951, no zlib or gzip header). The bridge flushes the stream after each frame, so each frame can be unpacked as soon as it is there, and one frame unpacked is one JSON text. The stream remembers what earlier frames said, which is what makes it small: a client unpacks every binary frame, in order, with one inflater per socket, also those whose content it ignores.
+
+`limits.frameBytes` is the size of the unpacked text. A client ends the socket when a frame unpacks to more than that.
+
+A bridge that does not know the word keeps writing text, and so does one that refuses the `hello`. A client therefore reads both kinds at any time. A socket on which packing began stays packed.
 
 ## 2. Authentication
 
@@ -407,6 +415,7 @@ Opens the session of this socket, negotiates the protocol number and returns eve
 | `client.deviceId` | string | yes | Stable per installation. Ties this socket to the device's push registration. |
 | `resume.instanceId` | string | no | The `bridge.instanceId` the client last saw. |
 | `resume.listRev` | integer | no | The list counter the client holds. |
+| `accepts` | array of strings | no | Shorter forms that the client can read. `deflate`: packed frames (1.1). `patch`: of a session's detail only what changed (9.1), and no lists the client has in the answer to `session.open` (8.3). Without a word the client gets the long form. |
 
 | Result | Type | Meaning |
 |---|---|---|
@@ -762,7 +771,8 @@ Reconnection to the same bridge instance:
   "params": {
     "protocol": {"min": 1, "max": 1},
     "client": {"name": "clawdex-ios", "version": "6.0.0", "platform": "ios", "deviceId": "d_3f9a52c17e04"},
-    "resume": {"instanceId": "in_01KDA7M2Q4", "listRev": 1841}
+    "resume": {"instanceId": "in_01KDA7M2Q4", "listRev": 1841},
+    "accepts": ["deflate", "patch"]
   }
 }
 ```
@@ -1305,7 +1315,14 @@ Restarts the bridge without changing its version. No params. Result: `update` (t
 
 #### `client.setState`
 
-Tells the bridge whether the app is in front. The bridge sends no push for a session to a device that has a socket in front and is subscribed to that session. A new socket counts as in front until told otherwise, and stops counting when it misses a pong (section 16). A socket can outlive a short time in the background: send `foreground: true` when the app comes back. Params: `foreground` (bool, required). Result: empty.
+Tells the bridge whether the app is in front. The bridge sends no push for a session to a device that has a socket in front and is subscribed to that session. A new socket counts as in front until told otherwise, and stops counting when it misses a pong (section 16). A socket can outlive a short time in the background: send `foreground: true` when the app comes back.
+
+| Param | Type | Req | Meaning |
+|---|---|---|---|
+| `foreground` | bool | yes | |
+| `calm` | bool | no | The phone saves data, for example in Low Data Mode. A `session.event` that holds nothing but text that grew and the use of the context then waits up to 500 ms for more, and text that belongs together arrives in one piece. Everything else is told at once, after the text that waited. Without the field nothing changes; a new socket is not calm. |
+
+Result: empty.
 
 <!-- fixture: client.setState.request -->
 ```json
@@ -1315,6 +1332,28 @@ Tells the bridge whether the app is in front. The bridge sends no push for a ses
 <!-- fixture: client.setState.response -->
 ```json
 {"jsonrpc": "2.0", "id": 6, "result": {}}
+```
+
+<!-- fixture: client.setState.calm.request -->
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "client.setState",
+  "params": {
+    "foreground": true,
+    "calm": true
+  }
+}
+```
+
+<!-- fixture: client.setState.calm.response -->
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "result": {}
+}
 ```
 
 ### 8.2 Agents
@@ -2361,19 +2400,22 @@ Returns the session's state and subscribes this socket to its events. Opening ne
 |---|---|---|---|
 | `sessionId` | string | yes | |
 | `have.rev` | integer | no | The session counter the client holds. Send it only when the stored `instanceId` equals the current one. |
+| `have.firstItemId` | string | no | The oldest item the client holds, when it let go of older ones and has no cursor for them. |
 | `limit` | integer | no | Items in a snapshot. Default 60, at most `limits.pageItems`. |
 
 | Result | Type | Meaning |
 |---|---|---|
 | `mode` | string | `snapshot`: replace the client's copy of this session with the result, unless `history.state` is not `ready` (section 10, step 8). `delta`: upsert the returned turns and items by id; everything else the client holds is still valid. |
 | `rev` | integer | The session counter this answer matches. |
-| `session` | Session | Always complete. |
+| `session` | Session | Complete, with one exception: for a client that accepts `patch`, a delta leaves out `options`, `commands` or both when they did not change after `have.rev`. The client keeps the ones it holds. |
 | `turns` | array of Turn | Snapshot: the turns of the returned items. Delta: turns changed after `have.rev`. |
 | `items` | array of Item | Snapshot: the newest items, in timeline order (rising `seq`), with no hole between them. Delta: items changed after `have.rev`, in timeline order; some can be older than everything the client holds (section 10, step 11). |
 | `requests` | array of Request | The open requests of this session, complete, oldest first. A request can be older than the items of a snapshot; it is shown as a card all the same. |
-| `before` | string, opt | Snapshot: cursor for older items, `null` when there are none. Always `null` in a delta: keep the cursor you hold. |
+| `before` | string, opt | Snapshot: cursor for older items, `null` when there are none. In a delta it is `null`, and the client keeps the cursor it holds. Only when `have.firstItemId` was sent and that item is known, it is the cursor for what is older than that item, or `null` when nothing is. |
 
 The bridge answers with `delta` when `have.rev` is still valid for this session and the changed objects fit one frame (at most 200 objects and `frameBytes`); otherwise with `snapshot`. A snapshot never exceeds `frameBytes`: the bridge returns fewer items than `limit` when needed.
+
+A client that sent `have.firstItemId` and gets a delta with `before: null` cannot tell "nothing older" from "the bridge does not know the item" (or does not know the field). If it did let go of older items, it opens the session again without `have`.
 
 When the bridge has not read this session's history yet, the call waits for the agent: normally well under a second, at most 5 s. If the read is still running then, the result is a snapshot with `history.state` `loading` and the items the bridge holds, often none; when the read ends the bridge sends a `reset` event and the client opens the session again. If the agent cannot be asked, the result is a snapshot with `history.state` `unavailable`, `history.message` and the items the bridge holds; that is not an error. In both cases a client keeps showing its cached copy (section 10, step 8).
 
@@ -2976,6 +3018,131 @@ With a known `rev`:
     ],
     "requests": [],
     "before": null
+  }
+}
+```
+
+The same for a client that accepts `patch`, has only the newest items and holds the lists of the detail:
+
+<!-- fixture: session.open.short.request -->
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "method": "session.open",
+  "params": {
+    "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+    "have": {
+      "rev": 2207,
+      "firstItemId": "msg_0b7d1e"
+    },
+    "limit": 60
+  }
+}
+```
+
+<!-- fixture: session.open.short.response -->
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "result": {
+    "mode": "delta",
+    "rev": 2231,
+    "session": {
+      "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "agentId": "codex",
+      "title": "Fix flaky upload test",
+      "cwd": "/home/dev/app",
+      "createdAt": 1798189331000,
+      "updatedAt": 1798190172870,
+      "phase": "idle",
+      "phaseAt": 1798190172870,
+      "activeTurnId": null,
+      "activeTurnStartedAt": null,
+      "lastTurn": {
+        "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+        "state": "completed",
+        "endReason": "end_turn",
+        "endedAt": 1798190172870
+      },
+      "open": {
+        "approvals": 0,
+        "questions": 0
+      },
+      "queued": 0,
+      "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+      "unread": true,
+      "seenAt": 1798190040000,
+      "archived": false,
+      "origin": "bridge",
+      "lock": "none",
+      "elsewhereAt": null,
+      "listRev": 1844,
+      "queue": {
+        "held": null,
+        "items": []
+      },
+      "can": {
+        "send": true,
+        "steer": false,
+        "stop": false,
+        "queue": true,
+        "fork": true,
+        "rename": true,
+        "delete": true,
+        "images": true,
+        "release": false,
+        "setOptions": true
+      },
+      "usage": {
+        "used": 58210,
+        "size": 200000
+      },
+      "history": {
+        "state": "ready"
+      }
+    },
+    "turns": [
+      {
+        "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+        "origin": "user",
+        "state": "completed",
+        "startedAt": 1798190020002,
+        "endedAt": 1798190172870,
+        "endReason": "end_turn",
+        "error": null,
+        "messageId": "6f1d2c1e-0c7b-4e0e-9a51-0d0e6f1b2a33",
+        "finalItemId": "msg_0b7d1e",
+        "files": [
+          {
+            "path": "src/upload.ts",
+            "change": "modify",
+            "added": 6,
+            "removed": 2
+          }
+        ],
+        "steps": 2,
+        "rev": 2231
+      }
+    ],
+    "items": [
+      {
+        "id": "msg_0b7d1e",
+        "seq": 7,
+        "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+        "kind": "assistant",
+        "status": "done",
+        "createdAt": 1798190170114,
+        "title": "Codex",
+        "text": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+        "textBytes": 90,
+        "truncated": false,
+        "rev": 2230
+      }
+    ],
+    "requests": [],
+    "before": "c_3"
   }
 }
 ```
@@ -5121,6 +5288,7 @@ The bridge sends six notifications. A client that does not know a notification i
 | Event `type` | Fields | What the client does |
 |---|---|---|
 | `session` | `session` (Session) | Replace the session detail. |
+| `patch` | `session` (some fields of a Session) | Only for a client that accepts `patch`, in place of `session`. Set these fields of the session detail that the client holds; `null` takes a field away. Every other field stays. A field is always whole: a changed queue is the new queue. |
 | `turn` | `turn` (Turn) | Insert or replace by `id`. |
 | `item` | `item` (Item) | Insert or replace by `id`. The item's place is its `seq`: a new item has a higher `seq` than every item of the session, a replaced item keeps its `seq`. The full item wins over anything deltas built, with the one exception of step 13 in section 10 (a cut text). An item that lies before everything the client holds is dropped (step 11). |
 | `delta` | `itemId`, `field` (`text` or `output`), `offset`, `text` | Append `text` to the item's text, or to its output tail. `offset` is the number of bytes of that field that came before this delta. A delta for an item the client does not hold is ignored. |
@@ -5129,7 +5297,7 @@ The bridge sends six notifications. A client that does not know a notification i
 
 Pacing. The bridge merges deltas: at most one delta per item and field every 50 ms, and at most 8,192 bytes of command output per delta (older output of a fast command is skipped in the stream; `output.bytes` and `item.read` have all of it). An item that was skipped ahead says so through its offset: see step 13 of section 10.
 
-Cost. While an agent streams text and nothing else, a subscribed socket gets at most 20 frames a second for that session, each with one `delta` event and at most 400 bytes beside the text it carries. Streamed text writes no `session` event and no `sessions.changed` frame: `updatedAt` and `preview` do not move with it (6.2). A `session` event carries the whole detail with its options, and is written only when the detail changes: a turn starts or ends, a request opens or closes, the queue or an option changes, the agent reports its use of the context.
+Cost. While an agent streams text and nothing else, a subscribed socket gets at most 20 frames a second for that session, each with one `delta` event and at most 400 bytes beside the text it carries. Streamed text writes no `session` event and no `sessions.changed` frame: `updatedAt` and `preview` do not move with it (6.2). A `session` event carries the whole detail with its options, and is written only when the detail changes: a turn starts or ends, a request opens or closes, the queue or an option changes, the agent reports its use of the context. For a client that accepts `patch` the bridge remembers which detail the socket was told, and writes only the fields that differ from it: a long list of models or commands then travels once. When it cannot be sure what the client holds, it writes the whole detail as a `session` event, so a client that accepts `patch` reads both.
 
 <!-- fixture: session.event.notification -->
 ```json
@@ -5357,6 +5525,31 @@ Cost. While an agent streams text and nothing else, a subscribed socket gets at 
           },
           "usage": {"used": 58210, "size": 200000},
           "history": {"state": "ready"}
+        }
+      }
+    ]
+  }
+}
+```
+
+<!-- fixture: session.event.patch.notification -->
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "session.event",
+  "params": {
+    "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+    "prev": 2240,
+    "rev": 2241,
+    "events": [
+      {
+        "type": "patch",
+        "session": {
+          "usage": {
+            "used": 48210,
+            "size": 258400
+          },
+          "updatedAt": 1798190131000
         }
       }
     ]
@@ -6395,7 +6588,7 @@ The client stores, per bridge: `instanceId`, `listRev`, the session rows, and pe
 **Open a session**
 
 7. For every session on screen call `session.open`. Send `have.rev` only if step 3 kept it. `not_found` is final only when the session's agent has `listedAt`. Otherwise keep the cached copy on screen and call again after the next `agents.changed`.
-8. Apply the response. `snapshot` with `history.state` `ready`: replace turns and items of that session with the result and store `before`. `snapshot` with any other `history.state`: keep the cached turns and items, mark them as not current and show `history.message` when there is one; after `loading` a `reset` event follows. `delta`: upsert `turns` and `items` as in step 11. In every case replace the session detail, replace the session's open requests with `requests`, and store `rev`.
+8. Apply the response. `snapshot` with `history.state` `ready`: replace turns and items of that session with the result and store `before`. `snapshot` with any other `history.state`: keep the cached turns and items, mark them as not current and show `history.message` when there is one; after `loading` a `reset` event follows. `delta`: upsert `turns` and `items` as in step 11. In every case replace the session detail (but keep the lists that a delta leaves out, 8.3), replace the session's open requests with `requests`, and store `rev`.
 
 **Stay correct**
 
@@ -6409,7 +6602,7 @@ The client stores, per bridge: `instanceId`, `listRev`, the session rows, and pe
 
 **Leave and come back**
 
-16. When a session leaves the screen for good, call `session.leave`. When the app goes to the background, call `client.setState {foreground: false}`; the system will close the socket soon after. If the socket is still alive when the app comes back, call `client.setState {foreground: true}`.
+16. When a session leaves the screen, call `session.leave`: the rows of the list tell how it goes on, and with `have.rev` it costs little to open it again. An app that switches back and forth can wait a few seconds first. When the app goes to the background, call `client.setState {foreground: false}`; the system will close the socket soon after. If the socket is still alive when the app comes back, call `client.setState {foreground: true}`.
 17. When the socket dies, reconnect with back-off (1 s, 2 s, 5 s, then every 10 s) and start at step 1. Nothing is replayed: step 2 and step 7 return what changed, or a snapshot when too much changed.
 
 **Send**
@@ -6589,12 +6782,14 @@ Returns a file from the computer: an uploaded attachment, an image an agent ment
 | `Authorization` | yes | |
 | `Range` | no | One byte range. The answer is 206 with `Content-Range`, or 416 `invalid_params` when the range lies outside the file. |
 | `If-None-Match` | no | The `ETag` of a cached copy. The answer is 304 when it still matches. |
+| `maxPixel` | no | A picture is wanted for a place this many pixels wide and high at most, from 1 to 8,192. See below. |
+| `Accept-Encoding` | no | With `gzip`, text of 1 KiB to 8 MiB is packed (`Content-Encoding: gzip`), unless a range is asked for. |
 
 | Response header | Meaning |
 |---|---|
 | `Content-Type` | Detected from the content. Text files are `text/plain; charset=utf-8`. |
 | `Content-Length` | Always present. `HEAD` returns it without a body, so the client can decide before downloading. |
-| `ETag`, `Last-Modified` | Derived from size and modification time. |
+| `ETag`, `Last-Modified` | Derived from size and modification time, the `ETag` also from `maxPixel`. A packed answer has the same tag as a weak one (`W/"..."`); both match. |
 | `Accept-Ranges` | `bytes` |
 | `Cache-Control` | `private, max-age=0, must-revalidate`: cache, but ask with `If-None-Match`. |
 | `X-Clawdex-Binary` | `1` when the first 8 KiB hold a NUL byte or are not UTF-8, else `0`. |
@@ -6607,7 +6802,7 @@ Which paths are served:
 - Never, in either mode: the bridge's own state folder (`~/.clawdex`) and its environment file. These hold the token and saved credentials.
 - Folders are 400 `invalid_params`, and so is a request without `path`. Files above `limits.fileBytes` (64 MiB) are 413 `too_large`. A disk that does not answer in time is 408 `timeout`.
 
-The bridge does not scale images. The app downsamples while decoding; the size headers let it reserve the right box first.
+Smaller pictures. With `maxPixel` the bridge scales a PNG, JPEG or WebP picture down so that its longer side has at most that many pixels, turned the way its camera data say, and sends it as a JPEG, or as a PNG when something in it is transparent. `Content-Type`, `Content-Length` and the size headers are then those of the smaller picture. It sends the file as it is when that is at most 96 KiB, when it moves (GIF), when it is of another kind or cannot be read, when it has more than 64 million pixels, and when the result would not be at least a tenth smaller. So a client looks at `Content-Type`, not at the name of the file. A bridge that does not know `maxPixel` sends the file as it is. An app shows such a picture in a row of the chat and asks for the whole file when the person opens it.
 
 <!-- fixture: http.file -->
 ```json
@@ -6631,6 +6826,34 @@ The bridge does not scale images. The app downsamples while decoding; the size h
       "X-Image-Height": "600"
     },
     "bodyBytes": 20480
+  }
+}
+```
+
+<!-- fixture: http.file.preview -->
+```json
+{
+  "request": {
+    "method": "GET",
+    "path": "/v2/files?path=%2Fhome%2Fdev%2Fapp%2Fdocs%2Fchart.png&maxPixel=1200",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "image/jpeg",
+      "Content-Length": "148302",
+      "ETag": "\"1f4a10-67c0a1b2-1200\"",
+      "Last-Modified": "Fri, 25 Dec 2026 09:15:02 GMT",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "private, max-age=0, must-revalidate",
+      "X-Clawdex-Binary": "1",
+      "X-Image-Width": "1200",
+      "X-Image-Height": "780"
+    },
+    "bodyBytes": 148302
   }
 }
 ```
@@ -7550,6 +7773,7 @@ Both sides must accept what they do not know. The fallbacks:
 | Content block type in an item | Shows "[attachment]". |
 | Error `data.code` | Shows `message`; uses `retryable`. |
 | `features` entry | Ignores it. |
+| `accepts` entry sent by a client | The bridge ignores it. |
 | Param field sent by a client | The bridge ignores it. |
 | `delivery` value | The bridge treats it as `auto`. |
 | Content block type sent by a client, `op`, `part`, `action`, push `provider` | The bridge answers `invalid_params`. |
@@ -7780,7 +8004,6 @@ These names have no example either: `HEAD`, `clawdex/bridge-pair`, `clawdex/brid
 | A label for what steering does on an agent | Each send reports what happened (`steered` or `queued`). |
 | Typing credentials (API keys) on the phone | A secret typed on the phone would pass through the bridge into the agent's own store. Methods of kind `apiKey` carry the command to run on the computer. |
 | Changes against a base branch | It needs a rule for what the base is. It can be added later without breaking anything. |
-| A download scaled to a width | Scaling needs an image decoder on every build target. The app downsamples while decoding; the bridge sends the pixel size in headers and in content blocks. |
 | A "busy" error | A busy session queues the message; there is nothing to refuse. |
 | ISO-8601 timestamps | Times are integers in milliseconds. Numbers sort and subtract without parsing and have one form. |
 | Changing a queued message in place | Remove it and send the new text (6.7). An op that edits in place would need its own rules for a message that starts while it is being edited. |
@@ -7804,6 +8027,8 @@ These names have no example either: `HEAD`, `clawdex/bridge-pair`, `clawdex/brid
 | `bridge.restart.response.json` | bridge | response |
 | `client.setState.request.json` | client | request |
 | `client.setState.response.json` | bridge | response |
+| `client.setState.calm.request.json` | client | request |
+| `client.setState.calm.response.json` | bridge | response |
 | `agents.list.request.json` | client | request |
 | `agents.list.response.json` | bridge | response |
 | `agents.options.request.json` | client | request |
@@ -7828,6 +8053,8 @@ These names have no example either: `HEAD`, `clawdex/bridge-pair`, `clawdex/brid
 | `session.open.response.json` | bridge | response |
 | `session.open.delta.request.json` | client | request |
 | `session.open.delta.response.json` | bridge | response |
+| `session.open.short.request.json` | client | request |
+| `session.open.short.response.json` | bridge | response |
 | `session.open.unavailable.request.json` | client | request |
 | `session.open.unavailable.response.json` | bridge | response |
 | `session.leave.request.json` | client | request |
@@ -7883,6 +8110,7 @@ These names have no example either: `HEAD`, `clawdex/bridge-pair`, `clawdex/brid
 | `item.read.dropped.request.json` | client | request |
 | `item.read.dropped.response.json` | bridge | response |
 | `session.event.notification.json` | bridge | notification |
+| `session.event.patch.notification.json` | bridge | notification |
 | `session.event.delta.notification.json` | bridge | notification |
 | `session.event.reset.notification.json` | bridge | notification |
 | `session.event.plan.notification.json` | bridge | notification |
@@ -7994,6 +8222,7 @@ These names have no example either: `HEAD`, `clawdex/bridge-pair`, `clawdex/brid
 | `http.upload.json` | client | http |
 | `http.upload.too_large.json` | client | http |
 | `http.file.json` | client | http |
+| `http.file.preview.json` | client | http |
 | `http.file.range.json` | client | http |
 | `http.file.not_modified.json` | client | http |
 | `http.file.outside_root.json` | client | http |

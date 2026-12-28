@@ -1,0 +1,10 @@
+{
+  "name": "client.setState.calm.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {}
+  }
+}

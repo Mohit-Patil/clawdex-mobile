@@ -19,7 +19,7 @@ use codex_rust_bridge::{
         error::Result,
         hub::{Change, Hub},
         model::{
-            AgentId, Delivery, HistoryState, ItemBody, Ms, RequestState, ResolveAction,
+            AgentId, Delivery, Have, HistoryState, ItemBody, Ms, RequestState, ResolveAction,
             ResolvingClient, SessionId, ShownBlock, TurnState,
         },
         registry::Registry,
@@ -542,7 +542,7 @@ impl Desk {
                         }
                     }
                     "_session/read" | "session/load" => drop(
-                        within(self.session.as_ref().unwrap().open(None, 50))
+                        within(self.session.as_ref().unwrap().open(Have::default(), 50))
                             .await
                             .unwrap(),
                     ),

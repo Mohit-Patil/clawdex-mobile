@@ -257,6 +257,10 @@ async fn two_apps_that_come_and_go_and_fall_behind_end_up_right() {
         let mut world = World::new();
         let mut lines = [Line::new(&world.core), Line::new(&world.core)];
         lines[1].phone.limit = Some(1 + dice.roll(3) as u64);
+        // Whatever form an app gets the changes in, it ends up with the same.
+        lines[0].phone.is_short = seed % 2 == 0;
+        lines[1].phone.is_short = seed % 3 > 0;
+        lines[1].phone.is_calm = seed % 3 == 2;
         for _ in 0..80 {
             world.step(&mut dice);
             if dice.roll(60) == 0 {
@@ -289,7 +293,8 @@ async fn two_apps_that_come_and_go_and_fall_behind_end_up_right() {
             // The first one can end at once.
             for _ in 0..2 {
                 line.come_back();
-                line.run(PAUSE).await;
+                // Longer than text waits for more.
+                line.run(2 * PAUSE).await;
             }
             line.phone.check(&world.core);
             lost += line.lost;

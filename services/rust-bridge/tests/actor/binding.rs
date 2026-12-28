@@ -39,7 +39,7 @@ fn texts(items: &[Item]) -> Vec<&str> {
 
 /// Opens a session of Codex that was never read.
 async fn opened(bridge: &Bridge) -> (Opened, Guard) {
-    let open = tokio::spawn(bridge.session().open(None, 100));
+    let open = tokio::spawn(bridge.session().open(Have::default(), 100));
     let read = reads(bridge, json!({ "type": "start" })).await;
     history(bridge);
     is_read(read, "c1");
@@ -82,7 +82,7 @@ async fn s2_an_open_does_not_wait_longer_than_five_seconds() {
     let mut bridge = Bridge::that_reads();
     let start = Instant::now();
     let session = bridge.session();
-    let (answer, read) = tokio::join!(session.open(None, 100), async {
+    let (answer, read) = tokio::join!(session.open(Have::default(), 100), async {
         let read = bridge.conn.expect("_session/read").await;
         history(&bridge);
         read
@@ -96,7 +96,16 @@ async fn s2_an_open_does_not_wait_longer_than_five_seconds() {
     is_read(read, "c1");
     settled().await;
     assert_eq!(resets(&mut bridge), ["loaded"]);
-    let (ready, _guard) = session.open(Some(loading.rev), 100).await.unwrap();
+    let (ready, _guard) = session
+        .open(
+            Have {
+                rev: Some(loading.rev),
+                ..Have::default()
+            },
+            100,
+        )
+        .await
+        .unwrap();
     assert_eq!(ready.mode, SyncMode::Snapshot);
     assert_eq!(texts(&ready.items), ["What is it?", "It is this."]);
     assert_eq!(ready.session.history.state, HistoryState::Ready);
@@ -107,7 +116,7 @@ async fn s3_an_agent_that_opens_the_session_to_show_it_has_it_open() {
     for is_poor in [false, true] {
         let bridge = Bridge::that_loads(is_poor);
         // What comes behind the answer is live.
-        let open = tokio::spawn(bridge.session().open(None, 100));
+        let open = tokio::spawn(bridge.session().open(Have::default(), 100));
         let load = bridge.conn.expect("session/load").await;
         assert_eq!(load.params["mcpServers"], json!([]));
         history(&bridge);
@@ -133,7 +142,7 @@ async fn s3_an_agent_that_opens_the_session_to_show_it_has_it_open() {
 #[tokio::test(start_paused = true)]
 async fn s4_the_agent_does_not_have_the_session_any_more() {
     let bridge = Bridge::that_reads();
-    let open = tokio::spawn(bridge.session().open(None, 100));
+    let open = tokio::spawn(bridge.session().open(Have::default(), 100));
     let send = bridge.send("m1");
     bridge
         .conn
@@ -167,7 +176,7 @@ async fn s5_a_history_that_cannot_be_read_is_asked_for_again() {
             false => "session/load",
         };
         let broken = || rpc(-32603, "Internal error: broken", Value::Null);
-        let open = tokio::spawn(bridge.session().open(None, 100));
+        let open = tokio::spawn(bridge.session().open(Have::default(), 100));
         bridge.conn.expect(method).await.fail(broken());
         let (opened, _guard) = open.await.unwrap().unwrap();
         let state = opened.session.history;
@@ -179,7 +188,7 @@ async fn s5_a_history_that_cannot_be_read_is_asked_for_again() {
         bridge.conn.expect(method).await.fail(broken());
         assert_eq!(send.await.unwrap_err().code(), ErrorCode::AgentError);
 
-        let open = tokio::spawn(bridge.session().open(None, 100));
+        let open = tokio::spawn(bridge.session().open(Have::default(), 100));
         let read = bridge.conn.expect(method).await;
         history(&bridge);
         is_read(read, "c1");
@@ -195,7 +204,7 @@ async fn s5_the_folder_of_the_chat_is_gone() {
     let folder = bridge.folder.path().to_string_lossy().into_owned();
     std::fs::remove_dir_all(&folder).unwrap();
     let broken = || rpc(-32603, "Internal error: broken", Value::Null);
-    let open = tokio::spawn(bridge.session().open(None, 100));
+    let open = tokio::spawn(bridge.session().open(Have::default(), 100));
     bridge.conn.expect("session/load").await.fail(broken());
     let (opened, _guard) = open.await.unwrap().unwrap();
     let message = opened.session.history.message.unwrap();
@@ -220,13 +229,13 @@ async fn s5_the_agent_does_not_run() {
     );
 
     // It ends during a read.
-    let open = tokio::spawn(bridge.session().open(None, 100));
+    let open = tokio::spawn(bridge.session().open(Have::default(), 100));
     bridge.conn.expect("_session/read").await;
     bridge.conn.close("exit status 1");
     let (opened, _guard) = open.await.unwrap().unwrap();
     assert_eq!(opened.session.history.state, HistoryState::Unavailable);
     bridge.restart_agent();
-    let open = tokio::spawn(bridge.session().open(None, 100));
+    let open = tokio::spawn(bridge.session().open(Have::default(), 100));
     is_read(bridge.conn.expect("_session/read").await, "c1");
     let (opened, _guard) = open.await.unwrap().unwrap();
     assert_eq!(opened.session.history.state, HistoryState::Ready);
@@ -237,7 +246,11 @@ async fn s5_the_agent_does_not_run() {
 async fn s1_s6_a_folder_that_nobody_trusts() {
     let bridge = Bridge::that_loads(false);
     bridge.agents.refuse_folders(Some(untrusted()));
-    let error = bridge.session().open(None, 100).await.unwrap_err();
+    let error = bridge
+        .session()
+        .open(Have::default(), 100)
+        .await
+        .unwrap_err();
     assert_eq!(error.code(), ErrorCode::FolderUntrusted);
     assert_eq!(
         bridge.send("m1").await.unwrap_err().code(),
@@ -467,7 +480,7 @@ async fn a_loaded_session_answers_while_the_agent_does_not() {
     bridge.text("a2", "Two.");
     settled().await;
     let start = Instant::now();
-    let (opened, _guard) = bridge.session().open(None, 1).await.unwrap();
+    let (opened, _guard) = bridge.session().open(Have::default(), 1).await.unwrap();
     assert_eq!(
         (texts(&opened.items), opened.requests.len()),
         (vec!["Two."], 1)

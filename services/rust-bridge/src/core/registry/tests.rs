@@ -7,7 +7,7 @@ use crate::{
     core::{
         api::{Guard, Outgoing, QueueChange, Whole},
         model::{
-            AgentView, Disposition, HistoryPage, Item, ItemBody, ItemStatus, Lock, Opened,
+            AgentView, Disposition, Have, HistoryPage, Item, ItemBody, ItemStatus, Lock, Opened,
             OptionValue, Part, PartChunk, Problem, QueueResult, ResolveAction, SendResult,
             SessionDetail, StopResult,
         },
@@ -174,8 +174,8 @@ impl Loaded for FakeSession {
 }
 
 impl SessionApi for FakeSession {
-    fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)> {
-        self.note(&format!("open {have:?} {limit}"));
+    fn open(&self, have: Have, limit: usize) -> Reply<(Opened, Guard)> {
+        self.note(&format!("open {:?} {limit}", have.rev));
         answered(Err(no_session()))
     }
 
@@ -283,7 +283,13 @@ async fn every_call_reaches_its_session_which_is_loaded_once() {
     assert_eq!(bridge.asked(), [""; 0]);
 
     // Every call is in line when its function returns: nothing is awaited here.
-    drop(session.open(Some(7), 60));
+    drop(session.open(
+        Have {
+            rev: Some(7),
+            ..Have::default()
+        },
+        60,
+    ));
     drop(session.detail());
     drop(session.whole(Some(3)));
     drop(session.history("a cursor", 20));
@@ -322,7 +328,10 @@ async fn calls_before_the_first_list_wait_for_it_and_keep_their_order() {
     let first = session.rename("1");
     let second = tokio::spawn(session.rename("2"));
     let other = bridge.session("codex:gone").rename("x");
-    assert_eq!(session.open(None, 60).await.unwrap_err(), no_session());
+    assert_eq!(
+        session.open(Have::default(), 60).await.unwrap_err(),
+        no_session()
+    );
     // Nobody waits for this one any more. It is done all the same.
     drop(session.rename("3"));
 

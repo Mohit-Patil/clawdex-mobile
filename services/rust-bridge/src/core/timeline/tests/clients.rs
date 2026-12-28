@@ -54,7 +54,7 @@ impl Client {
                 } => self.delta(&item_id, field, offset, &text),
                 // Step 14.
                 SessionEvent::Reset { .. } => return *self = Self::new(timeline),
-                SessionEvent::Unlisted => unreachable!(),
+                SessionEvent::Patch { .. } | SessionEvent::Unlisted => unreachable!(),
             }
         }
         self.rev = step.rev;

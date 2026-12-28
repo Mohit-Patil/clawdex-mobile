@@ -450,3 +450,118 @@ async fn shipped_apps_get_the_errors_that_they_know() {
         assert_eq!(answer.0, 200, "{path}");
     }
 }
+
+/// A screenshot: many colours, so that it has some size.
+fn screenshot(root: &Folder, name: &str, alpha: u8) -> PathBuf {
+    let mut seed = 7_u32;
+    let picture = image::RgbaImage::from_fn(1_600, 800, |x, y| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let noise = (seed >> 16) as u8 % 24;
+        image::Rgba([(x / 8) as u8 ^ noise, (y / 4) as u8, noise, alpha])
+    });
+    let path = root.write(name, b"");
+    picture
+        .save_with_format(&path, image::ImageFormat::Png)
+        .unwrap();
+    path
+}
+
+fn preview(server: &Server, path: &Path, max_pixel: &str) -> RequestBuilder {
+    let target = format!("/v2/files?path={}&maxPixel={max_pixel}", encoded(path));
+    server.request("GET", &target)
+}
+
+#[tokio::test]
+async fn a_picture_can_be_asked_for_with_fewer_pixels() {
+    let root = Folder::new();
+    let server = strict(&root).await;
+    let path = screenshot(&root, "shot.png", 255);
+    let whole = fs::metadata(&path).unwrap().len();
+    let answer = preview(&server, &path, "400").send().await.unwrap();
+    assert_eq!(header(&answer, "Content-Type"), "image/jpeg");
+    assert_eq!(header(&answer, "X-Image-Width"), "400");
+    assert_eq!(header(&answer, "X-Image-Height"), "200");
+    let etag = header(&answer, "ETag").to_string();
+    let bytes = answer.bytes().await.unwrap();
+    assert!((bytes.len() as u64) < whole / 4, "{} {whole}", bytes.len());
+    let picture = image::load_from_memory(&bytes).unwrap();
+    assert_eq!((picture.width(), picture.height()), (400, 200));
+
+    // The phone has it. The whole picture is another copy.
+    let again = preview(&server, &path, "400").header("If-None-Match", &etag);
+    assert_eq!(again.send().await.unwrap().status(), 304);
+    let other = ask(&server, &path).header("If-None-Match", &etag);
+    let other = other.send().await.unwrap();
+    assert_eq!(other.status(), 200);
+    assert_eq!(other.bytes().await.unwrap().len() as u64, whole);
+
+    // What is seen through stays so.
+    let clear = screenshot(&root, "clear.png", 90);
+    let answer = preview(&server, &clear, "400").send().await.unwrap();
+    assert_eq!(header(&answer, "Content-Type"), "image/png");
+}
+
+#[tokio::test]
+async fn what_cannot_be_made_smaller_is_sent_as_it_is() {
+    let root = Folder::new();
+    let server = strict(&root).await;
+    let small = root.write(
+        "small.png",
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x03\x20\0\0\x02\x58",
+    );
+    let mut broken = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x03\x20\0\0\x02\x58".to_vec();
+    broken.resize(200_000, 7);
+    let broken = root.write("broken.png", &broken);
+    let text = root.write("a.txt", b"Hello");
+    for path in [small, broken, text] {
+        let answer = preview(&server, &path, "400").send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+        assert_eq!(answer.bytes().await.unwrap(), fs::read(&path).unwrap());
+    }
+    for wrong in ["0", "9000", "wide", ""] {
+        let answer = preview(&server, &root.at("a.txt"), wrong)
+            .send()
+            .await
+            .unwrap();
+        let refused = (400, "invalid_params".to_string(), "maxPixel".to_string());
+        assert_eq!(refusal(answer).await, refused);
+    }
+}
+
+#[tokio::test]
+async fn text_is_packed_for_who_can_read_that() {
+    let root = Folder::new();
+    let server = strict(&root).await;
+    let text = "fn main() { println!(\"Hello\"); }\n".repeat(400);
+    let path = root.write("main.rs", text.as_bytes());
+    let packed = ask(&server, &path).header("Accept-Encoding", "br, gzip;q=0.8");
+    let packed = packed.send().await.unwrap();
+    assert_eq!(header(&packed, "Content-Encoding"), "gzip");
+    assert_eq!(header(&packed, "Content-Type"), "text/plain; charset=utf-8");
+    let etag = header(&packed, "ETag").to_string();
+    let bytes = packed.bytes().await.unwrap();
+    assert!(bytes.len() < text.len() / 20, "{}", bytes.len());
+    let mut read = String::new();
+    flate2::read::GzDecoder::new(&bytes[..])
+        .read_to_string(&mut read)
+        .unwrap();
+    assert_eq!(read, text);
+    let again = ask(&server, &path).header("If-None-Match", etag);
+    assert_eq!(again.send().await.unwrap().status(), 304);
+
+    // Not for others, not a part of it, and not a picture.
+    let plain = ask(&server, &path).header("Accept-Encoding", "gzip;q=0");
+    let plain = plain.send().await.unwrap();
+    assert_eq!(header(&plain, "Content-Encoding"), "");
+    assert_eq!(plain.bytes().await.unwrap().len(), text.len());
+    let part = ask(&server, &path).header("Accept-Encoding", "gzip");
+    let part = part.header("Range", "bytes=0-99").send().await.unwrap();
+    assert_eq!(
+        (part.status().as_u16(), header(&part, "Content-Encoding")),
+        (206, "")
+    );
+    let picture = screenshot(&root, "shot.png", 255);
+    let picture = ask(&server, &picture).header("Accept-Encoding", "gzip");
+    let picture = picture.send().await.unwrap();
+    assert_eq!(header(&picture, "Content-Encoding"), "");
+}

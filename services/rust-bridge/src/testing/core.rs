@@ -11,8 +11,8 @@ use crate::core::{
     error::Result,
     hub::{Change, Hub, ItemContent},
     model::{
-        AgentId, ArchiveResult, Created, Empty, Forked, HistoryPage, Lock, Ms, Opened, OptionValue,
-        Part, PartChunk, QueueResult, ReleaseResult, RenameResult, Request, Resolved,
+        AgentId, ArchiveResult, Created, Empty, Forked, Have, HistoryPage, Lock, Ms, Opened,
+        OptionValue, Part, PartChunk, QueueResult, ReleaseResult, RenameResult, Request, Resolved,
         ResolvingClient, Rev, SeenResult, SendResult, SessionDetail, SessionId, SessionRow,
         SessionsChanged, SessionsPage, SetOptionResult, StopResult, Workspace, Workspaces,
     },
@@ -335,11 +335,11 @@ struct FakeSession {
 }
 
 impl SessionApi for FakeSession {
-    fn open(&self, have: Option<Rev>, limit: usize) -> Reply<(Opened, Guard)> {
+    fn open(&self, have: Have, limit: usize) -> Reply<(Opened, Guard)> {
         let opened = self.core.ask("session.open", &self.id.0, |state| {
             let mut requests = state.open_requests();
             requests.retain(|request| request.session_id.as_ref() == Some(&self.id));
-            Ok(opened(&state.whole(&self.id)?, requests, have, limit))
+            Ok(opened(&state.whole(&self.id)?, requests, have.rev, limit))
         });
         self.core.reply(opened.map(|opened| {
             let mut state = self.core.state();

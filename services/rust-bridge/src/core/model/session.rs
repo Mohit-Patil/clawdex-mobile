@@ -378,11 +378,15 @@ pub struct OpenParams {
 }
 
 /// Without `rev` the client holds nothing.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Have {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rev: Option<Rev>,
+    /// The oldest item that the client holds. For a client that let go of older ones and with them
+    /// of the cursor that leads there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_item_id: Option<String>,
 }
 
 /// Result of `session.open`: the state at `rev`. Events that follow start there.
@@ -397,8 +401,20 @@ pub struct Opened {
     pub items: Vec<Item>,
     /// All open requests of the session, the oldest first.
     pub requests: Vec<Request>,
-    /// Where older items start. `null` when there are none, and in a delta.
+    /// Where older items start. `null` when there are none, and in a delta unless the client named
+    /// its first item.
     pub before: Option<String>,
+    /// What a client that holds `have.rev` already has of `session`. Not on the wire: the writer
+    /// leaves it out for those that can read that.
+    #[serde(skip)]
+    pub unchanged: Unchanged,
+}
+
+/// The parts of a session's detail that are long and seldom change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unchanged {
+    pub options: bool,
+    pub commands: bool,
 }
 
 /// Params of `session.history`.

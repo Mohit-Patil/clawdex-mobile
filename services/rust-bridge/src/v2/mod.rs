@@ -7,6 +7,7 @@ mod frames;
 mod list;
 pub mod methods;
 mod services;
+mod short;
 mod sync;
 
 pub use client::Client;

@@ -14,6 +14,11 @@ words! { "camelCase";
     /// How the bridge got onto the computer.
     InstallKind { PublishedCli, SourceCheckout, Unknown }
 
+    /// What a client can read beyond the first form of the protocol. The bridge uses only what the
+    /// client named. `deflate`: packed frames, which are binary and one DEFLATE stream for the whole
+    /// socket. `patch`: of a session's detail only the fields that changed.
+    Accept { Deflate, Patch }
+
     /// Where an update or restart stands.
     JobState { Running, Succeeded, Failed }
 }
@@ -35,6 +40,8 @@ pub struct HelloParams {
     pub client: ClientInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepts: Vec<Accept>,
 }
 
 /// Who the client is. Its name also tells other devices who answered a request.
@@ -185,6 +192,9 @@ pub struct JobStarted {
 #[serde(rename_all = "camelCase")]
 pub struct ClientStateParams {
     pub foreground: bool,
+    /// The phone saves data: text that grows may come in fewer, larger pieces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calm: Option<bool>,
 }
 
 /// The body of `GET /health`. It needs no token, so it does not say which version runs.
