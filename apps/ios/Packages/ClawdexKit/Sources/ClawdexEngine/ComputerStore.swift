@@ -5,8 +5,10 @@ import Observation
 /// One paired computer: its connection, its agents and its session index. One instance per computer for the life of the app.
 @MainActor @Observable public final class ComputerStore: Identifiable {
     public package(set) var computer: Computer
-    /// The connection as the UI shows it: trouble appears 0.8 s late, recovery at once.
+    /// The connection as the UI shows it: trouble appears 0.8 s late, recovery at once, and a failure stays while a new try runs (`TroubleDelay`).
     public package(set) var link = LinkState.idle { didSet { watchFirstAttempt(from: oldValue) } }
+    /// A new try runs after the failure in `link`.
+    public package(set) var isRetrying = false
     /// The first attempt has taken longer than `firstAttemptGrace`.
     private var firstAttemptIsLate = false
     @ObservationIgnored private var firstAttempt = 0
@@ -52,7 +54,7 @@ import Observation
     /// notifications can go (`AppModel.clearDelivered`).
     package var onClosed: @MainActor (_ requests: [RequestID], _ sessions: [SessionID]) -> Void = { _, _ in }
     /// The store's running work, owned by `perform`: the open attempt, the reader of the link's events, the retry
-    /// timer, and the timer that shows trouble 0.8 s late.
+    /// timer, and the timer for what is shown 0.8 s late.
     @ObservationIgnored package var opening: Task<Void, Never>?
     @ObservationIgnored package var reader: Task<Void, Never>?
     @ObservationIgnored package var retryTimer: Task<Void, Never>?

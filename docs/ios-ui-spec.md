@@ -504,7 +504,7 @@ The words for a computer that is not connected are `Wording.link`, the same in a
 | Session locked elsewhere | `lock`, `attention` | Open in another program on <computer> | You can read along. | Continue in a copy (only when the session can fork) |
 | History not current | `exclamationmark.triangle.fill`, `attention` | "Showing the copy saved on this phone" | the bridge's sentence, or "<computer> is still reading this session." while it loads | none |
 
-Trouble shows after 0.8 s; recovery at once (`TroubleDelay`). With the phone offline one banner replaces the per-computer ones. A thread shows one banner: the connection's first, then the lock, then the queue, then the history.
+Trouble shows after 0.8 s; recovery at once; a failure stays on screen while a new try runs (`TroubleDelay`). With the phone offline one banner replaces the per-computer ones. A thread shows one banner: the connection's first, then the lock, then the queue, then the history.
 
 A refused action: when the computer refuses what a person asked for from a menu or a row (Rename, Archive, Unarchive, Delete, Continue in a copy, Hand back to the terminal), the screen where it was asked shows the catalogue's sentence in a banner (`BannerView`, `exclamationmark.triangle.fill` in `failed`, no button) for 4 s: at the top of a list, above the composer in a thread. It takes the place of the screen's banner for those seconds, and nothing else changes. A hand-back that worked shows "Handed back" / "Continue in the terminal." with `checkmark.circle.fill` in `done` for 2 s.
 
@@ -879,7 +879,7 @@ Root header (5.6): C mark, "Computers". One card per computer (radius 22, paddin
 
 Empty: "No computer paired" / "Clawdex runs agents on your own computer." / "Scan QR code", "Enter the address by hand". (`pairingManual` shows this behind the sheet.)
 
-### 6.10 Computer (`ComputerDetailScreen`) scenes: `computer`, `computerNeedsUpdate`
+### 6.10 Computer (`ComputerDetailScreen`) scenes: `computer`, `computerOffline`, `computerNeedsUpdate`
 
 Header: back, the name in Headline, the state line as subtitle, `ellipsis`. The dock shows.
 
@@ -909,7 +909,7 @@ Forget asks: "Forget <computer>?" / "Its sessions, drafts and waiting messages a
 | State | What shows | Scene |
 |---|---|---|
 | Connected | as above | `computer` |
-| Offline | State line "Offline · last seen 9:36". Under the first group: the five checks of the last try (`PairingRules.lines`, drawn as in 6.11 "Failed") and "Check again". Rows show the last known values in `textMuted`; controls are disabled. | - |
+| Offline | State line "Offline · last seen 9:36". Under the first group: the five checks of the last try (`PairingRules.lines`, drawn as in 6.11 "Failed"), under them a line that never leaves (`NextTry`): `arrow.clockwise` and "Trying again in 8 s.", while a try runs a ring and "Trying again now." for at least 0.8 s; "Trying again when this phone is online."; "Tap Check again when this is fixed." when no try comes by itself. Then "Check again", which tries at once. A try changes that line and nothing else on the page. Rows show the last known values in `textMuted`; controls are disabled. | `computerOffline` |
 | Bridge too old | State line "Needs a bridge update". The first group's Bridge row says "Older than this app needs" with a small primary button "Update". Agents and projects are left out. | `computerNeedsUpdate` |
 | Pairing invalid | State line "Pairing no longer valid". A primary button "Pair again" (opens pairing with the scanner). | - |
 
@@ -1194,7 +1194,7 @@ The title names the folder and the computer, because the lock screen keeps only 
 | | `newSession`, `newSessionNeedsSignIn`, `newSessionOffline` | `newSession.sheet` |
 | | `signIn`, `plan`, `stepDetail`, `preview` | `signIn.sheet`, `plan.sheet`, `stepDetail.sheet`, `preview.sheet` |
 | Computers | `computers` | `computers.list` |
-| | `computer`, `computerNeedsUpdate` | `computer.detail` |
+| | `computer`, `computerOffline`, `computerNeedsUpdate` | `computer.detail` |
 | | `bridgeUpdate` | `bridgeUpdate.sheet` |
 | | `pairingOffer`, `pairingFailed`, `pairingManual` | `pairing.card` |
 | Settings | `settings`, `prompts`, `tipJar` | `settings.list`, `prompts.list`, `tipJar.list` |

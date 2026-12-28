@@ -139,7 +139,7 @@ struct ComputerDetailScreen: View {
                     Button("Pair again") { model.router.present(.pairing(.scan)) }.buttonStyle(CxButtonStyle())
                 } else {
                     if let endpoint = ComputerRules.current(store.computer) {
-                        CheckList(lines: PairingRules.lines(for: failure, address: endpoint.url, computerName: store.computer.name))
+                        CheckList(lines: PairingRules.lines(for: failure, address: endpoint.url, computerName: store.computer.name), retrying: store)
                     }
                     if failure == .appTooOld {
                         Button("Open App Store") { if let page = URL(string: Wording.appStorePage) { openURL(page) } }.buttonStyle(CxButtonStyle())
@@ -244,11 +244,35 @@ private struct AgentRow: View {
     }
 }
 
+/// When the next try comes. It is always there and one line high, so a try moves nothing on the page.
+private struct NextTry: View {
+    let store: ComputerStore
+    @Environment(AppModel.self) private var model
+    @Environment(\.cx) private var cx
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 18
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            HStack(spacing: Space.x10) {
+                ZStack {
+                    if store.isRetrying { CxRing() } else { Image(systemName: "arrow.clockwise").foregroundStyle(cx.textMuted).accessibilityHidden(true) }
+                }
+                .frame(width: side, height: side)
+                Text(ComputerRules.nextTry(store.link, isRetrying: store.isRetrying, now: model.env.now()))
+                    .font(CxFont.label).monospacedDigit().foregroundStyle(cx.textSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The five checks of a try to reach a computer: passed, failed with its sentence, or not reached.
 struct CheckList: View {
     let lines: [PairingCheckLine]
     /// "Update bridge" on the line about versions, where the bridge is what is too old.
     var update: (() -> Void)?
+    /// The computer whose next try is said under the checks.
+    var retrying: ComputerStore?
     @Environment(\.cx) private var cx
     @Environment(\.openURL) private var openURL
 
@@ -270,6 +294,10 @@ struct CheckList: View {
                     }
                 }
                 .accessibilityElement(children: .contain)
+            }
+            if let retrying {
+                RowLine(inset: 0)
+                NextTry(store: retrying)
             }
         }
         .padding(Space.x14)

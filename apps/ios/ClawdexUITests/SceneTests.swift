@@ -17,7 +17,7 @@ final class SceneTests: XCTestCase {
         ("options", "options.sheet"), ("newSession", "newSession.sheet"), ("newSessionNeedsSignIn", "newSession.sheet"),
         ("newSessionOffline", "newSession.sheet"),
         ("signIn", "signIn.sheet"), ("plan", "plan.sheet"), ("stepDetail", "stepDetail.sheet"), ("preview", "preview.sheet"),
-        ("computers", "computers.list"), ("computer", "computer.detail"), ("computerNeedsUpdate", "computer.detail"),
+        ("computers", "computers.list"), ("computer", "computer.detail"), ("computerOffline", "computer.detail"), ("computerNeedsUpdate", "computer.detail"),
         ("bridgeUpdate", "bridgeUpdate.sheet"), ("pairingOffer", "pairing.card"), ("pairingFailed", "pairing.card"),
         ("pairingManual", "pairing.card"), ("settings", "settings.list"), ("prompts", "prompts.list"), ("tipJar", "tipJar.list"),
     ]

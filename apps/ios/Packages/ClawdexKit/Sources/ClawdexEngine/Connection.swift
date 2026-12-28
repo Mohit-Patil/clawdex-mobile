@@ -123,27 +123,52 @@ public struct ConnectionMachine: Sendable, Equatable {
     }
 }
 
-/// Delays bad news. Rule: a change to online is shown at once; a change away from online is shown only when it still
-/// holds 0.8 s later (`Motion.troubleDelay`); changes between two states that are not online are shown at once.
+/// What the UI shows of a connection. Rules:
+/// - a change to online is shown at once; a change away from online only when it still holds 0.8 s later (`Motion.troubleDelay`);
+/// - a new try after a failure keeps what was shown: the cause stays, `isRetrying` is true, and a wait counts as due. So a page
+///   does not lose its failure and get it back with every try. What came of the try is shown 0.8 s after its start at the
+///   earliest, because a refused connection fails within milliseconds; success is shown at once;
+/// - every other change between two states that are not online is shown at once.
 public struct TroubleDelay: Sendable, Equatable {
     public private(set) var shown = LinkState.idle
-    private var pending: (state: LinkState, since: Date)?
+    /// A new try runs, and `shown` is the failure before it.
+    public private(set) var isRetrying = false
+    /// Something changed that is not shown yet: `update` has to be called again then.
+    public private(set) var due: Date?
+    private var tryBegan = Date.distantPast
 
     public init() {}
 
-    public static func == (a: TroubleDelay, b: TroubleDelay) -> Bool { a.shown == b.shown }
+    public static func == (a: TroubleDelay, b: TroubleDelay) -> Bool { a.shown == b.shown && a.isRetrying == b.isRetrying }
 
-    /// Call on every state change and once more 0.8 s after a change that was not shown. Returns what to show.
+    /// Call on every state change and once more at `due`. Returns what to show.
     public mutating func update(_ state: LinkState, now: Date) -> LinkState {
-        if state.isOnline || shown == .idle || !shown.isOnline {
-            shown = state
-            pending = nil
-        } else if let waiting = pending, now.timeIntervalSince(waiting.since) >= Motion.troubleDelay - 0.01 {
-            shown = state
-            pending = nil
-        } else {
-            pending = (state, pending?.since ?? now)
+        if case .connecting = state, let cause = retriedCause {
+            if !isRetrying { tryBegan = now }
+            isRetrying = true
+            due = nil
+            if case .waiting = shown { shown = .waiting(retryAt: tryBegan, cause: cause) }
+            return shown
         }
+        if state.isOnline || state == .idle && !shown.isOnline || !shown.isOnline && !isRetrying { return show(state) }
+        let date = isRetrying ? tryBegan.addingTimeInterval(Motion.troubleDelay) : due ?? now.addingTimeInterval(Motion.troubleDelay)
+        if now >= date.addingTimeInterval(-0.01) { return show(state) }
+        due = date
         return shown
+    }
+
+    private mutating func show(_ state: LinkState) -> LinkState {
+        shown = state
+        isRetrying = false
+        due = nil
+        return state
+    }
+
+    /// The failure that a new try leaves on screen. A phone that is back online has nothing left to report.
+    private var retriedCause: LinkFailure? {
+        switch shown {
+        case .waiting(_, let cause), .blocked(let cause): cause == .phoneOffline ? nil : cause
+        case .idle, .connecting, .online: nil
+        }
     }
 }

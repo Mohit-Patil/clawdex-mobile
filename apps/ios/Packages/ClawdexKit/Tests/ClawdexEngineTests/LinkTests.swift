@@ -77,6 +77,24 @@ import Testing
         #expect(bench.store.link == .online && bench.links.opens.last?.resume == Cursor(["index": "7"])) // recovery shows at once
     }
 
+    /// What a page shows while the bridge stays away: the failure all the time, and for 0.8 s of every try that it runs.
+    @Test func aTryThatIsRefusedAtOnceTakesNothingOffTheScreen() async {
+        let bench = Bench()
+        bench.links.refuse(BridgeError(.offline))
+        await connect(bench)
+        #expect(ComputerRules.failure(bench.store.link) == .unreachable && !bench.store.isRetrying)
+        for wait in [1.0, 2, 5] {
+            let opens = bench.links.opens.count
+            #expect(await until { bench.clock.asked.contains(wait) })
+            await bench.clock.advance(wait - (wait == 1 ? 0 : 0.8))
+            #expect(await until { bench.links.opens.count == opens + 1 && bench.store.machine.state != .connecting(attempt: opens + 1) })
+            #expect(ComputerRules.failure(bench.store.link) == .unreachable && bench.store.isRetrying)
+            await bench.clock.advance(0.8)
+            #expect(await until { !bench.store.isRetrying })
+            #expect(bench.store.link == bench.store.machine.state)
+        }
+    }
+
     @Test func aMissingTokenBlocks() async {
         let bench = Bench(token: false)
         await connect(bench)

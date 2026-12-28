@@ -14,6 +14,9 @@ enum ComputerScenes {
             model.computers.append(F.buildBoxStore())
         case .computer:
             model.router.computersPath = [.computer(F.studio)]
+        case .computerOffline:
+            model.computers.append(F.buildBoxStore())
+            model.router.computersPath = [.computer(F.buildBox)]
         case .computerNeedsUpdate:
             tooOld(model.computers[0])
             model.router.computersPath = [.computer(F.studio)]

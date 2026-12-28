@@ -15,14 +15,13 @@ public enum ThreadBanner: Equatable, Sendable {
     case history(message: String?)
 
     /// First match wins: the connection, a session that was refused, the lock, the queue, the history. A thread without rows
-    /// shows a failure and a missing history in their place, not in a banner. While a new try runs the
-    /// link names no cause: `lastFailure`, the one before it, stays. A first attempt says nothing while the rows count as current.
-    public static func resolve(link: LinkState, rowsAreCurrent: Bool, lastFailure: LinkFailure?, load: SessionFeed.Load, hasRows: Bool,
+    /// shows a failure and a missing history in their place, not in a banner. A first attempt says nothing while the rows count as current.
+    public static func resolve(link: LinkState, rowsAreCurrent: Bool, load: SessionFeed.Load, hasRows: Bool,
                                lock: SessionLock, hold: QueueHold?, history: HistoryState, now: Date) -> ThreadBanner? {
         switch link {
         case .waiting(let at, let cause): return .link(cause, retryAt: at == .distantFuture ? nil : at)
         case .blocked(let cause): return .link(cause, retryAt: nil)
-        case .connecting where !rowsAreCurrent: return .link(lastFailure ?? .unreachable, retryAt: now)
+        case .connecting where !rowsAreCurrent: return .link(.unreachable, retryAt: now)
         case .idle, .connecting, .online: break
         }
         if case .saved(_, let problem?) = load { return .problem(problem) }

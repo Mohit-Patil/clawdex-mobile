@@ -265,6 +265,43 @@ struct ConnectionMachineTests {
         #expect(delay.update(.connecting(attempt: 1), now: now.addingTimeInterval(2)) == .online)
         #expect(delay.update(.connecting(attempt: 1), now: now.addingTimeInterval(2.8)) == .connecting(attempt: 1))
     }
+
+    @Test func aFailureStaysWhileANewTryRuns() {
+        var delay = TroubleDelay()
+        func at(_ seconds: Double) -> Date { now.addingTimeInterval(seconds) }
+        let first = LinkState.waiting(retryAt: at(10), cause: .unreachable), next = LinkState.waiting(retryAt: at(20), cause: .timedOut)
+        #expect(delay.update(.connecting(attempt: 1), now: now) == .connecting(attempt: 1))
+        #expect(delay.update(first, now: now) == first && !delay.isRetrying)
+        // The try is refused within milliseconds. It shows for 0.8 s, and the cause never leaves the screen.
+        #expect(delay.update(.connecting(attempt: 2), now: at(10)) == .waiting(retryAt: at(10), cause: .unreachable) && delay.isRetrying)
+        #expect(delay.update(next, now: at(10.01)) == .waiting(retryAt: at(10), cause: .unreachable) && delay.isRetrying)
+        #expect(delay.due == at(10.8))
+        #expect(delay.update(next, now: at(10.8)) == next && !delay.isRetrying && delay.due == nil)
+        // A second address belongs to the same try, and a slow try says what came of it at once.
+        _ = delay.update(.connecting(attempt: 3), now: at(20))
+        #expect(delay.update(.connecting(attempt: 4), now: at(25)) == .waiting(retryAt: at(20), cause: .timedOut))
+        #expect(delay.update(.blocked(.unauthorized), now: at(26)) == .blocked(.unauthorized))
+        // Blocked stays blocked while it is checked; an answer shows at once.
+        #expect(delay.update(.connecting(attempt: 5), now: at(30)) == .blocked(.unauthorized) && delay.isRetrying)
+        #expect(delay.update(.online, now: at(30.1)) == .online && !delay.isRetrying)
+    }
+
+    @Test func aPhoneThatIsBackOnlineAndAStopLeaveNoFailure() {
+        var delay = TroubleDelay()
+        _ = delay.update(.waiting(retryAt: .distantFuture, cause: .phoneOffline), now: now)
+        #expect(delay.update(.connecting(attempt: 1), now: now) == .connecting(attempt: 1) && !delay.isRetrying)
+        _ = delay.update(.waiting(retryAt: now, cause: .unreachable), now: now)
+        _ = delay.update(.connecting(attempt: 2), now: now)
+        #expect(delay.update(.idle, now: now) == .idle && !delay.isRetrying)
+    }
+
+    @Test func theNextTryIsAlwaysSaid() {
+        func line(_ link: LinkState, _ isRetrying: Bool = false) -> String { ComputerRules.nextTry(link, isRetrying: isRetrying, now: now) }
+        let waiting = LinkState.waiting(retryAt: now.addingTimeInterval(7.2), cause: .unreachable)
+        #expect(line(waiting) == "Trying again in 8 s." && line(waiting, true) == "Trying again now.")
+        #expect(line(.waiting(retryAt: .distantFuture, cause: .phoneOffline)) == "Trying again when this phone is online.")
+        #expect(line(.blocked(.notABridge)) == "Tap Check again when this is fixed." && line(.blocked(.notABridge), true) == "Trying again now.")
+    }
 }
 
 struct RuleTests {

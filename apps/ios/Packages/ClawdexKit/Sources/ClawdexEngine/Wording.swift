@@ -232,8 +232,10 @@ public enum Wording {
 
     /// The banner for a computer that is not connected: one line and the one next action.
     /// `seconds` is the time to the next automatic try, when one is planned.
+    public static func tryingAgain(in seconds: Int) -> String { seconds <= 0 ? "Trying again now." : "Trying again in \(seconds) s." }
+
     public static func link(_ failure: LinkFailure, computer: String, retryIn seconds: Int? = nil) -> FailureCopy {
-        let again = seconds.map { $0 <= 0 ? "Trying again now." : "Trying again in \($0) s." }
+        let again = seconds.map(tryingAgain)
         switch failure {
         case .phoneOffline: return FailureCopy(text: "This phone is offline.", action: .none, detail: "Showing what was saved.")
         case .unreachable: return FailureCopy(text: "\(computer) cannot be reached.", action: .retry, detail: again)

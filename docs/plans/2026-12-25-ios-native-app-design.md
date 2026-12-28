@@ -243,7 +243,7 @@ States: `idle`, `connecting(attempt)`, `online`, `waiting(retryAt, cause)`, `blo
 
 - Delay: `Backoff.delay`: 1, 2, 5, then 10 s for every later attempt, each moved by up to 20% at random (the contract's schedule).
 - `retryNow` comes from: the Retry button, the app coming to the front, the phone getting a network path back. On an idle link it acts as `start`.
-- What the UI shows is `TroubleDelay`: a change away from online is shown only if it still holds 0.8 s later; recovery is shown at once.
+- What the UI shows is `TroubleDelay`: a change away from online is shown only if it still holds 0.8 s later; recovery is shown at once. A new try after a failure does not show as `connecting`: the failure stays, `ComputerStore.isRetrying` is true for at least 0.8 s, and the wait counts as due. A refused connection fails within milliseconds, so without this every page would drop its failure and get it back with each try.
 - Opening a link (`BridgeLinkFactory.open`): read the address's token from the Keychain (none stored: `lost(unauthorized)`; the Keychain cannot be read: `lost(unreachable)`); socket to `/v2/rpc` under the address's base path with the bearer token; then `hello` with the stored cursor.
 - A refused socket is classified by `Handshake.failure` (contract 3.3):
 

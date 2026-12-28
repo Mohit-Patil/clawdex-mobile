@@ -17,8 +17,6 @@ struct ThreadScreen: View {
     @FocusState private var isWriting: Bool
     /// The question that was hidden with "Hide question".
     @State private var hidden: RequestID?
-    /// The last reason the connection was lost, for the time a new try runs.
-    @State private var lastFailure: LinkFailure?
     /// What a menu's action has to say. It takes the banner's place for some seconds.
     @State private var message: ThreadMessage?
 
@@ -79,7 +77,6 @@ struct ThreadScreen: View {
             }
             .task { await open() }
             .onDisappear { Task { await feed.disappear() } }
-            .onChange(of: store?.link, initial: true) { _, link in linkChanged(to: link) }
             .task(id: message) {
                 guard let message else { return }
                 try? await Task.sleep(for: .seconds(message.isDone ? 2 : 4))
@@ -119,7 +116,7 @@ struct ThreadScreen: View {
 
     private var banner: ThreadBanner? {
         guard let store else { return nil }
-        return ThreadBanner.resolve(link: store.link, rowsAreCurrent: store.rowsAreCurrent, lastFailure: lastFailure, load: feed.load, hasRows: !feed.rows.isEmpty,
+        return ThreadBanner.resolve(link: store.link, rowsAreCurrent: store.rowsAreCurrent, load: feed.load, hasRows: !feed.rows.isEmpty,
                                     lock: feed.summary.lock, hold: feed.head.queueHold, history: feed.head.history, now: model.env.now())
     }
 
@@ -173,15 +170,6 @@ struct ThreadScreen: View {
     }
 
     private func say(_ refusal: String?) { if let refusal { message = ThreadMessage(title: refusal) } }
-
-    private func linkChanged(to link: LinkState?) {
-        switch link {
-        case .waiting(_, let cause)?, .blocked(let cause)?:
-            lastFailure = cause
-        case .online?: lastFailure = nil
-        default: break
-        }
-    }
 }
 
 /// A sentence that stands above the composer for a moment.

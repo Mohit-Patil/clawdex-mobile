@@ -16,7 +16,7 @@ public enum DemoScene: String, CaseIterable, Sendable {
     // Sheets
     case options, newSession, newSessionNeedsSignIn, newSessionOffline, signIn, plan, stepDetail, preview, attach
     // Computers
-    case computers, computer, computerNeedsUpdate, bridgeUpdate, pairingOffer, pairingFailed, pairingManual
+    case computers, computer, computerOffline, computerNeedsUpdate, bridgeUpdate, pairingOffer, pairingFailed, pairingManual
     // Settings
     case settings, prompts, tipJar
 
@@ -29,7 +29,7 @@ public enum DemoScene: String, CaseIterable, Sendable {
         case .approvalCommand, .approvalEdit, .planReview, .question: RequestScenes.apply(self, to: model)
         case .changes, .changesEmpty, .commit, .branches, .changesLarge: ChangesScenes.apply(self, to: model)
         case .options, .newSession, .newSessionNeedsSignIn, .newSessionOffline, .signIn, .plan, .stepDetail, .preview, .attach: SheetScenes.apply(self, to: model)
-        case .computers, .computer, .computerNeedsUpdate, .bridgeUpdate, .pairingOffer, .pairingFailed, .pairingManual: ComputerScenes.apply(self, to: model)
+        case .computers, .computer, .computerOffline, .computerNeedsUpdate, .bridgeUpdate, .pairingOffer, .pairingFailed, .pairingManual: ComputerScenes.apply(self, to: model)
         case .settings, .prompts, .tipJar: SettingsScenes.apply(self, to: model)
         }
         model.refreshHome()

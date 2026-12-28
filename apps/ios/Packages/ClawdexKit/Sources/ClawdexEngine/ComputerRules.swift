@@ -48,6 +48,16 @@ public enum ComputerRules {
         }
     }
 
+    /// The line under the five checks: when the next try comes, or that it is the person's turn.
+    public static func nextTry(_ link: LinkState, isRetrying: Bool, now: Date) -> String {
+        switch link {
+        case .waiting(.distantFuture, _): "Trying again when this phone is online."
+        case .waiting(let date, _) where !isRetrying: Wording.tryingAgain(in: Int(date.timeIntervalSince(now).rounded(.up)))
+        case .blocked where !isRetrying: "Tap Check again when this is fixed."
+        default: Wording.tryingAgain(in: 0)
+        }
+    }
+
     public static func agent(_ agent: Agent) -> AgentLine {
         let version = [agent.version].compactMap { $0 }
         func line(_ lead: String?, _ tone: StateTone, _ rest: [String] = [], _ control: AgentLine.Control = .none) -> AgentLine {

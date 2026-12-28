@@ -7,9 +7,9 @@ import Testing
 struct ThreadRuleTests {
     let t0 = Date(timeIntervalSince1970: 1000)
 
-    func banner(_ link: LinkState = .online, current: Bool = false, last: LinkFailure? = nil, load: SessionFeed.Load = .live, rows: Bool = true, lock: SessionLock = .none,
+    func banner(_ link: LinkState = .online, current: Bool = false, load: SessionFeed.Load = .live, rows: Bool = true, lock: SessionLock = .none,
                 hold: QueueHold? = nil, history: HistoryState = .ready) -> ThreadBanner? {
-        ThreadBanner.resolve(link: link, rowsAreCurrent: current, lastFailure: last, load: load, hasRows: rows, lock: lock, hold: hold, history: history, now: t0)
+        ThreadBanner.resolve(link: link, rowsAreCurrent: current, load: load, hasRows: rows, lock: lock, hold: hold, history: history, now: t0)
     }
 
     @Test func oneBannerAtATime() {
@@ -26,8 +26,8 @@ struct ThreadRuleTests {
         #expect(banner(rows: false, history: .unavailable(message: "Gone.")) == nil && banner() == nil)
     }
 
-    @Test func aRetryKeepsItsCauseAndAFirstAttemptIsQuiet() {
-        #expect(banner(.connecting(attempt: 3), last: .closedByBridge) == .link(.closedByBridge, retryAt: t0))
+    @Test func aFirstAttemptIsQuietUntilItIsLate() {
+        #expect(banner(.connecting(attempt: 1)) == .link(.unreachable, retryAt: t0))
         #expect(banner(.connecting(attempt: 1), current: true) == nil)
     }
 

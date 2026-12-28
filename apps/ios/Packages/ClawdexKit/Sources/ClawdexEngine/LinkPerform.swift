@@ -33,7 +33,7 @@ extension ComputerStore {
     /// `ListProjects`.
     /// `.close`: close the live link; its waiting calls fail with `.offline`. `.schedule(after)`: send `.retryDue` after
     /// that many seconds. `.cancelSchedule`: drop that timer. Afterwards `link` follows `machine.state` through
-    /// `trouble`, and `onChange()` is called when `link` changed. A link that was online and is not any more tells
+    /// `trouble`, and `onChange()` is called when what is shown changed. A link that was online and is not any more tells
     /// every feed (`SessionFeed.linkLost`).
     package func perform(_ effects: [ConnectionEffect]) {
         for effect in effects {
@@ -125,16 +125,19 @@ extension ComputerStore {
 
     // MARK: - The link
 
-    /// `link` follows the machine: trouble 0.8 s late, recovery at once.
+    /// `link` and `isRetrying` follow the machine by the rules of `TroubleDelay`.
     private func showLink() {
-        let before = link
-        link = trouble.update(machine.state, now: env?.now() ?? Date())
-        if link == machine.state {
+        let before = trouble, now = env?.now() ?? Date()
+        link = trouble.update(machine.state, now: now)
+        if isRetrying != trouble.isRetrying { isRetrying = trouble.isRetrying }
+        if trouble.due == nil {
             troubleTimer?.cancel()
             troubleTimer = nil
-        } else if troubleTimer == nil, let env {
+        } else if troubleTimer == nil, let due = trouble.due, let env {
+            // To the millisecond: a difference of two dates is not exact.
+            let wait = (due.timeIntervalSince(now) * 1000).rounded(.up) / 1000
             troubleTimer = Task { [weak self] in
-                await env.sleep(Motion.troubleDelay)
+                await env.sleep(min(wait, Motion.troubleDelay))
                 guard let self, !Task.isCancelled else { return }
                 self.troubleTimer = nil
                 self.showLink()
@@ -144,7 +147,7 @@ extension ComputerStore {
         case .waiting, .blocked: linkWork.wasAway = true
         case .idle, .connecting, .online: break
         }
-        if link != before, !linkWork.isGreeting { onChange() }
+        if trouble != before, !linkWork.isGreeting { onChange() }
     }
 
     private func open(_ index: Int) {
