@@ -16,7 +16,6 @@ struct HomeScreen: View {
             Group {
                 if !showsSearch { HomeChips().padding(.top, Space.x4) }
                 if let news = model.banner { BannerBar(news.tone == .good, title: news.title, text: news.text, isCard: true).modifier(HomeCard()) }
-                ForEach(notices) { NoticeCard(notice: $0) }
                 ForEach(model.home.sections) { section in
                     if section.kind == .earlier {
                         earlier(section)
@@ -126,12 +125,6 @@ struct HomeScreen: View {
 
     /// The bridge has older sessions than the phone holds.
     private var hasOlder: Bool { !model.home.sections.isEmpty && model.computers.contains { $0.hasMoreSessions && $0.isOnline } }
-
-    /// Without rows the empty state speaks for the first computer in trouble; its card would say the same twice.
-    private var notices: [HomeNotice] {
-        if case .unreachable? = model.home.empty { return [] }
-        return HomeRules.cards(model.home.notices)
-    }
 
     private var sampleFooter: some View {
         VStack(spacing: 0) {
@@ -359,21 +352,6 @@ private struct HomeCard: ViewModifier {
     func body(content: Content) -> some View { content.padding(.horizontal, Space.page).padding(.vertical, Space.x4) }
 }
 
-/// A computer that is not connected. It counts down to the next try.
-private struct NoticeCard: View {
-    let notice: HomeNotice
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let copy = HomeRules.card(notice, now: model.env.now(), savedAt: notice.savedAt.map(model.clock))
-            BannerBar(symbol: notice.failure.needsPerson ? "exclamationmark.triangle.fill" : "wifi.slash", tone: notice.failure == .unauthorized ? .failed : .attention,
-                      title: copy.text, text: copy.detail, button: copy.action.label, action: { model.act(on: notice) }, isCard: true)
-        }
-        .modifier(HomeCard())
-    }
-}
-
 /// What home shows in place of an empty list (`HomeEmpty`). A computer that cannot be reached says so in its own
 /// words and offers its own button; "New session" is offered only when a computer answered.
 struct HomeEmptyView: View {
@@ -398,7 +376,7 @@ struct HomeEmptyView: View {
             }
         case .unreachable(let notice):
             TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let copy = HomeRules.card(notice, now: model.env.now(), savedAt: nil)
+                let copy = HomeRules.notice(notice, now: model.env.now())
                 EmptyState(title: copy.text, message: copy.detail ?? "Your sessions show here when \(notice.computerName) answers.") {
                     if let label = copy.action.label {
                         Button(label) { model.act(on: notice) }.buttonStyle(CxButtonStyle(small: true))

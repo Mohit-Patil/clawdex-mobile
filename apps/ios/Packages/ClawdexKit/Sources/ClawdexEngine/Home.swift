@@ -234,21 +234,19 @@ public enum HomeSections {
     }
 }
 
-/// A computer that is not connected, as a card at the top of the home list. Its sentence, its second line and its
-/// button are `Wording.link(failure, computer: computerName, retryIn:)`: the same words as the thread's banner.
+/// A computer that is not connected. Home shows no card for it: the computer chip and the dot on the Computers tab
+/// tell, and an empty home (`HomeEmpty.unreachable`) says it in words. Its sentence, its second line and its button are
+/// `Wording.link(failure, computer: computerName, retryIn:)`: the same words as the thread's banner.
 public struct HomeNotice: Identifiable, Equatable, Sendable {
     public var id: ComputerID
     public var computerName: String
     public var failure: LinkFailure
-    /// When the rows on screen were saved: the card adds "Showing what was saved at 9:36." Nil: none are shown.
-    public var savedAt: Date?
     /// When the next automatic try happens, for the countdown. Nil when none is planned.
     public var retryAt: Date?
-    public init(id: ComputerID, computerName: String, failure: LinkFailure, savedAt: Date? = nil, retryAt: Date? = nil) {
+    public init(id: ComputerID, computerName: String, failure: LinkFailure, retryAt: Date? = nil) {
         self.id = id
         self.computerName = computerName
         self.failure = failure
-        self.savedAt = savedAt
         self.retryAt = retryAt
     }
 }

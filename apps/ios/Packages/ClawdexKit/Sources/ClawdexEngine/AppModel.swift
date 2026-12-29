@@ -336,7 +336,7 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
     /// The feed of a session, made on first use. Nil when the computer or the session is unknown.
     public func feed(_ ref: SessionRef) -> SessionFeed? { computer(ref.computer)?.feed(ref.session) }
 
-    /// The button of a home notice, and of home's state for a computer that cannot be reached. Rule, by the action
+    /// The button of a thread's banner, and of an empty home whose computer cannot be reached. Rule, by the action
     /// `Wording.link` gives the notice's failure: Retry connects now; Pair again opens pairing; Update bridge opens
     /// that computer's update sheet; every other action opens the computer's page, which holds the rest (the command
     /// to copy, the App Store button, the checks).
@@ -459,12 +459,11 @@ public struct ArchivedRow: Identifiable, Equatable, Sendable {
                 .with(unconfirmed: store.unconfirmed)
         }
         home.notices = computers.compactMap { store in
-            let saved = store.sessions.isEmpty ? nil : store.savedAt
             switch store.link {
             case .waiting(let retryAt, let cause):
-                return HomeNotice(id: store.id, computerName: store.computer.name, failure: cause, savedAt: saved, retryAt: retryAt == .distantFuture ? nil : retryAt)
+                return HomeNotice(id: store.id, computerName: store.computer.name, failure: cause, retryAt: retryAt == .distantFuture ? nil : retryAt)
             case .blocked(let cause):
-                return HomeNotice(id: store.id, computerName: store.computer.name, failure: cause, savedAt: saved)
+                return HomeNotice(id: store.id, computerName: store.computer.name, failure: cause)
             case .idle, .connecting, .online:
                 return nil
             }

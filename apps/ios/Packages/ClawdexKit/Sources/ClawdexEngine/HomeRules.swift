@@ -85,17 +85,10 @@ public enum HomeRules {
         }
     }
 
-    /// The cards over the list. Rule: a phone that is offline has one card and not one per computer.
-    public static func cards(_ notices: [HomeNotice]) -> [HomeNotice] {
-        notices.first { $0.failure == .phoneOffline }.map { [$0] } ?? notices
-    }
-
-    /// The words of a card: the link's, and when the rows below it were saved.
-    public static func card(_ notice: HomeNotice, now: Date, savedAt: String?) -> FailureCopy {
+    /// The words of an empty home whose computer cannot be reached: the link's, with the countdown to the next try.
+    public static func notice(_ notice: HomeNotice, now: Date) -> FailureCopy {
         let seconds = notice.retryAt.map { Int($0.timeIntervalSince(now).rounded(.up)) }
-        var copy = Wording.link(notice.failure, computer: notice.computerName, retryIn: seconds)
-        if notice.failure != .phoneOffline, let savedAt { copy.detail = [copy.detail, "Showing what was saved at \(savedAt)."].compactMap { $0 }.joined(separator: " ") }
-        return copy
+        return Wording.link(notice.failure, computer: notice.computerName, retryIn: seconds)
     }
 
     public static func shelf(_ sessions: Int) -> String { "Earlier · \(Wording.count(sessions, "session"))" }

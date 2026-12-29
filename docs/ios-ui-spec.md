@@ -485,14 +485,13 @@ The running step: the ring takes the symbol's place, the verb is `textPrimary` w
 
 ### 5.9 Banners
 
-In a thread: glass, radius 18, padding 10 × 14, 12 from the sides, above the composer. On home: the same layout as a card (2.5) at the top of the list (`HomeNotice`). Symbol 20 at the left. First line in Label semibold `textPrimary`, second line in Label `textSecondary`. One small secondary button at the right. (`BannerView`)
+In a thread: glass, radius 18, padding 10 × 14, 12 from the sides, above the composer. On home only "Back online" shows, as a card (2.5) at the top of the list. Symbol 20 at the left. First line in Label semibold `textPrimary`, second line in Label `textSecondary`. One small secondary button at the right. (`BannerView`)
 
-The words for a computer that is not connected are `Wording.link`, the same in a thread's banner, on home's card, on the computer's page and in an empty home; the button's words are `FailureAction.label`.
+The words for a computer that is not connected are `Wording.link`, the same in a thread's banner, on the computer's page and in an empty home; the button's words are `FailureAction.label`.
 
 | Banner | Symbol | First line | Second line | Button |
 |---|---|---|---|---|
 | No answer | `wifi.slash`, `attention` | "<computer> cannot be reached." / "<computer> did not answer in time." / "<computer> closed the connection." / "<computer> sent something this app does not understand." | "Trying again in 8 s." ("Trying again now." at zero) | Retry |
-| The same, on home | as above | as above | as above; with saved rows on screen also "Showing what was saved at 9:36." | Retry |
 | Phone offline | `wifi.slash`, `attention` | "This phone is offline." | "Showing what was saved." | none |
 | Back online (2 s, then it leaves) | `checkmark.circle.fill`, `done` | Back online | 1 queued message sent. (left out when none was) | none |
 | Pairing no longer valid | `exclamationmark.triangle.fill`, `failed` | "<computer> no longer accepts this phone." | none | Pair again |
@@ -504,7 +503,7 @@ The words for a computer that is not connected are `Wording.link`, the same in a
 | Session locked elsewhere | `lock`, `attention` | Open in another program on <computer> | You can read along. | Continue in a copy (only when the session can fork) |
 | History not current | `exclamationmark.triangle.fill`, `attention` | "Showing the copy saved on this phone" | the bridge's sentence, or "<computer> is still reading this session." while it loads | none |
 
-Trouble shows after 0.8 s; recovery at once; a failure stays on screen while a new try runs (`TroubleDelay`). With the phone offline one banner replaces the per-computer ones. A thread shows one banner: the connection's first, then the lock, then the queue, then the history.
+Trouble shows after 0.8 s; recovery at once; a failure stays on screen while a new try runs (`TroubleDelay`). Home has no banner for a computer that is not connected: the computer chip, its menu and the dot on the Computers tab tell, and an empty home says it in words. A thread shows one banner: the connection's first, then the lock, then the queue, then the history.
 
 A refused action: when the computer refuses what a person asked for from a menu or a row (Rename, Archive, Unarchive, Delete, Continue in a copy, Hand back to the terminal), the screen where it was asked shows the catalogue's sentence in a banner (`BannerView`, `exclamationmark.triangle.fill` in `failed`, no button) for 4 s: at the top of a list, above the composer in a thread. It takes the place of the screen's banner for those seconds, and nothing else changes. A hand-back that worked shows "Handed back" / "Continue in the terminal." with `checkmark.circle.fill` in `done` for 2 s.
 

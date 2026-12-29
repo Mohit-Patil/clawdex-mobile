@@ -42,12 +42,10 @@ import Testing
         #expect(HomeRules.projects(["/a/one/api", "/a/two/api", "/a/web"]).map(\.name) == ["one/api", "two/api", "web"])
     }
 
-    @Test func aCardCountsDownAndAnOfflinePhoneHasOne() {
+    @Test func anEmptyHomeCountsDownToTheNextTry() {
         let now = DemoFixtures.now
-        let box = HomeNotice(id: "b", computerName: "box", failure: .unreachable, savedAt: now, retryAt: now.addingTimeInterval(7.4))
-        #expect(HomeRules.card(box, now: now, savedAt: "9:36").detail == "Trying again in 8 s. Showing what was saved at 9:36.")
-        let off = [HomeNotice(id: "a", computerName: "studio", failure: .phoneOffline, savedAt: now), HomeNotice(id: "b", computerName: "box", failure: .phoneOffline)]
-        #expect(HomeRules.cards(off).count == 1 && HomeRules.card(off[0], now: now, savedAt: "9:36").detail == "Showing what was saved.")
-        #expect(HomeRules.cards([box]) == [box])
+        let box = HomeNotice(id: "b", computerName: "box", failure: .unreachable, retryAt: now.addingTimeInterval(7.4))
+        #expect(HomeRules.notice(box, now: now).detail == "Trying again in 8 s.")
+        #expect(HomeRules.notice(HomeNotice(id: "a", computerName: "studio", failure: .phoneOffline), now: now).detail == "Showing what was saved.")
     }
 }
