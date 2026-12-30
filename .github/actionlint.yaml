@@ -1,3 +1,0 @@
-# actionlint 1.7.12 does not know this GitHub-hosted label yet.
-self-hosted-runner:
-  labels: [xcode-27]
