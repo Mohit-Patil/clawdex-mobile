@@ -1,0 +1,47 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aabd-2597-79d2-be93-8daf838d6967",
+"person": [
+{"after":5,"does":"send","text":"mock:patch-multi","call":2},
+{"after":11,"does":"answer","requestId":"r1","optionId":"allow_once","sent":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":19,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_0007","files":[{"path":"src/extra.txt","change":"add","added":2,"removed":0},{"path":"src/hello.txt","change":"modify","added":1,"removed":1},{"path":"src/long.txt","change":"modify","added":2,"removed":2},{"path":"src/greet.txt","change":"modify","added":0,"removed":0,"noDiff":true}],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:patch-multi","textBytes":16,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch-multi"}]}},
+{"id":"exec-888136a2-ebf9-4056-ba40-7edd54cb2d3a","turnId":"t1","status":"done","createdAt":9,"title":"Editing files","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","startedAt":11,"endedAt":13,"locations":[{"path":"/work/project/src/extra.txt"},{"path":"/work/project/src/greet.txt"},{"path":"/work/project/src/hello.txt"},{"path":"/work/project/src/long.txt"}],"files":[{"path":"src/extra.txt","change":"add","added":2,"removed":0},{"path":"src/hello.txt","change":"modify","added":1,"removed":1},{"path":"src/long.txt","change":"modify","added":2,"removed":2},{"path":"src/greet.txt","change":"modify","added":0,"removed":0,"noDiff":true}]}},
+{"id":"r1","turnId":"t1","status":"done","createdAt":11,"title":"Approval needed","text":"Edit files","textBytes":10,"truncated":false,"kind":"request","request":{"id":"r1","sessionId":"codex:01a2aabd-2597-79d2-be93-8daf838d6967","agentId":"codex","turnId":"t1","aboutItemId":"exec-888136a2-ebf9-4056-ba40-7edd54cb2d3a","kind":"approval","state":"answered","title":"Edit files","detail":{"toolKind":"edit","paths":["src/extra.txt","src/greet.txt","src/hello.txt","src/long.txt"]},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"allow_for_session","name":"Yes, and don't ask again for these files","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":11,"resolvedAt":11,"resolution":{"by":"client","optionId":"allow_once"}}},
+{"id":"msg_mock_0007","turnId":"t1","status":"done","createdAt":15,"title":"Codex","text":"Patched three files.","textBytes":20,"truncated":false,"kind":"assistant"}
+],
+"patches": [
+{"item":"exec-888136a2-ebf9-4056-ba40-7edd54cb2d3a","path":"src/extra.txt","lineNumbers":false,"patch":"--- /dev/null\n+++ b/src/extra.txt\n@@ -0,0 +1,2 @@\n+extra one\n+extra two\n"},
+{"item":"exec-888136a2-ebf9-4056-ba40-7edd54cb2d3a","path":"src/hello.txt","lineNumbers":false,"patch":"--- a/src/hello.txt\n+++ b/src/hello.txt\n@@ -1,2 +1,2 @@\n-hello world\n+hello mock\n second line\n"},
+{"item":"exec-888136a2-ebf9-4056-ba40-7edd54cb2d3a","path":"src/long.txt","lineNumbers":false,"patch":"--- a/src/long.txt\n+++ b/src/long.txt\n@@ -1,3 +1,3 @@\n line 2\n-line 3\n+line three\n line 4\n@@ -1,3 +1,3 @@\n line 30\n-line 31\n+line thirty-one\n line 32\n"},
+{"item":"exec-888136a2-ebf9-4056-ba40-7edd54cb2d3a","path":"src/greet.txt","lineNumbers":false,"patch":""}
+]
+}, {
+"id": "01a2aabd-296f-73f3-ad78-26a03c477ac8",
+"person": [
+{"after":21,"does":"send","text":"mock:patch-multi","call":4},
+{"after":25,"does":"answer","requestId":"r1","optionId":"cancel","sent":{"outcome":{"outcome":"selected","optionId":"cancel"}}}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"interrupted","startedAt":21,"endedAt":30,"endReason":"declined","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":21,"title":"You","text":"mock:patch-multi","textBytes":16,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch-multi"}]}},
+{"id":"exec-8b446005-cebf-475e-a241-b4dd7900d701","turnId":"t1","status":"declined","createdAt":23,"title":"Editing files","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","startedAt":null,"endedAt":25,"locations":[{"path":"/work/project/src/extra.txt"},{"path":"/work/project/src/greet.txt"},{"path":"/work/project/src/hello.txt"},{"path":"/work/project/src/long.txt"}],"files":[{"path":"src/extra.txt","change":"add","added":2,"removed":0},{"path":"src/hello.txt","change":"modify","added":1,"removed":1},{"path":"src/long.txt","change":"modify","added":2,"removed":2},{"path":"src/greet.txt","change":"modify","added":0,"removed":0,"noDiff":true}]}},
+{"id":"r1","turnId":"t1","status":"done","createdAt":25,"title":"Approval needed","text":"Edit files","textBytes":10,"truncated":false,"kind":"request","request":{"id":"r1","sessionId":"codex:01a2aabd-296f-73f3-ad78-26a03c477ac8","agentId":"codex","turnId":"t1","aboutItemId":"exec-8b446005-cebf-475e-a241-b4dd7900d701","kind":"approval","state":"answered","title":"Edit files","detail":{"toolKind":"edit","paths":["src/extra.txt","src/greet.txt","src/hello.txt","src/long.txt"]},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"allow_for_session","name":"Yes, and don't ask again for these files","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":25,"resolvedAt":25,"resolution":{"by":"client","optionId":"cancel"}}}
+],
+"patches": [
+{"item":"exec-8b446005-cebf-475e-a241-b4dd7900d701","path":"src/extra.txt","lineNumbers":false,"patch":"--- /dev/null\n+++ b/src/extra.txt\n@@ -0,0 +1,2 @@\n+extra one\n+extra two\n"},
+{"item":"exec-8b446005-cebf-475e-a241-b4dd7900d701","path":"src/hello.txt","lineNumbers":false,"patch":"--- a/src/hello.txt\n+++ b/src/hello.txt\n@@ -1,2 +1,2 @@\n-hello world\n+hello mock\n second line\n"},
+{"item":"exec-8b446005-cebf-475e-a241-b4dd7900d701","path":"src/long.txt","lineNumbers":false,"patch":"--- a/src/long.txt\n+++ b/src/long.txt\n@@ -1,3 +1,3 @@\n line 2\n-line 3\n+line three\n line 4\n@@ -1,3 +1,3 @@\n line 30\n-line 31\n+line thirty-one\n line 32\n"},
+{"item":"exec-8b446005-cebf-475e-a241-b4dd7900d701","path":"src/greet.txt","lineNumbers":false,"patch":""}
+]
+}]
+}

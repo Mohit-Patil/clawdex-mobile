@@ -26,7 +26,6 @@ jobs:
       matrix:
         workspace:
           - "@codex/mac-bridge"
-          - "@clawdex/cursor-app-server"
           - "clawdex-mobile"
     steps:
       - name: Checkout
@@ -53,9 +52,16 @@ jobs:
         run: npm run test -w "${{ matrix.workspace }}"
 
   rust-bridge:
-    name: Rust Bridge
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    name: Rust Bridge - ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: services/rust-bridge
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -63,7 +69,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -71,14 +77,47 @@ jobs:
           workspaces: |
             services/rust-bridge -> target
 
+      - name: Vendored ACP adapters match their lock
+        run: node ../../scripts/update-acp-adapters.js --check
+
       - name: Rust fmt
-        working-directory: services/rust-bridge
         run: cargo fmt --check
 
-      - name: Rust check
-        working-directory: services/rust-bridge
-        run: cargo check
+      - name: Rust clippy
+        if: runner.os == 'Linux'
+        run: cargo clippy --locked --all-targets # shows new lints, but a new compiler does not turn CI red
 
       - name: Rust test
-        working-directory: services/rust-bridge
-        run: cargo test
+        run: cargo test --locked --no-fail-fast
+
+  command-line:
+    name: Command line - ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+          package-manager-cache: false
+
+      - name: Test
+        run: node --test scripts/tests/*.test.js
+
+  menu-app:
+    name: Mac menu app
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Build
+        run: swift build --package-path apps/macos

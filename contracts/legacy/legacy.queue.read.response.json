@@ -1,0 +1,24 @@
+{
+  "name": "legacy.queue.read.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-11",
+    "result": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "items": [
+        {
+          "id": "q_01KDA7U2D5G8K1N4R7U0X3A6C9",
+          "createdAt": "2026-12-25T09:18:30.005Z",
+          "content": "Then update the changelog."
+        }
+      ],
+      "lastError": {
+        "message": "The turn was stopped. Queued messages are waiting. Send a message to continue.",
+        "operation": "dispatch",
+        "at": "2026-12-25T09:19:02.000Z",
+        "itemId": "q_01KDA7U2D5G8K1N4R7U0X3A6C9"
+      }
+    }
+  }
+}

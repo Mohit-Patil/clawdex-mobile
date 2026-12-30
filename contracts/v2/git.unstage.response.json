@@ -1,0 +1,19 @@
+{
+  "name": "git.unstage.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 43,
+    "result": {
+      "cwd": "/home/dev/app",
+      "ok": true,
+      "code": 0,
+      "stdout": "",
+      "stderr": "",
+      "timedOut": false,
+      "unstaged": true,
+      "path": "src/upload.ts"
+    }
+  }
+}

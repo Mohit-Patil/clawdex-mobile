@@ -1,0 +1,46 @@
+{
+  "name": "request.resolve.plan.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 69,
+    "result": {
+      "applied": true,
+      "request": {
+        "id": "r_01KDA7RK3M6P9S2V5Y8B1D4G7J",
+        "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "agentId": "codex",
+        "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+        "aboutItemId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:plan:01a2aaa0-4326-7b43-83d2-c2c290ee2148",
+        "kind": "planReview",
+        "state": "answered",
+        "title": "Implement this plan?",
+        "detail": {},
+        "options": [
+          {
+            "optionId": "implement_plan",
+            "name": "Yes, implement this plan",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "revise_plan",
+            "name": "No, and tell Codex what to do differently",
+            "kind": "reject_once",
+            "endsTurn": true
+          }
+        ],
+        "createdAt": 1798191130000,
+        "resolvedAt": 1798191182000,
+        "resolution": {
+          "by": "client",
+          "client": {
+            "name": "clawdex-ios",
+            "deviceId": "d_3f9a52c17e04"
+          },
+          "optionId": "implement_plan"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "preview.discover.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 59,
+    "result": {
+      "scannedAt": 1798218718000,
+      "suggestions": [
+        {
+          "targetUrl": "http://127.0.0.1:5173",
+          "port": 5173,
+          "label": "Vite dev server"
+        }
+      ]
+    }
+  }
+}

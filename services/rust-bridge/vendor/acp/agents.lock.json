@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "codex-acp": {
+    "package": "@agentclientprotocol/codex-acp",
+    "version": "2.18.0",
+    "file": "codex-acp.mjs",
+    "bytes": 2452749,
+    "sha512": "0lGD0Ua00p+xJKG3eH/+U7ydXTmSI4d55j5FpICMNtjySKa4ITheh+bjg5Gh+eWysABxoIRJqm3e6/0tdqi2lQ==",
+    "license": "Apache-2.0",
+    "minAgentVersion": "0.166.0"
+  },
+  "claude-agent-acp": {
+    "package": "@agentclientprotocol/claude-agent-acp",
+    "version": "0.119.2",
+    "node": ">=22",
+    "integrity": "sha512-q8WvXvC+k6AbGw42kZhDe05TSTZ6PlADdm2OAblvc8RBarMNDTuv3ck0i1QEEAqTHgMkKqExh2tk/KzudGTz9g==",
+    "lock": "claude/package-lock.json"
+  }
+}

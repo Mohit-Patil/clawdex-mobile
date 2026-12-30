@@ -1,0 +1,13 @@
+{
+  "name": "session.seen.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 27,
+    "result": {
+      "seenAt": 1798218150000,
+      "unread": false
+    }
+  }
+}

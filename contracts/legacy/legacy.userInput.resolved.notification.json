@@ -1,0 +1,15 @@
+{
+  "name": "legacy.userInput.resolved.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "bridge/userInput.resolved",
+    "eventId": 1798189200000066,
+    "params": {
+      "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+      "resolvedAt": "2026-12-25T09:31:20.000Z"
+    }
+  }
+}

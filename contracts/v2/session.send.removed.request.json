@@ -1,0 +1,21 @@
+{
+  "name": "session.send.removed.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 65,
+    "method": "session.send",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "messageId": "7d3b1f08-6a2c-4e5d-9f1a-0b2c3d4e5f6a",
+      "content": [
+        {
+          "type": "text",
+          "text": "And bump the version."
+        }
+      ],
+      "delivery": "auto"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "legacy.turn.start.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-9",
+    "result": {
+      "turn": {
+        "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+        "status": "in_progress",
+        "items": []
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "changes two files and renames a third",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": []}}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "edit", "title": "Editing files", "status": "in_progress", "content": [{"type": "diff", "oldText": null, "newText": "extra one\nextra two\n", "path": "/work/project/src/extra.txt", "_meta": {"kind": "add"}}, {"type": "diff", "oldText": "hello world\nsecond line\n", "newText": "hello mock\nsecond line\n", "path": "/work/project/src/hello.txt", "_meta": {"kind": "update"}}, {"type": "diff", "oldText": "line 2\nline 3\nline 4\n", "newText": "line 2\nline three\nline 4\n", "path": "/work/project/src/long.txt", "_meta": {"kind": "update"}}, {"type": "diff", "oldText": "line 30\nline 31\nline 32\n", "newText": "line 30\nline thirty-one\nline 32\n", "path": "/work/project/src/long.txt", "_meta": {"kind": "update"}}], "locations": [{"path": "/work/project/src/extra.txt"}, {"path": "/work/project/src/greet.txt"}, {"path": "/work/project/src/hello.txt"}, {"path": "/work/project/src/long.txt"}]}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Patched thre"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "e files."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "idle"}}}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "error.not_supported",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9021,
+    "error": {
+      "code": -32000,
+      "message": "Claude cannot continue a chat in a copy.",
+      "data": {
+        "code": "not_supported",
+        "retryable": false,
+        "agentId": "claude",
+        "capability": "fork"
+      }
+    }
+  }
+}

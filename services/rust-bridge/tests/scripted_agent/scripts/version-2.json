@@ -1,0 +1,5 @@
+{
+  "name": "speaks version 2 of the protocol",
+  "initialize": {"protocolVersion": 2, "info": {"name": "future", "version": "9.0.0"}, "capabilities": {}},
+  "steps": []
+}

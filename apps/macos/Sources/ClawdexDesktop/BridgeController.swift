@@ -30,7 +30,7 @@ final class BridgeController: ObservableObject {
             "bolt.horizontal.circle"
         case .failed:
             "exclamationmark.triangle.fill"
-        case .stopped:
+        case .stopped, .stopping:
             "bolt.horizontal.circle"
         }
     }
@@ -123,18 +123,18 @@ final class BridgeController: ObservableObject {
         }
     }
 
+    /// Asks the bridge to end. It stops its agents first, which can take some seconds, and holds its port until then,
+    /// so it counts as stopped only when its process is gone. A second call makes it end at once.
     func stop() {
         pollTask?.cancel()
         pollTask = nil
-        logPipe?.fileHandleForReading.readabilityHandler = nil
-        logPipe = nil
-
-        if let process {
-            process.terminate()
-        }
-        process = nil
         statusSnapshot = nil
-        runState = .stopped
+        guard let process else {
+            runState = .stopped
+            return
+        }
+        runState = .stopping
+        process.terminate()
     }
 
     func refreshStatus() async {
@@ -152,17 +152,20 @@ final class BridgeController: ObservableObject {
                 return
             }
             guard (200..<300).contains(httpResponse.statusCode) else {
-                if process != nil {
+                if process != nil, runState != .stopping {
                     runState = .starting
                 }
                 return
             }
 
             let snapshot = try JSONDecoder().decode(BridgeStatusSnapshot.self, from: data)
+            guard runState != .stopping else {
+                return
+            }
             statusSnapshot = snapshot
             runState = .running
         } catch {
-            if process != nil {
+            if process != nil, runState != .stopping {
                 runState = .starting
             }
         }
@@ -185,6 +188,9 @@ final class BridgeController: ObservableObject {
         environment["BRIDGE_ACTIVE_ENGINE"] = configuration.activeEngine
         environment["BRIDGE_ENABLED_ENGINES"] = configuration.enabledEngineValues.joined(separator: ",")
         environment["BRIDGE_SHOW_PAIRING_QR"] = "false"
+        if !configuration.nodePath.isEmpty {
+            environment["CLAWDEX_NODE_BIN"] = configuration.nodePath
+        }
         return environment
     }
 
@@ -205,7 +211,7 @@ final class BridgeController: ObservableObject {
         statusSnapshot = nil
         logPipe?.fileHandleForReading.readabilityHandler = nil
         logPipe = nil
-        if status == 0 {
+        if status == 0 || runState == .stopping {
             runState = .stopped
         } else {
             runState = .failed("Bridge exited with status \(status)")
@@ -242,6 +248,7 @@ enum BridgeRunState: Equatable {
     case stopped
     case starting
     case running
+    case stopping
     case failed(String)
 
     var title: String {
@@ -252,6 +259,8 @@ enum BridgeRunState: Equatable {
             "Starting"
         case .running:
             "Running"
+        case .stopping:
+            "Stopping"
         case .failed:
             "Needs attention"
         }
@@ -262,6 +271,15 @@ enum BridgeRunState: Equatable {
             message
         } else {
             nil
+        }
+    }
+
+    var isActive: Bool {
+        switch self {
+        case .starting, .running, .stopping:
+            true
+        case .stopped, .failed:
+            false
         }
     }
 }
@@ -278,6 +296,8 @@ struct BridgeConfiguration: Codable, Equatable {
     var showToolCalls: Bool
     var appearancePreference: String
     var allowQueryTokenAuth: Bool
+    /// Path of the Node.js program that Codex and Claude run on. Empty: the bridge looks in the usual places.
+    var nodePath: String
 
     init(
         workdir: String,
@@ -290,7 +310,8 @@ struct BridgeConfiguration: Codable, Equatable {
         approvalMode: String = "yolo",
         showToolCalls: Bool = true,
         appearancePreference: String = "system",
-        allowQueryTokenAuth: Bool = true
+        allowQueryTokenAuth: Bool = true,
+        nodePath: String = ""
     ) {
         self.workdir = workdir
         self.bindHost = bindHost
@@ -303,6 +324,7 @@ struct BridgeConfiguration: Codable, Equatable {
         self.showToolCalls = showToolCalls
         self.appearancePreference = appearancePreference
         self.allowQueryTokenAuth = allowQueryTokenAuth
+        self.nodePath = nodePath
         normalize()
     }
 
@@ -347,6 +369,7 @@ struct BridgeConfiguration: Codable, Equatable {
         if connectHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             connectHost = NetworkAddressResolver.localIPv4() ?? "127.0.0.1"
         }
+        nodePath = (nodePath.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
     }
 
     static func load() -> BridgeConfiguration {
@@ -416,6 +439,7 @@ extension BridgeConfiguration {
         case showToolCalls
         case appearancePreference
         case allowQueryTokenAuth
+        case nodePath
     }
 
     init(from decoder: Decoder) throws {
@@ -434,15 +458,17 @@ extension BridgeConfiguration {
             approvalMode: try container.decodeIfPresent(String.self, forKey: .approvalMode) ?? fresh.approvalMode,
             showToolCalls: try container.decodeIfPresent(Bool.self, forKey: .showToolCalls) ?? fresh.showToolCalls,
             appearancePreference: try container.decodeIfPresent(String.self, forKey: .appearancePreference) ?? fresh.appearancePreference,
-            allowQueryTokenAuth: try container.decodeIfPresent(Bool.self, forKey: .allowQueryTokenAuth) ?? fresh.allowQueryTokenAuth
+            allowQueryTokenAuth: try container.decodeIfPresent(Bool.self, forKey: .allowQueryTokenAuth) ?? fresh.allowQueryTokenAuth,
+            nodePath: try container.decodeIfPresent(String.self, forKey: .nodePath) ?? fresh.nodePath
         )
     }
 }
 
 enum BridgeEngine: String, CaseIterable, Identifiable {
     case codex
-    case cursor
     case opencode
+    case claude
+    case cursor
 
     var id: String {
         rawValue
@@ -452,32 +478,25 @@ enum BridgeEngine: String, CaseIterable, Identifiable {
         switch self {
         case .codex:
             "Codex"
-        case .cursor:
-            "Cursor"
         case .opencode:
             "OpenCode"
+        case .claude:
+            "Claude"
+        case .cursor:
+            "Cursor"
         }
     }
 
     var detail: String {
         switch self {
         case .codex:
-            "Built in"
-        case .cursor:
-            "Uses local Cursor credentials"
+            "Uses the Codex installed on this Mac"
         case .opencode:
-            "Uses local OpenCode runtime"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .codex:
-            "sparkles"
+            "Uses the OpenCode installed on this Mac"
+        case .claude:
+            "Experimental. Uses the Claude Code installed on this Mac"
         case .cursor:
-            "cursorarrow"
-        case .opencode:
-            "terminal"
+            "Experimental. Uses the Cursor command line installed on this Mac"
         }
     }
 
@@ -485,10 +504,12 @@ enum BridgeEngine: String, CaseIterable, Identifiable {
         switch self {
         case .codex:
             .codex
-        case .cursor:
-            .cursor
         case .opencode:
             .opencode
+        case .claude:
+            .claude
+        case .cursor:
+            .cursor
         }
     }
 }
@@ -499,6 +520,13 @@ struct BridgeStatusSnapshot: Decodable, Equatable {
     var uptimeSec: Int
     var connectedClients: Int
     var devices: [BridgeDeviceConnection]
+    var agents: [BridgeAgentStatus]?
+}
+
+struct BridgeAgentStatus: Decodable, Identifiable, Equatable {
+    var id: String
+    /// Why the agent cannot be used, and what to do about it. Missing when it can.
+    var message: String?
 }
 
 struct BridgeDeviceConnection: Decodable, Identifiable, Equatable {

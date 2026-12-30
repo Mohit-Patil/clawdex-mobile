@@ -1,0 +1,107 @@
+{
+  "name": "session.open.short.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 17,
+    "result": {
+      "mode": "delta",
+      "rev": 2231,
+      "session": {
+        "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "agentId": "codex",
+        "title": "Fix flaky upload test",
+        "cwd": "/home/dev/app",
+        "createdAt": 1798189331000,
+        "updatedAt": 1798190172870,
+        "phase": "idle",
+        "phaseAt": 1798190172870,
+        "activeTurnId": null,
+        "activeTurnStartedAt": null,
+        "lastTurn": {
+          "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "state": "completed",
+          "endReason": "end_turn",
+          "endedAt": 1798190172870
+        },
+        "open": {
+          "approvals": 0,
+          "questions": 0
+        },
+        "queued": 0,
+        "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+        "unread": true,
+        "seenAt": 1798190040000,
+        "archived": false,
+        "origin": "bridge",
+        "lock": "none",
+        "elsewhereAt": null,
+        "listRev": 1844,
+        "queue": {
+          "held": null,
+          "items": []
+        },
+        "can": {
+          "send": true,
+          "steer": false,
+          "stop": false,
+          "queue": true,
+          "fork": true,
+          "rename": true,
+          "delete": true,
+          "images": true,
+          "release": false,
+          "setOptions": true
+        },
+        "usage": {
+          "used": 58210,
+          "size": 200000
+        },
+        "history": {
+          "state": "ready"
+        }
+      },
+      "turns": [
+        {
+          "id": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "origin": "user",
+          "state": "completed",
+          "startedAt": 1798190020002,
+          "endedAt": 1798190172870,
+          "endReason": "end_turn",
+          "error": null,
+          "messageId": "6f1d2c1e-0c7b-4e0e-9a51-0d0e6f1b2a33",
+          "finalItemId": "msg_0b7d1e",
+          "files": [
+            {
+              "path": "src/upload.ts",
+              "change": "modify",
+              "added": 6,
+              "removed": 2
+            }
+          ],
+          "steps": 2,
+          "rev": 2231
+        }
+      ],
+      "items": [
+        {
+          "id": "msg_0b7d1e",
+          "seq": 7,
+          "turnId": "t_01KDA7N3X5R8W2Y6Z9B4C7D1E3",
+          "kind": "assistant",
+          "status": "done",
+          "createdAt": 1798190170114,
+          "title": "Codex",
+          "text": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+          "textBytes": 90,
+          "truncated": false,
+          "rev": 2230
+        }
+      ],
+      "requests": [],
+      "before": "c_3"
+    }
+  }
+}

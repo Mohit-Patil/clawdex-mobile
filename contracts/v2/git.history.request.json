@@ -1,0 +1,14 @@
+{
+  "name": "git.history.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 40,
+    "method": "git.history",
+    "params": {
+      "cwd": "/home/dev/app",
+      "limit": 12
+    }
+  }
+}

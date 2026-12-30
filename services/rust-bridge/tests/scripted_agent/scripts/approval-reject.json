@@ -1,0 +1,13 @@
+{
+  "name": "goes on without the command when the person says no",
+  "initialize": {"protocolVersion": 1, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"close": {}, "list": {}, "resume": {}}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "rm -rf dist", "kind": "execute", "status": "pending", "rawInput": {"command": "rm -rf dist"}}}}},
+    {"request": {"method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1", "title": "rm -rf dist", "kind": "execute", "rawInput": {"command": "rm -rf dist"}}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}}, "expectResult": {"outcome": {"outcome": "selected", "optionId": "reject"}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "content": [{"type": "content", "content": {"type": "text", "text": "The person rejected this."}}]}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "Then I leave the folder as it is."}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

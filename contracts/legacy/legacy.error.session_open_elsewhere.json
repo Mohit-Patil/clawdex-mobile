@@ -1,0 +1,16 @@
+{
+  "name": "legacy.error.session_open_elsewhere",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "id": "1798189920004-9",
+    "error": {
+      "code": -32000,
+      "message": "This chat is open in another Codex client. Close it there, wait a minute, then send again.",
+      "data": {
+        "code": "session_open_elsewhere",
+        "retryable": true
+      }
+    }
+  }
+}

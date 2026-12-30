@@ -1,0 +1,16 @@
+{
+  "name": "asks for a session that it started itself",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "capabilities": {}, "title": "Tests"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "state": {"state": "running"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1:subagent:c1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "npm test", "kind": "execute", "status": "in_progress", "rawInput": {"command": "npm test"}}}}},
+    {"request": {"method": "session/request_permission", "params": {"sessionId": "s1:subagent:c1", "toolCall": {"toolCallId": "t1", "title": "npm test", "kind": "execute", "rawInput": {"command": "npm test"}}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}}, "expectResult": {"outcome": {"outcome": "selected", "optionId": "allow"}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1:subagent:c1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawOutput": {"exit_code": 0}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "state": {"state": "completed"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "The tests pass."}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

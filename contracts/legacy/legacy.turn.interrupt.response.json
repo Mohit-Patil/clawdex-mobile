@@ -1,0 +1,9 @@
+{
+  "name": "legacy.turn.interrupt.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-12",
+    "result": {}
+  }
+}

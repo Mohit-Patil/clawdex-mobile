@@ -1,0 +1,14 @@
+{
+  "name": "git.commit.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 47,
+    "method": "git.commit",
+    "params": {
+      "cwd": "/home/dev/app",
+      "message": "Fix shared retry timer in upload"
+    }
+  }
+}

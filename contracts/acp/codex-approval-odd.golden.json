@@ -1,0 +1,26 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aa9c-7239-7ec1-877d-dd2a50c1947c",
+"person": [
+{"after":5,"does":"send","text":"mock:approval","call":2},
+{"after":9,"does":"answer","requestId":"r1","action":"cancel","sent":{"outcome":{"outcome":"cancelled"}}},
+{"after":16,"does":"send","text":"mock:approval","call":3},
+{"after":20,"does":"answer","requestId":"r2","optionId":"cancel"}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"interrupted","startedAt":5,"endedAt":16,"endReason":"declined","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1},
+{"id":"t2","origin":"user","state":"interrupted","startedAt":16,"endedAt":25,"endReason":"declined","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:approval","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:approval"}]}},
+{"id":"exec-64318875-28b9-4cef-bd30-59a84023b56c","turnId":"t1","status":"declined","createdAt":7,"title":"touch approved.txt && echo approved","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project","exitCode":null,"background":false,"startedAt":null,"endedAt":9,"locations":[],"output":{"bytes":0,"tail":"","truncated":false}}},
+{"id":"r1","turnId":"t1","status":"done","createdAt":9,"title":"Approval needed","text":"touch approved.txt && echo approved","textBytes":35,"truncated":false,"kind":"request","request":{"id":"r1","sessionId":"codex:01a2aa9c-7239-7ec1-877d-dd2a50c1947c","agentId":"codex","turnId":"t1","aboutItemId":"exec-64318875-28b9-4cef-bd30-59a84023b56c","kind":"approval","state":"answered","title":"touch approved.txt && echo approved","detail":{"toolKind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project"},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"accept_execpolicy_amendment","name":"Yes, and don't ask again for commands that start with `touch approved.txt`","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":9,"resolvedAt":9,"resolution":{"by":"client","action":"cancel"}}},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":16,"title":"You","text":"mock:approval","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:approval"}]}},
+{"id":"exec-0acf2662-f35c-455c-a680-ad714d17b0c5","turnId":"t2","status":"declined","createdAt":18,"title":"touch approved.txt && echo approved","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project","exitCode":null,"background":false,"startedAt":null,"endedAt":20,"locations":[],"output":{"bytes":0,"tail":"","truncated":false}}},
+{"id":"r2","turnId":"t2","status":"done","createdAt":20,"title":"Approval needed","text":"touch approved.txt && echo approved","textBytes":35,"truncated":false,"kind":"request","request":{"id":"r2","sessionId":"codex:01a2aa9c-7239-7ec1-877d-dd2a50c1947c","agentId":"codex","turnId":"t2","aboutItemId":"exec-0acf2662-f35c-455c-a680-ad714d17b0c5","kind":"approval","state":"answered","title":"touch approved.txt && echo approved","detail":{"toolKind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project"},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"accept_execpolicy_amendment","name":"Yes, and don't ask again for commands that start with `touch approved.txt`","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":20,"resolvedAt":20,"resolution":{"by":"client","optionId":"cancel"}}}
+],
+"patches": []
+}]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "error.path_outside_root",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9023,
+    "error": {
+      "code": -32000,
+      "message": "The bridge does not give access to /etc.",
+      "data": {
+        "code": "path_outside_root",
+        "retryable": false,
+        "path": "/etc",
+        "root": "/home/dev"
+      }
+    }
+  }
+}

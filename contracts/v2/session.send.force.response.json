@@ -1,0 +1,16 @@
+{
+  "name": "session.send.force.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 64,
+    "result": {
+      "disposition": "started",
+      "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+      "itemId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2:user",
+      "queueItemId": null,
+      "duplicate": false
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "git.stage.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 42,
+    "method": "git.stage",
+    "params": {
+      "cwd": "/home/dev/app",
+      "path": "src/upload.ts"
+    }
+  }
+}

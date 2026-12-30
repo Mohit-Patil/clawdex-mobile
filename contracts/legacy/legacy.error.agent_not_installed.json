@@ -1,0 +1,16 @@
+{
+  "name": "legacy.error.agent_not_installed",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "id": "1798189920004-7",
+    "error": {
+      "code": -32000,
+      "message": "Cursor is not installed on this computer. Run `curl https://cursor.com/install -fsS | bash` on the computer.",
+      "data": {
+        "code": "agent_not_installed",
+        "retryable": false
+      }
+    }
+  }
+}

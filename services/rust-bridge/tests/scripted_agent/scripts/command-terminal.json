@@ -1,0 +1,17 @@
+{
+  "name": "names a terminal, loses the first piece and sends the full output at the end",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": []}}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "exec_command", "kind": "execute", "title": "for i in 1 2 3; do echo tick $i; sleep 0.4; done", "status": "in_progress", "content": [{"type": "terminal", "terminalId": "t1"}], "rawInput": {"command": "/bin/bash -lc 'for i in 1 2 3; do echo tick $i; sleep 0.4; done'", "cwd": "/work/project"}, "_meta": {"terminal_info": {"cwd": "/work/project", "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "_meta": {"terminal_output_delta": {"data": "tick 2\n", "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "_meta": {"terminal_output_delta": {"data": "tick 3\n", "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "tick 1\ntick 2\ntick 3\n"}}], "_meta": {"terminal_exit": {"exit_code": 0, "signal": null, "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "The command "}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "finished."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "idle"}}}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "name": "request.resolve.other.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 68,
+    "result": {
+      "applied": true,
+      "request": {
+        "id": "r_01KDA7PC4F7J0M3P6S9V2Y5A8D",
+        "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "agentId": "codex",
+        "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+        "aboutItemId": null,
+        "kind": "question",
+        "state": "answered",
+        "title": "Which environment? (+1 more)",
+        "detail": {},
+        "fields": [
+          {
+            "id": "question_0",
+            "label": "Which environment?",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "value": "Staging",
+                "label": "Staging"
+              },
+              {
+                "value": "Production",
+                "label": "Production"
+              },
+              {
+                "value": "None of the above",
+                "label": "None of the above",
+                "description": "Provide a different answer in the note field."
+              }
+            ],
+            "otherFieldId": "question_0_note",
+            "secret": false
+          },
+          {
+            "id": "question_0_note",
+            "label": "Additional answer or note",
+            "type": "text",
+            "required": false,
+            "secret": false
+          },
+          {
+            "id": "question_1",
+            "label": "Any notes?",
+            "type": "text",
+            "required": false,
+            "secret": false
+          }
+        ],
+        "declineEndsTurn": false,
+        "createdAt": 1798191065400,
+        "resolvedAt": 1798191100000,
+        "resolution": {
+          "by": "client",
+          "client": {
+            "name": "clawdex-ios",
+            "deviceId": "d_3f9a52c17e04"
+          },
+          "answers": {
+            "question_0_note": "Canary"
+          }
+        }
+      }
+    }
+  }
+}

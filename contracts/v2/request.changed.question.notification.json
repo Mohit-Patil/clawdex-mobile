@@ -1,0 +1,86 @@
+{
+  "name": "request.changed.question.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "request.changed",
+    "params": {
+      "request": {
+        "id": "r_01KDA7RA9C2F5J8M1Q4T7W0Z3B",
+        "sessionId": "opencode:ses_d5537a794ffeOU1Fqw04EaWhGJ",
+        "agentId": "opencode",
+        "turnId": "t_01KDA7T4J7P0R3V6X9Z2C5E8G1",
+        "aboutItemId": "call_7c1e",
+        "kind": "question",
+        "state": "open",
+        "title": "Questions",
+        "detail": {},
+        "fields": [
+          {
+            "id": "q0",
+            "label": "Color",
+            "description": "Which color?",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "value": "Red",
+                "label": "Red",
+                "description": "Warm"
+              },
+              {
+                "value": "Blue",
+                "label": "Blue",
+                "description": "Cold"
+              }
+            ],
+            "otherFieldId": "q0_custom",
+            "secret": false
+          },
+          {
+            "id": "q0_custom",
+            "label": "Color (other)",
+            "description": "Type your own answer",
+            "type": "text",
+            "required": false,
+            "secret": false
+          },
+          {
+            "id": "q1",
+            "label": "Sizes",
+            "description": "Which sizes?",
+            "type": "multi",
+            "required": false,
+            "options": [
+              {
+                "value": "S",
+                "label": "S",
+                "description": "Small"
+              },
+              {
+                "value": "L",
+                "label": "L",
+                "description": "Large"
+              }
+            ],
+            "otherFieldId": "q1_custom",
+            "secret": false
+          },
+          {
+            "id": "q1_custom",
+            "label": "Sizes (other)",
+            "description": "Add your own answer",
+            "type": "text",
+            "required": false,
+            "secret": false
+          }
+        ],
+        "declineEndsTurn": true,
+        "createdAt": 1798218012000,
+        "resolvedAt": null,
+        "resolution": null
+      }
+    }
+  }
+}

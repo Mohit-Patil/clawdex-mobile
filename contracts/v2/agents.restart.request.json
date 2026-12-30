@@ -1,0 +1,13 @@
+{
+  "name": "agents.restart.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 12,
+    "method": "agents.restart",
+    "params": {
+      "agentId": "codex"
+    }
+  }
+}

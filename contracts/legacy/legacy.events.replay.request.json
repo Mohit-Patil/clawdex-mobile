@@ -1,0 +1,13 @@
+{
+  "name": "legacy.events.replay.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "id": "1798189920004-3",
+    "method": "bridge/events/replay",
+    "params": {
+      "afterEventId": 1798189200000041,
+      "limit": 200
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "error.bridge_shutting_down",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9032,
+    "error": {
+      "code": -32000,
+      "message": "The bridge is restarting. Try again in a few seconds.",
+      "data": {
+        "code": "bridge_shutting_down",
+        "retryable": true,
+        "retryAfterMs": 5000
+      }
+    }
+  }
+}

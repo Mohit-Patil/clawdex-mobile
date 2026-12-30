@@ -1,0 +1,28 @@
+{
+  "name": "legacy.queue.send.kept.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-10",
+    "result": {
+      "disposition": "queued",
+      "queue": {
+        "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "items": [
+          {
+            "id": "q_01KDA7U2D5G8K1N4R7U0X3A6C9",
+            "createdAt": "2026-12-25T09:18:30.005Z",
+            "content": "Then update the changelog."
+          }
+        ],
+        "lastError": {
+          "message": "This chat is open in another Codex client. Close it there, wait a minute, then send again.",
+          "operation": "dispatch",
+          "at": "2026-12-25T09:18:30.005Z",
+          "itemId": "q_01KDA7U2D5G8K1N4R7U0X3A6C9"
+        }
+      },
+      "turnId": null
+    }
+  }
+}

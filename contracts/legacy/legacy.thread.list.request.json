@@ -1,0 +1,24 @@
+{
+  "name": "legacy.thread.list.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "id": "1798189920004-4",
+    "method": "thread/list",
+    "params": {
+      "cursor": null,
+      "limit": 20,
+      "sortKey": "updated_at",
+      "modelProviders": null,
+      "sourceKinds": [
+        "cli",
+        "vscode",
+        "exec",
+        "appServer",
+        "unknown"
+      ],
+      "archived": false,
+      "cwd": null
+    }
+  }
+}

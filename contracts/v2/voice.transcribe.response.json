@@ -1,0 +1,12 @@
+{
+  "name": "voice.transcribe.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 54,
+    "result": {
+      "text": "Run the upload tests again."
+    }
+  }
+}

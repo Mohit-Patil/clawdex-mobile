@@ -1,0 +1,15 @@
+{
+  "name": "legacy.error.approval_not_found",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "id": "1798189920004-15",
+    "error": {
+      "code": -32004,
+      "message": "Approval not found.",
+      "data": {
+        "error": "approval_not_found"
+      }
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "http.upload.too_large",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "POST",
+      "path": "/v2/uploads",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "Content-Type": "video/mp4",
+        "Content-Length": "73400320",
+        "X-Upload-Id": "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a",
+        "X-File-Name": "recording.mp4"
+      },
+      "bodyBytes": 0
+    },
+    "response": {
+      "status": 413,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "error": {
+          "code": "too_large",
+          "message": "Attachments can be at most 25 MiB.",
+          "retryable": false,
+          "limit": 26214400
+        }
+      }
+    }
+  }
+}

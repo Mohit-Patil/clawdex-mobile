@@ -1,0 +1,17 @@
+{
+  "name": "item.read.dropped.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 71,
+    "method": "item.read",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "itemId": "exec-c41d77e9",
+      "part": "output",
+      "offset": 0,
+      "limit": 64
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "legacy.queue.send.sent.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-10",
+    "result": {
+      "disposition": "sent",
+      "queue": {
+        "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "items": [],
+        "lastError": null
+      },
+      "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0"
+    }
+  }
+}

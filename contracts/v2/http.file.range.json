@@ -1,0 +1,28 @@
+{
+  "name": "http.file.range",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "GET",
+      "path": "/v2/files?path=%2Fhome%2Fdev%2Fapp%2Fsrc%2Fupload.ts",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "Range": "bytes=0-1023"
+      }
+    },
+    "response": {
+      "status": 206,
+      "headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Length": "1024",
+        "Content-Range": "bytes 0-1023/5310",
+        "ETag": "\"14be-67c0a1f0\"",
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=0, must-revalidate",
+        "X-Clawdex-Binary": "0"
+      },
+      "bodyBytes": 1024
+    }
+  }
+}

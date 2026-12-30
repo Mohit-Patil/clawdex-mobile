@@ -1,0 +1,7 @@
+{
+  "name": "ends as soon as it is started",
+  "steps": [
+    {"stderr": "Error: the scripted agent always crashes"},
+    {"exit": 1}
+  ]
+}

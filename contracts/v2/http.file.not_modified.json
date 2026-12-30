@@ -1,0 +1,22 @@
+{
+  "name": "http.file.not_modified",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "GET",
+      "path": "/v2/files?path=%2Fhome%2Fdev%2Fapp%2Fdocs%2Fchart.png",
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "If-None-Match": "\"5f1c-67c0a1b2\""
+      }
+    },
+    "response": {
+      "status": 304,
+      "headers": {
+        "ETag": "\"5f1c-67c0a1b2\""
+      },
+      "bodyBytes": 0
+    }
+  }
+}

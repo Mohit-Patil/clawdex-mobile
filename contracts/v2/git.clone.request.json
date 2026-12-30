@@ -1,0 +1,15 @@
+{
+  "name": "git.clone.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 52,
+    "method": "git.clone",
+    "params": {
+      "url": "https://git.example.com/dev/tools.git",
+      "parentPath": "/home/dev",
+      "directoryName": "tools2"
+    }
+  }
+}

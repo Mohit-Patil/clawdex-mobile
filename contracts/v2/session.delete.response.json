@@ -1,0 +1,10 @@
+{
+  "name": "session.delete.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 24,
+    "result": {}
+  }
+}

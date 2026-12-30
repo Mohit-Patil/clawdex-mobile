@@ -1,0 +1,84 @@
+{
+  "name": "session.event.subagent.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "session.event",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "prev": 2241,
+      "rev": 2243,
+      "events": [
+        {
+          "type": "item",
+          "item": {
+            "id": "call_sub_41",
+            "seq": 14,
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "kind": "tool",
+            "status": "running",
+            "createdAt": 1798190404000,
+            "title": "Explore the upload code",
+            "text": "",
+            "textBytes": 0,
+            "truncated": false,
+            "rev": 2242,
+            "tool": {
+              "kind": "agent",
+              "name": "spawn_agent",
+              "startedAt": 1798190404000,
+              "endedAt": null,
+              "locations": []
+            }
+          }
+        },
+        {
+          "type": "item",
+          "item": {
+            "id": "msg_sub_1",
+            "seq": 15,
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "kind": "assistant",
+            "status": "done",
+            "createdAt": 1798190405000,
+            "title": "Codex",
+            "text": "Looking at src/upload.ts.",
+            "textBytes": 25,
+            "truncated": false,
+            "rev": 2243,
+            "parentItemId": "call_sub_41"
+          }
+        },
+        {
+          "type": "item",
+          "item": {
+            "id": "read-sub-1",
+            "seq": 16,
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "kind": "tool",
+            "status": "done",
+            "createdAt": 1798190405200,
+            "title": "Read src/upload.ts",
+            "text": "",
+            "textBytes": 0,
+            "truncated": false,
+            "parentItemId": "call_sub_41",
+            "rev": 2243,
+            "tool": {
+              "kind": "read",
+              "name": "read_file",
+              "startedAt": 1798190405200,
+              "endedAt": 1798190405260,
+              "locations": [
+                {
+                  "path": "/home/dev/app/src/upload.ts"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

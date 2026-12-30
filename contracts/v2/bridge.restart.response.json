@@ -1,0 +1,19 @@
+{
+  "name": "bridge.restart.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": {
+      "update": {
+        "jobId": "job_01KDA81T5P",
+        "state": "running",
+        "targetVersion": null,
+        "message": "Restarting the bridge",
+        "startedAt": 1798218300000,
+        "finishedAt": null
+      }
+    }
+  }
+}

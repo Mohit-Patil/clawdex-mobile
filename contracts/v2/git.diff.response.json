@@ -1,0 +1,16 @@
+{
+  "name": "git.diff.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 39,
+    "result": {
+      "cwd": "/home/dev/app",
+      "path": "src/upload.ts",
+      "diff": "diff --git a/src/upload.ts b/src/upload.ts\nindex 3b1c0de..a94f2e1 100644\n--- a/src/upload.ts\n+++ b/src/upload.ts\n@@ -16,4 +16,8 @@ import { send } from \"./send\";\n export async function retryUpload(file: File) {\n-  const timer = sharedTimer;\n-  await send(file, timer);\n+  const timer = createTimer();\n+  try {\n+    await send(file, timer);\n+  } finally {\n+    timer.stop();\n+  }\n }\n",
+      "bytes": 382,
+      "tooLarge": false
+    }
+  }
+}

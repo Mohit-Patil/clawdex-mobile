@@ -1,0 +1,29 @@
+{
+  "name": "http.file.preview",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "GET",
+      "path": "/v2/files?path=%2Fhome%2Fdev%2Fapp%2Fdocs%2Fchart.png&maxPixel=1200",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "Content-Type": "image/jpeg",
+        "Content-Length": "148302",
+        "ETag": "\"1f4a10-67c0a1b2-1200\"",
+        "Last-Modified": "Fri, 25 Dec 2026 09:15:02 GMT",
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=0, must-revalidate",
+        "X-Clawdex-Binary": "1",
+        "X-Image-Width": "1200",
+        "X-Image-Height": "780"
+      },
+      "bodyBytes": 148302
+    }
+  }
+}

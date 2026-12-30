@@ -1,0 +1,13 @@
+{
+  "name": "client.setState.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "method": "client.setState",
+    "params": {
+      "foreground": true
+    }
+  }
+}

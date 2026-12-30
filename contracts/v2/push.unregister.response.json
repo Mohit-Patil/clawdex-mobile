@@ -1,0 +1,12 @@
+{
+  "name": "push.unregister.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 56,
+    "result": {
+      "removed": true
+    }
+  }
+}

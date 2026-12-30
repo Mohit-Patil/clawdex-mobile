@@ -1,0 +1,14 @@
+{
+  "name": "agents.signIn.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "method": "agents.signIn",
+    "params": {
+      "agentId": "codex",
+      "methodId": "chat-gpt-device-code"
+    }
+  }
+}

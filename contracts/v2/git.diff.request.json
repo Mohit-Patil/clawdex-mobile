@@ -1,0 +1,15 @@
+{
+  "name": "git.diff.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 39,
+    "method": "git.diff",
+    "params": {
+      "cwd": "/home/dev/app",
+      "path": "src/upload.ts",
+      "staged": false
+    }
+  }
+}

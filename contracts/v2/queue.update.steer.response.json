@@ -1,0 +1,15 @@
+{
+  "name": "queue.update.steer.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 66,
+    "result": {
+      "queue": {
+        "held": null,
+        "items": []
+      }
+    }
+  }
+}

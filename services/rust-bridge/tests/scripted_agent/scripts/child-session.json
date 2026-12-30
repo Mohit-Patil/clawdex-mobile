@@ -1,0 +1,33 @@
+{
+  "name": "gives a part of the work to a child session",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": []}}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "capabilities": {}, "title": "Child approval"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_message", "messageId": "m1", "senderSessionId": "s1", "recipientSessionId": "s1:subagent:c1"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "state": {"state": "running"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "state": {"state": "running"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "capabilities": {"cancel": {}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "cwd": "/work/project"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "other", "title": "Wait for agent activity", "status": "in_progress", "rawInput": {"prompt": null, "senderThreadId": "s1", "receiverThreadIds": [], "agentsStates": {}, "model": null, "reasoningEffort": null, "status": "inProgress"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1:subagent:c1", "update": {"sessionUpdate": "session_message", "messageId": "m2", "recipientSessionId": "s1:subagent:c1", "senderSessionId": "s1", "senderMessageId": "call_mock_0002:to:thread1"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_message", "messageId": "m1", "recipientMessageId": "amsg_thread1"}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1:subagent:c1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t2", "kind": "execute", "title": "touch approved.txt && echo approved", "status": "in_progress", "content": [{"type": "terminal", "terminalId": "t2"}], "rawInput": {"command": "/bin/bash -lc 'touch approved.txt && echo approved'", "cwd": "/work/project"}, "_meta": {"terminal_info": {"cwd": "/work/project", "terminal_id": "t2"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "state": {"state": "requires_action"}}}}},
+    {"request": {"method": "session/request_permission", "params": {"sessionId": "s1:subagent:c1", "toolCall": {"toolCallId": "t2", "title": "touch approved.txt && echo approved", "rawInput": {"command": "/bin/bash -lc 'touch approved.txt && echo approved'", "cwd": "/work/project"}, "kind": "execute", "status": "pending"}, "options": [{"optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once"}, {"optionId": "accept_execpolicy_amendment", "name": "Yes, and don't ask again for commands that start with `touch approved.txt`", "kind": "allow_always"}, {"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"}]}}, "expectResult": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "state": {"state": "running"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1:subagent:c1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "name": "exec_command", "status": "completed", "_meta": {"terminal_output_delta": {"data": "approved\n", "terminal_id": "t2"}, "terminal_exit": {"exit_code": 0, "signal": null, "terminal_id": "t2"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1:subagent:c1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m3", "content": {"type": "text", "text": "Approval flo"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1:subagent:c1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m3", "content": {"type": "text", "text": "w finished."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "capabilities": {"cancel": null}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "subagent_update", "sessionId": "s1:subagent:c1", "state": {"state": "idle", "stopReason": "end_turn"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawInput": {"prompt": null, "senderThreadId": "s1", "receiverThreadIds": [], "agentsStates": {}, "model": null, "reasoningEffort": null, "status": "completed"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_message", "messageId": "m4", "recipientSessionId": "s1", "senderSessionId": "s1:subagent:c1", "content": [{"type": "text", "text": "Approval flow finished."}]}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m5", "content": {"type": "text", "text": "The subagent"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m5", "content": {"type": "text", "text": " finished."}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "idle"}}}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

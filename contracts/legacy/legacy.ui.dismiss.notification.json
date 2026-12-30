@@ -1,0 +1,13 @@
+{
+  "name": "legacy.ui.dismiss.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "bridge/ui.dismiss",
+    "eventId": 1798189200000072,
+    "params": {
+      "id": "goal-codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10"
+    }
+  }
+}

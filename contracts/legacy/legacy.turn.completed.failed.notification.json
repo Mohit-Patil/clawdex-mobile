@@ -1,0 +1,24 @@
+{
+  "name": "legacy.turn.completed.failed.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "method": "turn/completed",
+    "eventId": 1798189200000060,
+    "params": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "turnId": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+      "status": "failed",
+      "error": {
+        "message": "Codex stopped unexpectedly. Send again to restart it."
+      },
+      "turn": {
+        "id": "t_01KDA7R1K6N9S2U5W8Y3A6D9F2",
+        "status": "failed",
+        "error": {
+          "message": "Codex stopped unexpectedly. Send again to restart it."
+        }
+      }
+    }
+  }
+}

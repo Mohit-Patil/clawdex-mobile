@@ -1,0 +1,59 @@
+{
+  "name": "legacy.model.list.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-18",
+    "result": {
+      "data": [
+        {
+          "id": "model-a",
+          "model": "model-a",
+          "displayName": "Model A",
+          "description": "Default model.",
+          "hidden": false,
+          "isDefault": true,
+          "supportedReasoningEfforts": [
+            {
+              "reasoningEffort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "reasoningEffort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "reasoningEffort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            }
+          ],
+          "defaultReasoningEffort": "medium"
+        },
+        {
+          "id": "model-b",
+          "model": "model-b",
+          "displayName": "Model B",
+          "description": "Smaller and faster.",
+          "hidden": false,
+          "isDefault": false,
+          "supportedReasoningEfforts": [
+            {
+              "reasoningEffort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "reasoningEffort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "reasoningEffort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            }
+          ],
+          "defaultReasoningEffort": "medium"
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "session.release.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 26,
+    "result": {
+      "lock": "none"
+    }
+  }
+}

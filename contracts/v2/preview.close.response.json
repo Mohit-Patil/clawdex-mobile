@@ -1,0 +1,12 @@
+{
+  "name": "preview.close.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 58,
+    "result": {
+      "closed": true
+    }
+  }
+}

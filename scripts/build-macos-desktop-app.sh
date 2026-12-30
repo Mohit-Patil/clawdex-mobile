@@ -20,6 +20,9 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$SWIFT_PRODUCT" "$APP_DIR/Contents/MacOS/ClawdexDesktop"
 cp "$BRIDGE_BINARY" "$APP_DIR/Contents/Resources/codex-rust-bridge"
+# The bridge holds the Codex adapter, whose license asks for these.
+mkdir -p "$APP_DIR/Contents/Resources/codex-acp"
+cp "$ROOT_DIR/services/rust-bridge/vendor/acp/"{LICENSE,THIRD-PARTY-NOTICES.txt} "$APP_DIR/Contents/Resources/codex-acp/"
 if [ -d "$SWIFT_RESOURCE_BUNDLE" ]; then
   cp -R "$SWIFT_RESOURCE_BUNDLE" "$APP_DIR/Contents/Resources/"
 fi

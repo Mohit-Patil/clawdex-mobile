@@ -1,0 +1,14 @@
+{
+  "name": "agents.trustFolder.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 62,
+    "result": {
+      "agentId": "codex",
+      "root": "/home/dev/app",
+      "trustedAt": 1798218450000
+    }
+  }
+}

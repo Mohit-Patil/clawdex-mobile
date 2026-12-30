@@ -1,0 +1,16 @@
+{
+  "name": "legacy.error.folder_untrusted.opencode",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "id": "1798189920004-7",
+    "error": {
+      "code": -32000,
+      "message": "This folder has its own OpenCode settings (opencode.json) and is not marked as trusted. On the computer run `clawdex trust --agent opencode /home/dev/app`, then try again.",
+      "data": {
+        "code": "folder_untrusted",
+        "retryable": false
+      }
+    }
+  }
+}

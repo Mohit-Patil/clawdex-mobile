@@ -240,7 +240,7 @@ jobs:
           package-manager-cache: false
 
       - name: Upgrade npm for trusted publishing
-        run: npm install -g npm@latest # trusted publishing (OIDC) requires npm >= 11.5.1
+        run: npm install -g npm@11 # trusted publishing (OIDC) requires npm >= 11.5.1; npm 12 does not support Node 20
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable

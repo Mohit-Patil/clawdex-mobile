@@ -1,0 +1,13 @@
+{
+  "name": "workspaces.list.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 35,
+    "method": "workspaces.list",
+    "params": {
+      "limit": 50
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "legacy.push.payload.approval",
+  "direction": "bridge",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "POST",
+      "url": "https://exp.host/--/api/v2/push/send",
+      "body": [
+        {
+          "to": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+          "title": "Approval needed",
+          "body": "Codex is waiting for your approval in app",
+          "data": {
+            "type": "approval_requested",
+            "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+            "approvalId": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6"
+          },
+          "sound": "default",
+          "priority": "high",
+          "categoryId": "approval"
+        }
+      ]
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "status": "ok",
+            "id": "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
+          }
+        ]
+      }
+    }
+  }
+}

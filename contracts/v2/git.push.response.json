@@ -1,0 +1,18 @@
+{
+  "name": "git.push.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 49,
+    "result": {
+      "cwd": "/home/dev/app",
+      "ok": false,
+      "code": 128,
+      "stdout": "",
+      "stderr": "fatal: could not read Username for 'https://git.example.com': terminal prompts disabled\n",
+      "timedOut": false,
+      "pushed": false
+    }
+  }
+}

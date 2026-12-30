@@ -1,0 +1,8 @@
+{
+  "name": "another program holds the session",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/resume", "error": {"code": -32600, "message": "Invalid request: This Codex session is in use by another Codex client (the Codex app, the CLI or an IDE extension). Close the session there or quit that client, then try again.", "data": {"reason": "thread_active_writer", "threadId": "s1", "details": "thread s1 already has an active writer"}}},
+    {"expect": "session/resume", "reply": {"configOptions": []}}
+  ]
+}

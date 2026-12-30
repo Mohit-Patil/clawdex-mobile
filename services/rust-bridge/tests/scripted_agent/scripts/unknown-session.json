@@ -1,0 +1,7 @@
+{
+  "name": "does not know the session that it shall open",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/resume", "error": {"code": -32002, "message": "Session not found: s1", "data": {"sessionId": "s1"}}}
+  ]
+}

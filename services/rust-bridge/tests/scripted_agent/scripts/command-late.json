@@ -1,0 +1,15 @@
+{
+  "name": "shows output only when the command has ended",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "OpenCode", "version": "2.6.7"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"close": {}, "list": {}, "resume": {}}}, "_meta": {"steering": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "shell", "title": "shell", "kind": "execute", "status": "pending", "locations": [{"path": "/work/project"}], "rawInput": {"cwd": "/work/project"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "in_progress", "kind": "execute", "title": "echo to-stderr 1>&2; exit 3", "locations": [{"path": "/work/project"}], "rawInput": {"command": "echo to-stderr 1>&2; exit 3", "description": "Run a mock command", "cwd": "/work/project"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "in_progress", "kind": "execute", "title": "echo to-stderr 1>&2; exit 3", "locations": [{"path": "/work/project"}], "rawInput": {"command": "echo to-stderr 1>&2; exit 3", "description": "Run a mock command", "cwd": "/work/project"}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "locations": [{"path": "/work/project"}], "content": [{"type": "content", "content": {"type": "text", "text": "to-stderr\n"}}, {"type": "content", "content": {"type": "text", "text": "Exit code: 3"}}], "rawOutput": {"metadata": {"status": "completed", "truncated": false, "exit": 3}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "The command "}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "failed."}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "end_turn"}}
+  ]
+}

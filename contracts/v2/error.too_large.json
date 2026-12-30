@@ -1,0 +1,18 @@
+{
+  "name": "error.too_large",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9028,
+    "error": {
+      "code": -32000,
+      "message": "That message is larger than this bridge accepts (1 MiB). Attach big files instead.",
+      "data": {
+        "code": "too_large",
+        "retryable": false,
+        "limit": 1048576
+      }
+    }
+  }
+}

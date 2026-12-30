@@ -1,0 +1,37 @@
+{
+  "name": "session.event.retrying.notification",
+  "direction": "bridge",
+  "kind": "notification",
+  "frame": {
+    "jsonrpc": "2.0",
+    "method": "session.event",
+    "params": {
+      "sessionId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "prev": 2245,
+      "rev": 2246,
+      "events": [
+        {
+          "type": "item",
+          "item": {
+            "id": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0:x2",
+            "seq": 13,
+            "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+            "kind": "notice",
+            "status": "done",
+            "createdAt": 1798190409000,
+            "title": "Trying again",
+            "text": "Reconnecting... waiting for network",
+            "textBytes": 35,
+            "truncated": false,
+            "rev": 2246,
+            "notice": {
+              "level": "warning",
+              "code": "retrying",
+              "attempt": 3
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "error.protocol_unsupported",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9004,
+    "error": {
+      "code": -32000,
+      "message": "This bridge is older than the app. Run `clawdex update` on the computer.",
+      "data": {
+        "code": "protocol_unsupported",
+        "retryable": false,
+        "supported": {
+          "min": 1,
+          "max": 1
+        },
+        "side": "bridge_too_old"
+      }
+    }
+  }
+}

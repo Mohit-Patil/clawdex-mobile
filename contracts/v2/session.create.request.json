@@ -1,0 +1,27 @@
+{
+  "name": "session.create.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 14,
+    "method": "session.create",
+    "params": {
+      "createId": "5b0e7c11-2a4f-4d0b-b1a9-51b5a9b0c7de",
+      "agentId": "codex",
+      "cwd": "/home/dev/app",
+      "options": {
+        "mode": "read-only"
+      },
+      "message": {
+        "messageId": "9b2e4d70-5a1c-4f3e-8d6b-7c8a9b0c1d2e",
+        "content": [
+          {
+            "type": "text",
+            "text": "Find out why the upload test is flaky and fix it."
+          }
+        ]
+      }
+    }
+  }
+}

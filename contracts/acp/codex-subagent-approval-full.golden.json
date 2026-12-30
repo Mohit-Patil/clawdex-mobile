@@ -1,0 +1,31 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b",
+"person": [
+{"after":5,"does":"send","text":"mock:subagent approval","call":2},
+{"after":22,"does":"answer","requestId":"r1","optionId":"allow_once","sent":{"outcome":{"outcome":"selected","optionId":"allow_once"}}},
+{"after":39,"does":"send","text":"mock:subagent long-shell","call":3},
+{"after":57,"does":"stop"}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"completed","startedAt":5,"endedAt":39,"endReason":"end_turn","error":null,"messageId":null,"finalItemId":"msg_mock_000f","files":[],"steps":2},
+{"id":"t2","origin":"user","state":"interrupted","startedAt":39,"endedAt":60,"endReason":"stopped","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":2}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:subagent approval","textBytes":22,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:subagent approval"}]}},
+{"id":"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b:subagent:01a2aaa6-1bf9-7ac0-b1d0-624e9e1ac92b","turnId":"t1","status":"done","createdAt":8,"title":"Child approval","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"agent","startedAt":8,"endedAt":31,"locations":[]}},
+{"id":"call_mock_0007","turnId":"t1","status":"done","createdAt":17,"title":"Wait for agent activity","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"other","startedAt":17,"endedAt":32,"locations":[],"input":"{\"prompt\":null,\"senderThreadId\":\"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b\",\"receiverThreadIds\":[],\"agentsStates\":{},\"model\":null,\"reasoningEffort\":null,\"status\":\"completed\"}"}},
+{"id":"exec-270220ec-e489-4094-8643-5e6e96f5bc2f","turnId":"t1","status":"done","createdAt":20,"title":"touch approved.txt && echo approved","text":"","textBytes":0,"truncated":false,"parentItemId":"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b:subagent:01a2aaa6-1bf9-7ac0-b1d0-624e9e1ac92b","kind":"tool","tool":{"kind":"execute","name":"exec_command","command":"touch approved.txt && echo approved","cwd":"/work/project","exitCode":0,"background":false,"startedAt":22,"endedAt":24,"locations":[],"output":{"bytes":9,"tail":"approved\n","truncated":false}}},
+{"id":"r1","turnId":"t1","status":"done","createdAt":22,"title":"Approval needed","text":"touch approved.txt && echo approved","textBytes":35,"truncated":false,"parentItemId":"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b:subagent:01a2aaa6-1bf9-7ac0-b1d0-624e9e1ac92b","kind":"request","request":{"id":"r1","sessionId":"codex:01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b","agentId":"codex","turnId":"t1","aboutItemId":"exec-270220ec-e489-4094-8643-5e6e96f5bc2f","kind":"approval","state":"answered","title":"touch approved.txt && echo approved","detail":{"toolKind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project"},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"accept_execpolicy_amendment","name":"Yes, and don't ask again for commands that start with `touch approved.txt`","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":22,"resolvedAt":22,"resolution":{"by":"client","optionId":"allow_once"}}},
+{"id":"msg_mock_000d","turnId":"t1","status":"done","createdAt":26,"title":"Codex","text":"Approval flow finished.","textBytes":23,"truncated":false,"parentItemId":"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b:subagent:01a2aaa6-1bf9-7ac0-b1d0-624e9e1ac92b","kind":"assistant"},
+{"id":"msg_mock_000f","turnId":"t1","status":"done","createdAt":35,"title":"Codex","text":"The subagent finished.","textBytes":22,"truncated":false,"kind":"assistant"},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":39,"title":"You","text":"mock:subagent long-shell","textBytes":24,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:subagent long-shell"}]}},
+{"id":"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b:subagent:01a2aaa6-1e95-74f2-9729-784587984e3a","turnId":"t2","status":"interrupted","createdAt":41,"title":"Child long shell","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"agent","startedAt":41,"endedAt":56,"locations":[]}},
+{"id":"call_mock_000k","turnId":"t2","status":"interrupted","createdAt":49,"title":"Wait for agent activity","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"other","startedAt":49,"endedAt":60,"locations":[],"input":"{\"prompt\":null,\"senderThreadId\":\"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b\",\"receiverThreadIds\":[],\"agentsStates\":{},\"model\":null,\"reasoningEffort\":null,\"status\":\"inProgress\"}"}},
+{"id":"exec-14857917-7823-4f7a-99bd-23ffc1ed3108","turnId":"t2","status":"failed","createdAt":52,"title":"for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo tick $i; sleep 1; done","text":"","textBytes":0,"truncated":false,"parentItemId":"01a2aaa6-1a71-76c3-bb63-2b9a9ac4b24b:subagent:01a2aaa6-1e95-74f2-9729-784587984e3a","kind":"tool","tool":{"kind":"execute","name":"exec_command","command":"for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo tick $i; sleep 1; done","cwd":"/work/project","exitCode":-1,"background":false,"startedAt":52,"endedAt":54,"locations":[],"output":{"bytes":14,"tail":"tick 1\ntick 2\n","truncated":false}}}
+],
+"patches": []
+}]
+}

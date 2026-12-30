@@ -1,0 +1,13 @@
+{
+  "name": "can only load a session and run a turn",
+  "initialize": {"protocolVersion": 1, "agentCapabilities": {"loadSession": true}},
+  "steps": [
+    {"expect": "session/load", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {
+      "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "from before"}}}}},
+    {"release": "session/load", "reply": {}},
+    {"expect": "session/prompt", "hold": true},
+    {"expect": "session/cancel"},
+    {"release": "session/prompt", "reply": {"stopReason": "cancelled"}}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "agents.list.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "agents.list",
+    "params": {
+      "refresh": true
+    }
+  }
+}

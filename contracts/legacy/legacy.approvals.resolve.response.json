@@ -1,0 +1,27 @@
+{
+  "name": "legacy.approvals.resolve.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-15",
+    "result": {
+      "ok": true,
+      "approval": {
+        "id": "r_01KDA7N9B2E5H8K1N4Q7T0W3Z6",
+        "kind": "commandExecution",
+        "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "turnId": "t_01KDA7P8H2M5Q9T3V6X1Z4B7C0",
+        "itemId": "exec-9a3f77d1",
+        "requestedAt": "2026-12-25T09:20:03.120Z",
+        "reason": null,
+        "command": "touch approved.txt && echo approved",
+        "cwd": "/home/dev/app",
+        "grantRoot": null,
+        "proposedExecpolicyAmendment": [
+          "Yes, and don't ask again for commands that start with `touch approved.txt`"
+        ]
+      },
+      "decision": "accept"
+    }
+  }
+}

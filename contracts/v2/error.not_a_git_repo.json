@@ -1,0 +1,18 @@
+{
+  "name": "error.not_a_git_repo",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9027,
+    "error": {
+      "code": -32000,
+      "message": "/home/dev/notes is not a Git repository.",
+      "data": {
+        "code": "not_a_git_repo",
+        "retryable": false,
+        "cwd": "/home/dev/notes"
+      }
+    }
+  }
+}

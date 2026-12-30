@@ -1,0 +1,14 @@
+{
+  "name": "agents.options.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "method": "agents.options",
+    "params": {
+      "agentId": "codex",
+      "cwd": "/home/dev/app"
+    }
+  }
+}

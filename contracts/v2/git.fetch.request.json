@@ -1,0 +1,13 @@
+{
+  "name": "git.fetch.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 51,
+    "method": "git.fetch",
+    "params": {
+      "cwd": "/home/dev/app"
+    }
+  }
+}

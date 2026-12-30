@@ -1,0 +1,19 @@
+{
+  "name": "bridge.update.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {
+      "update": {
+        "jobId": "job_01KDA80Q2M",
+        "state": "running",
+        "targetVersion": "6.0.1",
+        "message": "Installing clawdex-mobile@6.0.1",
+        "startedAt": 1798218300000,
+        "finishedAt": null
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "legacy.thread.resume.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "id": "1798189920004-8",
+    "result": {
+      "threadId": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+      "thread": {
+        "id": "codex:0199a2f4-6c1e-7b30-9d55-2f1c3a7e8b10",
+        "engine": "codex",
+        "name": "Fix flaky upload test",
+        "title": "Fix flaky upload test",
+        "preview": "The upload test was flaky because the retry timer was shared. I moved it into the request.",
+        "createdAt": 1798189331,
+        "updatedAt": 1798190172,
+        "status": {
+          "type": "idle"
+        },
+        "cwd": "/home/dev/app",
+        "source": "appServer"
+      },
+      "model": "model-a",
+      "reasoningEffort": "medium"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "writes 100 lines that are no messages",
+  "initialize": {"protocolVersion": 1},
+  "steps": [
+    {"garbage": "line {n} of a log", "times": 100}
+  ]
+}

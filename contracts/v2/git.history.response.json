@@ -1,0 +1,25 @@
+{
+  "name": "git.history.response",
+  "direction": "bridge",
+  "kind": "response",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 40,
+    "result": {
+      "cwd": "/home/dev/app",
+      "commits": [
+        {
+          "hash": "9f2c4e7a1b3d5f60718293a4b5c6d7e8f9012345",
+          "shortHash": "9f2c4e7",
+          "subject": "Add upload retry",
+          "authorName": "Dev",
+          "authoredAt": 1798186320000,
+          "refNames": [
+            "HEAD -> main"
+          ],
+          "isHead": true
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "push.register.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 55,
+    "method": "push.register",
+    "params": {
+      "deviceId": "d_3f9a52c17e04",
+      "provider": "expo",
+      "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+      "name": "Phone",
+      "events": {
+        "finished": true,
+        "failed": true,
+        "approval": true,
+        "question": true
+      },
+      "detail": "full"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "error.cursor_expired",
+  "direction": "bridge",
+  "kind": "error",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 9035,
+    "error": {
+      "code": -32000,
+      "message": "That page is no longer available. Load the list again.",
+      "data": {
+        "code": "cursor_expired",
+        "retryable": false
+      }
+    }
+  }
+}

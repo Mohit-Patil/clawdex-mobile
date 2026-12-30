@@ -1,0 +1,11 @@
+{
+  "name": "bridge.restart.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "bridge.restart",
+    "params": {}
+  }
+}

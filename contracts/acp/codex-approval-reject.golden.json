@@ -1,0 +1,28 @@
+{
+"agent": "codex",
+"sessions": [{
+"id": "01a2aa9c-350e-7a72-8a5d-3cb33078cc3b",
+"person": [
+{"after":5,"does":"send","text":"mock:approval","call":2},
+{"after":10,"does":"answer","requestId":"r1","optionId":"cancel","sent":{"outcome":{"outcome":"selected","optionId":"cancel"}}},
+{"after":16,"does":"send","text":"mock:patch","call":3},
+{"after":20,"does":"answer","requestId":"r2","optionId":"cancel","sent":{"outcome":{"outcome":"selected","optionId":"cancel"}}}
+],
+"shown": {"title":"Mock title","usage":{"used":1234,"size":258400},"options":{"model":"model-m","reasoning_effort":"low","fast-mode":"off","mode":"read-only","collaboration_mode":"default"},"commands":["plan","mcp","skills","status","review","review-branch","review-commit","compact","goal","rename","logout","$create-statusline","$imagegen","$openai-docs","$review-agent","$skill-creator","$skill-installer"]},
+"turns": [
+{"id":"t1","origin":"user","state":"interrupted","startedAt":5,"endedAt":16,"endReason":"declined","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1},
+{"id":"t2","origin":"user","state":"interrupted","startedAt":16,"endedAt":24,"endReason":"declined","error":null,"messageId":null,"finalItemId":null,"files":[],"steps":1}
+],
+"items": [
+{"id":"t1:user","turnId":"t1","status":"done","createdAt":5,"title":"You","text":"mock:approval","textBytes":13,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:approval"}]}},
+{"id":"exec-57a083cb-15dc-4305-816c-41c80b78e644","turnId":"t1","status":"declined","createdAt":8,"title":"touch approved.txt && echo approved","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project","exitCode":null,"background":false,"startedAt":null,"endedAt":10,"locations":[],"output":{"bytes":0,"tail":"","truncated":false}}},
+{"id":"r1","turnId":"t1","status":"done","createdAt":10,"title":"Approval needed","text":"touch approved.txt && echo approved","textBytes":35,"truncated":false,"kind":"request","request":{"id":"r1","sessionId":"codex:01a2aa9c-350e-7a72-8a5d-3cb33078cc3b","agentId":"codex","turnId":"t1","aboutItemId":"exec-57a083cb-15dc-4305-816c-41c80b78e644","kind":"approval","state":"answered","title":"touch approved.txt && echo approved","detail":{"toolKind":"execute","command":"touch approved.txt && echo approved","cwd":"/work/project"},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"accept_execpolicy_amendment","name":"Yes, and don't ask again for commands that start with `touch approved.txt`","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":10,"resolvedAt":10,"resolution":{"by":"client","optionId":"cancel"}}},
+{"id":"t2:user","turnId":"t2","status":"done","createdAt":16,"title":"You","text":"mock:patch","textBytes":10,"truncated":false,"kind":"user","user":{"messageId":null,"intent":"turn","origin":"client","content":[{"type":"text","text":"mock:patch"}]}},
+{"id":"exec-0d47eeb3-ac81-4de7-aa4c-c05b01cc3c80","turnId":"t2","status":"declined","createdAt":18,"title":"Editing files","text":"","textBytes":0,"truncated":false,"kind":"tool","tool":{"kind":"edit","startedAt":null,"endedAt":20,"locations":[{"path":"/work/project/src/greet.txt"}],"files":[{"path":"src/greet.txt","change":"modify","added":1,"removed":1}]}},
+{"id":"r2","turnId":"t2","status":"done","createdAt":20,"title":"Approval needed","text":"Edit files","textBytes":10,"truncated":false,"kind":"request","request":{"id":"r2","sessionId":"codex:01a2aa9c-350e-7a72-8a5d-3cb33078cc3b","agentId":"codex","turnId":"t2","aboutItemId":"exec-0d47eeb3-ac81-4de7-aa4c-c05b01cc3c80","kind":"approval","state":"answered","title":"Edit files","detail":{"toolKind":"edit","paths":["src/greet.txt"]},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"allow_for_session","name":"Yes, and don't ask again for these files","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once","endsTurn":true}],"createdAt":20,"resolvedAt":20,"resolution":{"by":"client","optionId":"cancel"}}}
+],
+"patches": [
+{"item":"exec-0d47eeb3-ac81-4de7-aa4c-c05b01cc3c80","path":"src/greet.txt","lineNumbers":false,"patch":"--- a/src/greet.txt\n+++ b/src/greet.txt\n@@ -1,2 +1,2 @@\n-hello world\n+hello mock\n second line\n"}
+]
+}]
+}

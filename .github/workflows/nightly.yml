@@ -1,0 +1,105 @@
+name: Nightly
+
+# What takes too long for every change, or can break without one: agents update on their own schedule.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  measurements:
+    name: Budgets and the sleeping laptop
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: services/rust-bridge
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            services/rust-bridge -> target
+
+      - name: Budgets
+        run: cargo test --locked --release --test edges budgets -- --ignored --nocapture --test-threads 1
+
+      # Stops the bridge for a minute with SIGSTOP, as a closed laptop does.
+      - name: Sleeping laptop
+        if: always()
+        run: cargo test --locked --test edges drills -- --ignored
+
+  agents:
+    name: Real agents - ${{ matrix.versions }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - versions: newest
+            opencode: "@opencode/cli@latest"
+            adapter-node: "22"
+          - versions: oldest
+            opencode: "opencode-ai@1.19.6"
+            adapter-node: "18.17"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup the Node.js of the Codex adapter
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.adapter-node }}
+          package-manager-cache: false
+
+      - name: Keep its path
+        run: echo "CLAWDEX_NODE_BIN=$(command -v node)" >> "$GITHUB_ENV"
+
+      - name: Setup the Node.js of the script
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            services/rust-bridge -> target
+
+      - name: Install the agents
+        env:
+          VERSIONS: ${{ matrix.versions }}
+          OPENCODE: ${{ matrix.opencode }}
+        run: |
+          codex=latest
+          if [ "$VERSIONS" = oldest ]; then
+            codex=$(node -p 'require("./services/rust-bridge/vendor/acp/agents.lock.json")["codex-acp"].minAgentVersion')
+          fi
+          npm install --global "@openai/codex@$codex" "$OPENCODE"
+          codex --version
+          opencode --version
+
+      # Codex builds its sandbox from user namespaces, which Ubuntu does not give to every program.
+      - name: Allow the sandbox of Codex
+        run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test the bridge with the agents
+        run: scripts/e2e-agents.sh

@@ -1,0 +1,29 @@
+{
+  "name": "http.file.outside_root",
+  "direction": "client",
+  "kind": "http",
+  "frame": {
+    "request": {
+      "method": "GET",
+      "path": "/v2/files?path=%2Fetc%2Fpasswd",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    },
+    "response": {
+      "status": 403,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "error": {
+          "code": "path_outside_root",
+          "message": "The bridge does not give access to /etc/passwd.",
+          "retryable": false,
+          "path": "/etc/passwd",
+          "root": "/home/dev"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "request.resolve.plan.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 69,
+    "method": "request.resolve",
+    "params": {
+      "requestId": "r_01KDA7RK3M6P9S2V5Y8B1D4G7J",
+      "optionId": "implement_plan"
+    }
+  }
+}

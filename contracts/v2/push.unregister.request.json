@@ -1,0 +1,13 @@
+{
+  "name": "push.unregister.request",
+  "direction": "client",
+  "kind": "request",
+  "frame": {
+    "jsonrpc": "2.0",
+    "id": 56,
+    "method": "push.unregister",
+    "params": {
+      "deviceId": "d_3f9a52c17e04"
+    }
+  }
+}

@@ -7,7 +7,7 @@ The product shape is:
 - a native SwiftUI menu-bar app named Clawdex
 - a bundled `codex-rust-bridge` binary in `Clawdex.app/Contents/Resources`
 - first-run setup for work folder, phone-reachable host, port, token, and mobile defaults
-- a Settings window for connection, enabled engines, approval mode, transcript visibility, appearance, and advanced pairing options
+- a Settings window for connection, engines (Codex, OpenCode, Claude, Cursor), approval mode, transcript visibility, appearance, and advanced pairing options
 - menu-bar status for bridge health, connected phone clients, and the pairing QR
 - no public internet exposure; the bridge remains private-network software
 
@@ -23,6 +23,11 @@ The desktop app owns the bridge process. It launches the Rust bridge with the sa
 - `BRIDGE_WORKDIR`
 - `BRIDGE_ACTIVE_ENGINE`
 - `BRIDGE_ENABLED_ENGINES`
+- `CLAWDEX_NODE_BIN`, only when a Node path is set under Engines
+
+Codex is always on. A switch for each other engine is under Engines. Claude and Cursor are experimental; Claude also needs `clawdex agents install claude` once. The app does not install agents: [agents.md](agents.md) has the commands.
+
+Codex and Claude run on Node.js. An app started from the Finder does not see what a shell start file adds to the PATH, so the bridge searches the usual places by itself. The Node path field is for the case where it finds nothing or the wrong version.
 
 The Settings window persists the same connection details shown in the menu bar. Engine changes are passed to the bridge on the next start through `BRIDGE_ACTIVE_ENGINE` and `BRIDGE_ENABLED_ENGINES`; mobile-facing defaults are also included in the pairing QR payload so the phone can consume them during pairing.
 
@@ -46,9 +51,22 @@ The bridge exposes an authenticated `GET /status` endpoint and matching `bridge/
       "connectedAt": "2026-05-14T00:00:00Z",
       "lastSeenAt": "2026-05-14T00:00:01Z"
     }
+  ],
+  "agents": [
+    { "id": "codex", "name": "Codex", "state": "ready", "message": null },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "state": "notInstalled",
+      "message": "OpenCode was not found on this computer."
+    }
   ]
 }
 ```
+
+`agents` lists the coding agents the bridge knows. `message` says why one cannot be used; the Engines settings show it under the agent's switch, for example "Node.js was not found on this computer."
+
+The bridge stops its agents before it ends, which can take some seconds. The app shows "Stopping" until the process is gone, because the port is taken until then. A second click on Stop ends it at once.
 
 Mobile can later pass `clientType=mobile&clientName=<device>` when opening `/rpc` so the menu bar shows friendly device names instead of generic clients.
 

@@ -1,0 +1,16 @@
+{
+  "name": "ends its turn when the person says no",
+  "initialize": {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.18.0"}, "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}}, "_meta": {"steering": {"supported": true}, "sessionRead": {"supported": true}}},
+  "steps": [
+    {"expect": "session/new", "reply": {"sessionId": "s1", "configOptions": []}},
+    {"expect": "session/prompt", "hold": true},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": []}}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "touch approved.txt && echo approved", "status": "in_progress", "content": [{"type": "terminal", "terminalId": "t1"}], "rawInput": {"command": "/bin/bash -lc 'touch approved.txt && echo approved'", "cwd": "/work/project"}, "_meta": {"terminal_info": {"cwd": "/work/project", "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": ["waitingOnApproval"]}}}}}}},
+    {"request": {"method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1", "title": "touch approved.txt && echo approved", "rawInput": {"command": "/bin/bash -lc 'touch approved.txt && echo approved'", "cwd": "/work/project"}, "kind": "execute", "status": "pending"}, "options": [{"optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once"}, {"optionId": "accept_execpolicy_amendment", "name": "Yes, and don't ask again for commands that start with `touch approved.txt`", "kind": "allow_always"}, {"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"}]}}, "expectResult": {"outcome": {"outcome": "selected", "optionId": "cancel"}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": []}}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "_meta": {"terminal_exit": {"exit_code": null, "signal": null, "terminal_id": "t1"}}}}}},
+    {"send": {"method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "_meta": {"codex": {"threadStatus": {"type": "idle"}}}}}}},
+    {"release": "session/prompt", "reply": {"stopReason": "cancelled"}}
+  ]
+}
