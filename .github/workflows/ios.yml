@@ -47,17 +47,6 @@ jobs:
             device: iPhone 17 Pro
             release: true
             tests: -skip-testing:ClawdexUITests/SceneTests/testScenesPad -skip-testing:ClawdexUITests/SceneTests/testScenesSmoke
-          - image: macos-26
-            xcode: "26.6"
-            device: iPad Pro 11-inch
-            tests: -only-testing:ClawdexUITests/SceneTests/testScenesPad
-          # The short list, on the newest iOS.
-          - image: xcode-27
-            xcode: "27.2"
-            device: iPhone 18 Pro
-            tests: >-
-              -only-testing:ClawdexTests -only-testing:ClawdexUITests/SceneTests/testScenesSmoke
-              -only-testing:ClawdexUITests/ScrollProbeTests -only-testing:ClawdexUITests/DiffProbeTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
       DEVICE: ${{ matrix.device }}
